@@ -49,6 +49,13 @@ const std::vector<Option> kOptions = {
      "Smooths jagged edges of the finished picture. Higher presets find more edges and cost a "
      "little more GPU time.",
      {{"off", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}}, "off"},
+    {"shader_cache", "VC3_SHADER_CACHE", "Graphics", "Shader cache",
+     "On: shaders the game has used are kept on disk (about 50 MB in work/shadercache) and built at "
+     "startup, so play is smooth. Off: nothing is kept; every shader is built the first time it is "
+     "needed, which WILL CAUSE STUTTERING whenever a new effect or scene appears, every run. Off also "
+     "asks Mesa and NVIDIA drivers not to keep their own cache (the AMD Windows driver can't be told; "
+     "its cache can be limited or cleared in AMD Software).",
+     {{"1", "On"}, {"0", "Off (stutters)"}}, "1"},
     // Shaders are always precompiled at startup (every one the game used before) and new ones
     // built in the background, for smooth play from the start. (VC3_SHADER_PRECOMPILE=0 and
     // VC3_ASYNC_SHADERS=0 turn those off for testing.)
@@ -102,6 +109,14 @@ const std::vector<Option> kOptions = {
      "The E.S. gauge (pedal slow motion) never runs down.", {{"0", "Off"}, {"1", "On"}}, "0"},
     {"cheat_final", "VC3_CHEAT_FINAL", "Cheats", "Start at the final stage",
      "Whichever mission is chosen, the final stage is played instead.", {{"0", "Off"}, {"1", "On"}}, "0"},
+    {"cheat_turbo", "VC3_CHEAT_TURBO", "Cheats", "Turbo fire",
+     "Holding the trigger keeps firing, as fast as the gun allows, with the guns that fire once per pull "
+     "(handgun, shotgun, magnum, missile launcher); the machine guns fire as usual. Reloading is still up to you.",
+     {{"0", "Off"}, {"1", "On"}}, "0"},
+    {"cheat_fast_forward", "VC3_CHEAT_FAST_FORWARD", "Cheats", "Fast-forward",
+     "While its key (Tab unless changed, next to this) is held, the game runs this many times as fast -- to "
+     "get through a section quickly. Sound and music don't keep up while it's held.",
+     {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}}, "0"},
     {"cheat_weapon", "VC3_CHEAT_WEAPON", "Cheats", "Weapon",
      "Every player starts each mission with this weapon (the handgun stays as the second one; "
      "Change weapon switches). Given again whenever the player is back to the handgun alone. All "
@@ -117,6 +132,12 @@ const std::vector<Option> kOptions = {
     {"pad_sensitivity", nullptr, "Controls", "Gamepad aim speed",
      "How fast a gamepad stick moves the crosshair.",
      {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, {"3", "300%"}}, "1"},
+    {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
+     "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
+     "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "
+     "_LmpStart, under the game name \"vcop3\". Windows: MAME's window messages; all systems: TCP "
+     "port 8000, reachable from this PC only.",
+     {{"1", "On"}, {"0", "Off"}}, "1"},
     {"p1_aim", nullptr, "Controls", "", "", {}, "mouse"},
     {"p1_pad", nullptr, "Controls", "", "", {}, "1"},
     {"p1_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},
@@ -136,6 +157,7 @@ const std::vector<Option> kOptions = {
     {"test", nullptr, "Controls", "", "", {}, "key:F2"},
     {"service", nullptr, "Controls", "", "", {}, "key:F3"},
     {"pause", nullptr, "Controls", "", "", {}, "key:Escape,pad:guide"},
+    {"fast_forward", nullptr, "Controls", "", "", {}, "key:Tab"},  // held: fast-forward (cheat_fast_forward)
     {"install_dir", nullptr, "Files", "", "", {}, ""},  // game data folder (empty: per-user data folder)
     {"skip_launcher", nullptr, "Launcher", "Show this launcher",
      "When skipped, start with --launcher to see it again.", {{"0", "At every start"}, {"1", "Skip it"}}, "0"},
@@ -284,6 +306,14 @@ void apply() {
     g_applied = true;
     for (const auto& o : kOptions)
         if (o.env && !overridden(o.key)) platform::set_env(o.env, get(o.key).c_str());
+    // Shader cache off: ask the drivers not to keep one either (read when the GPU device is
+    // created). Values the user set themselves are left alone.
+    if (const char* sc = std::getenv("VC3_SHADER_CACHE"); sc && !std::strcmp(sc, "0"))
+    {
+        static const char* const kDriver[][2] = {{"MESA_SHADER_CACHE_DISABLE", "true"}, {"__GL_SHADER_DISK_CACHE", "0"}};
+        for (const auto& kv : kDriver)
+            if (!std::getenv(kv[0])) platform::set_env(kv[0], kv[1]);
+    }
 }
 
 }  // namespace vc3::settings

@@ -38,6 +38,8 @@ void toggle_fullscreen();
 // VSync, the crosshairs.
 bool fullscreen_on();
 void set_vsync(bool on);
+// While held (the fast-forward key): the game runs VC3_CHEAT_FAST_FORWARD (2, 4, 8) times as fast; 0: off.
+void set_fast_forward(bool on);
 void set_crosshair(bool on, float size);
 
 void shutdown();

@@ -7,5 +7,6 @@ namespace vc3::pause {
 
 bool active();
 void set(bool paused);
+unsigned resumes();  // times the game was resumed (frame timing skips the paused gap)
 
 }  // namespace vc3::pause

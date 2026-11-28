@@ -26,6 +26,9 @@ void aim_point(int gun, float& x, float& y);
 // keeps the real place; the game is told about it through a hook (hooks.cpp, wide_aim).
 float aim_extent();
 void set_wide_aim(bool on);  // (the pause menu)
+// Turbo fire cheat (VC3_CHEAT_TURBO): while the trigger is held, the game sees it pressed and
+// released over and over -- for a weapon that fires once per pull (set each vblank from the game).
+void set_single_shot_weapon(int p, bool single);
 
 // Scripted input for testing (VC3_INPUT_SCRIPT=file). Lines: "<vblank> <action> [args]"
 //   coin1|coin2|start1|start2|test|service|pedal1|change1|trigger1|trigger2|offscreen1 [down|up]  (no arg = 4-frame press)

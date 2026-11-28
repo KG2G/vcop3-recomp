@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "audio/apu.h"
+#include "io/outputs.h"
 #include "kernel/ke.h"
 #include "kernel/ps.h"
 #include "log.h"
@@ -15,6 +16,9 @@ std::atomic<bool> g_active{false};
 }
 
 bool active() { return g_active.load(std::memory_order_relaxed); }
+
+std::atomic<unsigned> g_resumes{0};
+unsigned resumes() { return g_resumes.load(); }
 
 void set(bool paused) {
     if (paused == active()) return;
@@ -28,7 +32,9 @@ void set(bool paused) {
         audio::apu::set_paused(false);
         g_active = false;
         kernel::ke::pause_clock(false);
+        ++g_resumes;
     }
+    io::outputs::set_paused(paused);
     std::fprintf(stderr, "[pause] %.1f s: %s\n", log::uptime(), paused ? "paused" : "resumed");
 }
 

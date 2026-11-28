@@ -1212,7 +1212,7 @@ private:
         char path[160];
         std::snprintf(path, sizeof path, "work/shadercache/v4/spirv/%016llx.spv", (unsigned long long)h);
         std::vector<u32> code;
-        if (std::FILE* f = std::fopen(path, "rb")) {
+        if (std::FILE* f = shader_store::disk() ? std::fopen(path, "rb") : nullptr) {
             std::fseek(f, 0, SEEK_END);
             const long n = std::ftell(f);
             std::fseek(f, 0, SEEK_SET);
@@ -1241,9 +1241,11 @@ private:
             code.resize(n / 4);
             std::memcpy(code.data(), shaderc_result_get_bytes(r), n);
             shaderc_result_release(r);
-            std::error_code ec;
-            std::filesystem::create_directories("work/shadercache/v4/spirv", ec);
-            shader_store::write_file(path, code.data(), code.size() * 4);
+            if (shader_store::disk()) {
+                std::error_code ec;
+                std::filesystem::create_directories("work/shadercache/v4/spirv", ec);
+                shader_store::write_file(path, code.data(), code.size() * 4);
+            }
         }
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = code.size() * 4;
@@ -1477,6 +1479,7 @@ private:
 
     // Pipeline recipes (state + program), so later runs can build them all up front.
     void load_recipes() {
+        if (!shader_store::disk()) return;
         recipes_path_ = "work/shadercache/v4/vk-recipes.bin";
         std::FILE* f = std::fopen(recipes_path_.c_str(), "rb");
         if (!f) return;
@@ -1575,7 +1578,7 @@ private:
         std::snprintf(name, sizeof name, "work/shadercache/v4/vk-%016llx.bin", (unsigned long long)h);
         pcache_path_ = name;
         std::vector<u8> data;
-        if (std::FILE* f = std::fopen(name, "rb")) {
+        if (std::FILE* f = shader_store::disk() ? std::fopen(name, "rb") : nullptr) {
             std::fseek(f, 0, SEEK_END);
             const long n = std::ftell(f);
             std::fseek(f, 0, SEEK_SET);
@@ -1593,9 +1596,11 @@ private:
             ci.pInitialData = nullptr;
             VKCHECK(vkCreatePipelineCache(dev_, &ci, nullptr, &pcache_));
         }
-        std::fprintf(stderr, "[vk] pipeline cache %s: %zu bytes\n", name, data.size());
+        if (shader_store::disk()) std::fprintf(stderr, "[vk] pipeline cache %s: %zu bytes\n", name, data.size());
+        else std::fprintf(stderr, "[vk] shader cache off: shaders and pipelines build when first used (expect stutter)\n");
     }
     void save_pipeline_cache(bool force) {
+        if (!shader_store::disk()) return;
         if (!new_pipes_ || (!force && ++frames_since_save_ < 300)) return;
         frames_since_save_ = 0;
         new_pipes_ = 0;

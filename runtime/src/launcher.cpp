@@ -124,6 +124,9 @@ std::string captured(const SDL_Event& e) {
     }
 }
 
+// Capture targets with player 2: the cabinet buttons (Controls page) and 3, the fast-forward key (Cheats).
+const char* cabinet_key(int c) { return c == 0 ? "test" : c == 1 ? "service" : c == 2 ? "pause" : "fast_forward"; }
+
 void controls_page(float label_w) {
     // Controller API (Windows), gamepad aim speed, ...
     for (const auto& o : settings::options()) {
@@ -223,7 +226,7 @@ void controls_page(float label_w) {
     ImGui::Spacing();
     ImGui::SeparatorText("Cabinet");
     for (int c = 0; c < 3; ++c) {
-        const char* k = c == 0 ? "test" : c == 1 ? "service" : "pause";
+        const char* k = cabinet_key(c);
         ImGui::PushID(k);
         const bool cap = g_cap.player == 2 && g_cap.action == c;
         ImGui::AlignTextToFramePadding();
@@ -606,7 +609,7 @@ bool run() {
                 }
                 const std::string b = captured(e);
                 if (!b.empty()) {
-                    const std::string k = g_cap.player == 2 ? std::string(g_cap.action == 0 ? "test" : g_cap.action == 1 ? "service" : "pause")
+                    const std::string k = g_cap.player == 2 ? std::string(cabinet_key(g_cap.action))
                                                             : key_of(g_cap.player, io::input::kActions[g_cap.action]);
                     std::string cur = settings::get(k.c_str());
                     settings::set(k.c_str(), g_cap.append && !cur.empty() ? cur + "," + b : b);
@@ -668,7 +671,8 @@ bool run() {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(o.label);
             ImGui::SameLine(label_w);
-            ImGui::SetNextItemWidth(-1);
+            const bool ff_row = !std::strcmp(o.key, "cheat_fast_forward");  // + its key, next to it
+            ImGui::SetNextItemWidth(ff_row ? ImGui::GetContentRegionAvail().x * 0.3f : -1.0f);
             ImGui::BeginDisabled(locked);
             if (ImGui::BeginCombo((std::string("##") + o.key).c_str(), cur_label)) {
                 for (const auto& c : o.choices) {
@@ -684,7 +688,34 @@ bool run() {
                 if (locked) tooltip("Set by %s=%s in the environment", o.env, cur.c_str());
                 else if (*o.help) tooltip("%s", o.help);
             }
+            if (ff_row) {
+                const ImGuiStyle& st = ImGui::GetStyle();
+                const float dw = ImGui::CalcTextSize("Default").x + st.FramePadding.x * 2;
+                const bool cap = g_cap.player == 2 && g_cap.action == 3;
+                const std::string bind = settings::get("fast_forward");
+                ImGui::SameLine();
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                const std::string text = cap ? std::string("Press a key or button... (Esc cancels)")
+                                             : "Hold: " + (bind.empty() ? std::string("(none)") : pretty_list(bind));
+                if (ImGui::Button((text + "##ffkey").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - dw - st.ItemSpacing.x, 0)))
+                    g_cap = {2, 3, false, SDL_GetTicks()};
+                ImGui::PopStyleVar();
+                if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                    tooltip("The key or button to hold for fast-forward. Click, then press it.");
+                ImGui::SameLine();
+                if (ImGui::Button("Default##ffkey", ImVec2(dw, 0)))
+                    for (const auto& d : settings::options())
+                        if (!std::strcmp(d.key, "fast_forward")) settings::set("fast_forward", d.def);
+            }
             if (!std::strcmp(o.key, "crosshair_size")) crosshair_image_rows(win, label_w);
+            if (!std::strcmp(o.key, "shader_cache") && cur == "0") {
+                ImGui::SetCursorPosX(label_w);
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+                                   "Warning: with the shader cache off the game will stutter whenever something "
+                                   "new appears, every time you play.");
+                ImGui::PopTextWrapPos();
+            }
         }
         ImGui::EndChild();
         ImGui::EndTabItem();

@@ -631,7 +631,7 @@ struct Player {
 Player g_p[2];
 std::vector<SDL_Gamepad*> g_pads;  // connection order
 std::vector<SDL_Keycode> g_keys_down;
-std::vector<Input> g_test_bind, g_service_bind;  // cabinet buttons (keys; gamepad 1)
+std::vector<Input> g_test_bind, g_service_bind, g_ff_bind;  // cabinet buttons (keys; gamepad 1)
 std::vector<Input> g_pause_bind;                 // the pause menu (keys; any gamepad)
 Uint64 g_last_tick = 0;
 Uint64 g_loop_gap_max_ns = 0;  // longest time between update() calls since the last report
@@ -756,6 +756,7 @@ void init() {
     }
     g_test_bind = parse(settings::get("test"));
     g_service_bind = parse(settings::get("service"));
+    g_ff_bind = parse(settings::get("fast_forward"));
     g_pause_bind = parse(settings::get("pause"));
     for (SDL_Gamepad* g : g_pads) std::fprintf(stderr, "[input] gamepad: %s\n", SDL_GetGamepadName(g));
     g_last_tick = SDL_GetTicksNS();
@@ -929,6 +930,9 @@ void update() {
     for (const Input& in : g_test_bind) test = test || held(cab, in);
     for (const Input& in : g_service_bind) service = service || held(cab, in);
     io::set_test_service(test, service);
+    bool ff = false;
+    for (const Input& in : g_ff_bind) ff = ff || held(cab, in);
+    gpu::set_fast_forward(ff);
 }
 
 bool is_pause_event(const SDL_Event& e) {

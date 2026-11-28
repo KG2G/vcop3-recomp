@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "io/jvs.h"
+#include "io/outputs.h"
+#include "log.h"
 #include "io/ohci.h"
 #include "io/usb.h"
 
@@ -204,10 +206,22 @@ private:
             }
             case 0x32:  // general output(bytes, data...)
                 if (n < 2 || n < size_t(2 + s[1])) return 0;
+                if (std::getenv("VC3_TRACE_JVS_OUT")) {
+                    static std::string last;
+                    std::string cur(reinterpret_cast<const char*>(s + 2), s[1]);
+                    if (cur != last) {
+                        last = cur;
+                        std::fprintf(stderr, "[jvsout] %.1f s:", log::uptime());
+                        for (unsigned char b : cur) std::fprintf(stderr, " %02x", b);
+                        std::fprintf(stderr, "\n");
+                    }
+                }
+                outputs::jvs_general(s + 2, s[1]);
                 r.push_back(1);
                 return 2 + s[1];
             case 0x38:  // general output 3
                 if (n < 3) return 0;
+                if (std::getenv("VC3_TRACE_JVS_OUT")) std::fprintf(stderr, "[jvsout] %.1f s: out3 %02x %02x\n", log::uptime(), s[1], s[2]);
                 r.push_back(1);
                 return 3;
             default:

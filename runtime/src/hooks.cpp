@@ -16,6 +16,7 @@
 #include "vc3/helpers.h"
 #include "vc3/recomp.h"
 #include "vc3/memory.h"
+#include "io/outputs.h"
 #include "io/jvs.h"
 
 #include "gpu/gl_backend.h"
@@ -106,6 +107,62 @@ void weapon_cheat(Cpu& c) {
     wr<uint32_t>(w + 0x04, flags | 0x4000000u);
 }
 
+// Outputs for recoil / force-feedback tools (io/outputs.h), from the game's own data each
+// vblank: a shot is the magazine going down with the same weapon in hand; a hit, a life lost.
+// Pulses (recoil, damage) stay on a few vblanks; a shot while one is on turns it off for one
+// vblank first, so every shot is its own pulse.
+struct OutPlayer {
+    int8_t type = -1;
+    int mag = -1, lives = -1;
+    int recoil = 0, damaged = 0;  // vblanks left on
+    bool recoil_again = false;
+};
+OutPlayer g_out[2];
+constexpr int kRecoilVblanks = 3, kDamageVblanks = 15;
+
+void game_outputs() {
+    namespace o = io::outputs;
+    for (int p = 0; p < 2; ++p) {
+        OutPlayer& s = g_out[p];
+        const auto id = [p](o::Id p1) { return o::Id(p1 + p); };  // P1_x, P2_x are next to each other
+        const uint32_t w = kWeaponBlock + uint32_t(p) * kWeaponStride;
+        const int8_t type = rd<int8_t>(w + 0x58);
+        const bool playing = player_in_game(p) && type >= 0 && type <= 10;
+        const int mag = playing ? rd<uint8_t>(w + 0x5A) : 0;
+        const int raw_lives = rd<uint8_t>(kLives + uint32_t(p) * kStateStride);
+        const int lives = playing ? raw_lives : 0;
+        const bool shot = playing && type == s.type && s.mag >= 0 && mag < s.mag && s.mag - mag <= 3;
+        // (the last life: the player is out of the game the same vblank)
+        const bool hit = s.lives > 0 && raw_lives < s.lives;
+        // (the magazine is remembered after the cheats ran: remember_outputs)
+        s.type = playing ? type : -1;
+        s.lives = playing ? lives : -1;
+        if (shot) {
+            if (s.recoil > 0) s.recoil_again = true, s.recoil = 0;
+            else s.recoil = kRecoilVblanks;
+        } else if (s.recoil > 0) --s.recoil;
+        else if (s.recoil_again) s.recoil_again = false, s.recoil = kRecoilVblanks;
+        if (hit) s.damaged = kDamageVblanks;
+        else if (s.damaged > 0) --s.damaged;
+        o::set(id(o::P1_CtmRecoil), s.recoil > 0);
+        o::set(id(o::P1_Damaged), s.damaged > 0);
+        o::set(id(o::P1_Ammo), mag);
+        o::set(id(o::P1_Clip), mag > 0);
+        o::set(id(o::P1_Life), lives);
+        // Turbo fire for the weapons that fire once per pull (not the G36C, MP7 and LMG249).
+        io::set_single_shot_weapon(p, playing && type != 2 && type != 3 && type != 10);
+        if (shot && std::getenv("VC3_TRACE_OUTPUTS")) std::fprintf(stderr, "[outputs] P%d shot (%d left)\n", p + 1, mag);
+        if (hit && std::getenv("VC3_TRACE_OUTPUTS")) std::fprintf(stderr, "[outputs] P%d hit (%d lives)\n", p + 1, lives);
+    }
+}
+// The magazines as the next vblank starts from (after infinite ammo refilled them).
+void remember_outputs() {
+    for (int p = 0; p < 2; ++p) {
+        const uint32_t w = kWeaponBlock + uint32_t(p) * kWeaponStride;
+        g_out[p].mag = g_out[p].type >= 0 ? rd<uint8_t>(w + 0x5A) : -1;
+    }
+}
+
 void cheats() {
     static const bool ammo = cheat_setting("VC3_CHEAT_AMMO") != 0, lives = cheat_setting("VC3_CHEAT_LIVES") != 0,
                       slowmo = cheat_setting("VC3_CHEAT_SLOWMO") != 0;
@@ -156,7 +213,9 @@ std::atomic<unsigned long> g_vblanks{0};  // per_vblank calls (for logs)
 
 void per_vblank() {
     g_vblanks.fetch_add(1, std::memory_order_relaxed);
+    game_outputs();
     cheats();
+    remember_outputs();
     // VC3_FAST_STOP_FRAME=N (testing): end VC3_FAST_UNTIL's fast-forward once the game has
     // been N frames in the current stage ([0x3DDC60]) with someone playing.
     static const long fast_stop_frame = cheat_setting("VC3_FAST_STOP_FRAME");

@@ -378,6 +378,8 @@ void init_program_cache() {
                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         }
     }
+    if (!shader_store::disk())
+        std::fprintf(stderr, "[gl] shader cache off: shaders build when first used (expect stutter)\n");
     // VC3_SHADER_PRECOMPILE=0: don't compile stored programs that lack a binary at startup
     // (they compile when first drawn instead).
     const char* pc = std::getenv("VC3_SHADER_PRECOMPILE");
@@ -887,7 +889,16 @@ Timer::~Timer() {
     ++compile_n;
 }
 
+bool disk() {
+    static const bool on = [] {
+        const char* e = std::getenv("VC3_SHADER_CACHE");
+        return !(e && !std::strcmp(e, "0"));
+    }();
+    return on;
+}
+
 bool write_file(const std::string& path, const void* a, size_t na, const void* b, size_t nb) {
+    if (!disk()) return false;
     const std::string tmp = path + ".tmp";
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) return false;
@@ -951,6 +962,7 @@ void apply_seed() {
 }
 
 void for_each(const std::function<void(const std::string&, const std::string&)>& fn) {
+    if (!disk()) return;  // shader cache off: nothing stored, nothing saved
     std::error_code ec;
     std::filesystem::create_directories(kSourceDir, ec);
     if (ec) return;

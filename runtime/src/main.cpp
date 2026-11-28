@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "profiler.h"
 #include "audio/apu.h"
@@ -31,6 +32,7 @@
 #include "io/jvs.h"
 #include "io/mediaboard.h"
 #include "io/ohci.h"
+#include "io/outputs.h"
 #include "kernel/ke.h"
 #include "kernel/kernel.h"
 #include "kernel/ps.h"
@@ -261,6 +263,7 @@ int main(int argc, char** argv) {
     log::header();
     if (!load_xbe(*xbe, err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
 
+    io::outputs::start();
     std::printf("[main] starting guest at %08x\n", xbe->entry);
     kernel::ke::start_worker();
     kernel::ps::start_boot_thread(xbe->entry, xbe->stack_size);
@@ -289,22 +292,33 @@ int main(int argc, char** argv) {
                 next = comma ? comma + 1 : next + std::strlen(next);
             }
         }
-        // VC3_TEST_KEYS=S:Key,S:Key,... (testing): press and release a key at those seconds (SDL key names).
+        // VC3_TEST_KEYS=S:Key,S:Key:D,... (testing): press and release a key at those seconds (SDL key
+        // names); with :D, hold it for D seconds.
         if (static const char* tk = std::getenv("VC3_TEST_KEYS"); tk) {
             static std::string rest = tk;
+            static std::vector<std::pair<double, SDL_Keycode>> releases;
             const double t = double(SDL_GetTicks() - started) / 1000.0;
+            auto push = [](SDL_Keycode key, bool down) {
+                SDL_Event k{};
+                k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                k.key.key = key;
+                k.key.down = down;
+                SDL_PushEvent(&k);
+            };
             while (!rest.empty() && t >= std::atof(rest.c_str())) {
-                const size_t colon = rest.find(':'), comma = rest.find(',');
-                const std::string name = rest.substr(colon + 1, comma == std::string::npos ? std::string::npos : comma - colon - 1);
+                const size_t comma = rest.find(',');
+                const std::string item = rest.substr(0, comma);
                 rest = comma == std::string::npos ? "" : rest.substr(comma + 1);
-                for (const bool down : {true, false}) {
-                    SDL_Event k{};
-                    k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-                    k.key.key = SDL_GetKeyFromName(name.c_str());
-                    k.key.down = down;
-                    SDL_PushEvent(&k);
-                }
+                const size_t c1 = item.find(':'), c2 = item.find(':', c1 + 1);
+                const std::string name = item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1);
+                const SDL_Keycode key = SDL_GetKeyFromName(name.c_str());
+                push(key, true);
+                if (c2 == std::string::npos) push(key, false);
+                else releases.push_back({t + std::atof(item.c_str() + c2 + 1), key});
             }
+            for (size_t i = 0; i < releases.size();)
+                if (t >= releases[i].first) push(releases[i].second, false), releases.erase(releases.begin() + long(i));
+                else ++i;
         }
         // VC3_TEST_PAUSE=S:D (testing): pause at S seconds for D seconds.
         if (static const char* tp = std::getenv("VC3_TEST_PAUSE"); tp && std::strchr(tp, ':')) {
@@ -388,6 +402,7 @@ int main(int argc, char** argv) {
     audio::apu::shutdown();
     SDL_SetWindowFullscreen(win, false);
     SDL_SyncWindow(win);
+    io::outputs::stop();
     log::end("closed normally");
     std::_Exit(0);
 }

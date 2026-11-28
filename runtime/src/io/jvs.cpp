@@ -105,17 +105,31 @@ static const bool g_aim_init = [] {
     return true;
 }();
 
+// Turbo fire: polls the trigger has been held (counted per poll); 2 polls pressed, 2 released
+// (~15 pulls a second at the game's 60 polls a second), the first one at once.
+static unsigned g_turbo_polls[2] = {0, 0};
+static std::atomic<bool> g_single_shot[2] = {false, false};
+void set_single_shot_weapon(int p, bool single) { g_single_shot[p & 1] = single; }
+static bool turbo_on() {
+    static const bool on = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) != 0;
+    return on;
+}
+static bool trigger_held(int p) { return scripted() ? g_state.gun[p].trigger : g_q.trigger[p].shown(); }
+
 CabinetState state() {
     std::lock_guard lk(g_m);
     CabinetState st = g_state;
-    if (scripted()) return st;  // test scripts set exact levels per vblank
-    for (int p = 0; p < 2; ++p) {
-        st.gun[p].trigger = g_q.trigger[p].shown();
-        st.gun[p].pedal = g_q.pedal[p].shown();
-        st.gun[p].change = g_q.change[p].shown();
-        st.gun[p].start = g_q.start[p].shown();
-        st.coin[p] = g_q.coin[p].shown();
-    }
+    if (!scripted())  // (test scripts set exact levels per vblank)
+        for (int p = 0; p < 2; ++p) {
+            st.gun[p].trigger = g_q.trigger[p].shown();
+            st.gun[p].pedal = g_q.pedal[p].shown();
+            st.gun[p].change = g_q.change[p].shown();
+            st.gun[p].start = g_q.start[p].shown();
+            st.coin[p] = g_q.coin[p].shown();
+        }
+    if (turbo_on())
+        for (int p = 0; p < 2; ++p)
+            if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 4 < 2;
     return st;
 }
 
@@ -147,6 +161,7 @@ void begin_poll() {
         g_press_waiting = {};
     }
     for (int p = 0; p < 2; ++p) {
+        g_turbo_polls[p] = trigger_held(p) ? g_turbo_polls[p] + 1 : 0;
         g_q.trigger[p].poll();
         g_q.pedal[p].poll();
         g_q.change[p].poll();

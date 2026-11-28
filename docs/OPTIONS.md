@@ -34,6 +34,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_WIDE_AIM` | Aim in widescreen | `1` the whole picture, side areas included (default), `0` the 4:3 area only |
 | `VC3_ANISOTROPIC` | Anisotropic filtering | `1` (off), `2`, `4`, `8`, `16` |
 | `VC3_SMAA` | Anti-aliasing (SMAA) | `off`, `low`, `medium`, `high`, `ultra` |
+| `VC3_SHADER_CACHE` | Shader cache | `1` on (default): shaders are kept in `work/shadercache` (about 50 MB) and built at startup; `0` off: nothing is kept or precompiled, every shader builds when first needed -- **the game stutters** whenever something new appears, every run. Off also sets `MESA_SHADER_CACHE_DISABLE=true` and `__GL_SHADER_DISK_CACHE=0` (unless already set) so Mesa and NVIDIA drivers keep no cache either; the AMD Windows driver's cache can only be limited or cleared in AMD Software |
 | `VC3_FULLSCREEN` | Display mode | `1` fullscreen (default), `0` windowed |
 | `VC3_WINDOW_SIZE` | Window size (windowed) | e.g. `1280x720` (default), `640x480`, `1920x1080` -- scaled down if larger than the screen; `auto`: the aspect ratio, most of the screen |
 | `VC3_CROSSHAIR_IMAGE_P1`, `VC3_CROSSHAIR_IMAGE_P2` | Crosshair image P1 / P2 | path of an image file (PNG, BMP, TGA, JPG, GIF); empty: the built-in crosshair. Larger than the crosshair size, it is scaled down to fit; transparent parts stay see-through |
@@ -43,15 +44,40 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_VSYNC` | Vertical sync | `1`, `0` |
 | `VC3_AUDIO` | Sound | `1`, `0` |
 | `VC3_VOLUME` | Volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
+| `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
 | `VC3_CHECK_UPDATES` | Check for updates | `1`, `0` |
 | `VC3_FREEPLAY` | Free play | `1`, `0` |
 | `VC3_CHEAT_AMMO` | Infinite ammo | `1`, `0` |
 | `VC3_CHEAT_LIVES` | Infinite lives | `1`, `0` |
 | `VC3_CHEAT_SLOWMO` | Infinite E.S. slow motion | `1`, `0` |
 | `VC3_CHEAT_FINAL` | Start at the final stage | `1`, `0` |
+| `VC3_CHEAT_TURBO` | Turbo fire | `1`, `0` (holding the trigger keeps firing the single-shot guns) |
+| `VC3_CHEAT_FAST_FORWARD` | Fast-forward | `0` off, `2`, `4`, `8` (times as fast while its key is held: set next to it in the launcher, `fast_forward` in `settings.ini`, default `key:Tab`) |
 | `VC3_CHEAT_WEAPON` | Weapon | `0` none, `3` G36C, `4` MP7, `5` M4, `6` M629, `10` SAM-92A, `11` LMG249, `99` all weapons |
 
 Controls are set in the launcher's Controls tab (stored in `settings.ini`).
+
+### Recoil / lamp outputs (MAMEHooker, QMamehook, ...)
+
+With `VC3_OUTPUTS=1` the game sends its outputs the way MAME does, under the game name `vcop3`,
+so recoil guns, rumble and lamp tools can react:
+
+- Windows: MAME's window-message protocol (the hidden `MAMEOutput` window) -- MAMEHooker and
+  similar tools pick it up on their own.
+- All systems: MAME's network outputs on TCP port 8000, on this PC only (127.0.0.1 / ::1) --
+  for QMamehook and other tools that read MAME's `output network`. Each line ends in `\r`:
+  `mame_start = vcop3`, then `name = value`, `pause = 1` / `pause = 0`, and `mame_stop = 1` at exit.
+
+| Output | Value |
+|---|---|
+| `P1_CtmRecoil`, `P2_CtmRecoil` | `1` for about 50 ms at each shot fired, then `0` |
+| `P1_Ammo`, `P2_Ammo` | rounds in the magazine |
+| `P1_Clip`, `P2_Clip` | `1` rounds left, `0` empty |
+| `P1_Life`, `P2_Life` | lives left (`0` when not playing) |
+| `P1_Damaged`, `P2_Damaged` | `1` for about 250 ms when hit |
+| `P1_LmpStart`, `P2_LmpStart` | the start button lamps (blinking when the player can start) |
+| `Lamp2`, `Lamp3`, `Lamp5`, `Lamp6` | the cabinet's other lamp outputs (lit normally, flashing when a player is hit) |
+| `pause` | `1` while the pause menu is open |
 
 ## Other variables
 

@@ -42,8 +42,9 @@
 
 namespace vc3::gpu {
 
-// VC3_FAST_UNTIL (testing): set when fast-forward should end early (VC3_FAST_STOP_FILE, kernel/io.cpp).
+// VC3_FAST_UNTIL (testing): set when fast-forward should end early (VC3_FAST_STOP_FRAME, hooks.cpp).
 std::atomic<bool> g_fast_stop{false};
+std::atomic<bool> g_fast_hold{false};  // the fast-forward key is held (set_fast_forward)
 
 namespace {
 
@@ -159,6 +160,12 @@ void note_frame_light() {
     static u64 n = 0, over20 = 0, over33 = 0, logged = 0;
     static double worst = 0, sum = 0;
     const auto now = Clock::now();
+    static unsigned resumes = 0;
+    if (pause::resumes() != resumes) {  // the first frame after the pause menu: not a slow frame
+        resumes = pause::resumes();
+        last = now;
+        return;
+    }
     const double ms = std::chrono::duration<double, std::milli>(now - last).count();
     last = now;
     if (ms > 100.0 && logged < 50 && log::uptime() > 15.0) {  // (not while starting up)
@@ -536,7 +543,10 @@ void vblank_thread() {
         static const double fast_until = std::getenv("VC3_FAST_UNTIL") ? std::atof(std::getenv("VC3_FAST_UNTIL")) : 0;
         static const double fast_factor = std::getenv("VC3_FAST_FACTOR") ? std::max(1.0, std::atof(std::getenv("VC3_FAST_FACTOR"))) : 4.0;
         const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed);
-        next += std::chrono::nanoseconds(s64(fast ? period / fast_factor : period));
+        // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
+        static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
+        const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
+        next += std::chrono::nanoseconds(s64(hold ? period / std::min(hold_factor, 16.0) : fast ? period / fast_factor : period));
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
         platform::sleep_until(next);
@@ -1010,6 +1020,12 @@ void set_vsync(bool on) {
     g_vsync = on;
     g_refresh = -1;  // re-decide everything that depends on it (update_display_mode)
     update_display_mode();
+}
+void set_fast_forward(bool on) {
+    static const bool cheat = std::getenv("VC3_CHEAT_FAST_FORWARD") && std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) > 1;
+    if (!cheat || g_fast_hold.exchange(on) == on) return;
+    static int logged = 0;
+    if (logged < 20 && ++logged) std::fprintf(stderr, "[main] %.1f s: fast-forward %s\n", log::uptime(), on ? "on" : "off");
 }
 void set_crosshair(bool on, float size) {
     g_crosshair_on = on;
