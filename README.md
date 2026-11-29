@@ -15,6 +15,26 @@ The installer checks both, builds the game and unpacks it, then checks the game 
 (`vc3.xbe`, SHA-1 `e22c2b0ecf091a2388d9e3ca7eb9e07ce54d4727`) against the one this code was
 recompiled from.
 
+## System requirements
+
+| | Minimum | Recommended |
+|---|---|---|
+| **OS** | Windows 10 version 1803 (64-bit), or Linux x86-64 with glibc 2.35+ (e.g. Ubuntu 22.04, SteamOS 3) | Windows 10/11 64-bit, or a current Linux distribution |
+| **CPU** | x86-64 with SSE4.2 (Intel Core 2009+, AMD FX / Ryzen), 4 threads | 4 cores / 8 threads or better |
+| **GPU** | OpenGL 4.5 (e.g. NVIDIA GTX 600, AMD HD 7000, Intel HD 500 series or newer) | Vulkan 1.3 (e.g. NVIDIA GTX 900, AMD RX 400, Intel UHD 600 series or newer) |
+| **RAM** | 4 GB | 8 GB |
+| **Disk** | about 600 MB free, on NTFS, ext4, btrfs or similar | an SSD |
+
+- The Steam Deck runs it at full speed.
+- Higher **Resolution** settings (up to 8x) and **SMAA** need a faster graphics card; on older cards keep
+  *Match display* (or 1x-2x) and SMAA off. Older cards whose drivers lack Vulkan 1.3 use OpenGL
+  automatically; some (e.g. older AMD Radeons on Windows) may not reach a steady 60 fps.
+- The game's hard-disk images are stored as sparse files (16 GB in size, almost no space used):
+  exFAT and FAT32 drives can't do that, and FAT32 can't hold them at all, so install to an NTFS
+  (Windows) or ext4/btrfs (Linux) drive.
+- Input: mouse, keyboard and gamepads; lightguns that act as a mouse (e.g. Sinden, GUN4IR) and
+  Wiimotes (with a sensor bar) can aim for each player separately.
+
 ## Playing a release build
 
 1. Download the AppImage (Linux) or the Windows build from the Releases page.
