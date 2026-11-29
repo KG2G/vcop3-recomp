@@ -551,6 +551,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
             break;
         }
         case 0x00077c20: {  // set the current stage ([esp+4]; kept in [0x3DDC54])
+            sched::anti_starvation(true);  // the game is running (boot's thread setup is done)
             // VC3_CHEAT_FINAL: the final stage instead of the chosen mission. Stage table rows
             // at 0x1E4DC0: 0, 1, 2 the three missions, 3 the final stage (fld_stage4a); 9 the
             // attract demo.

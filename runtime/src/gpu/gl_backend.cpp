@@ -1204,7 +1204,9 @@ int zone_side(float x0, float y0, float x1, float y1) {
     // Under a top corner panel (down to y 112: the kill points and the shot names such as
     // JUSTICE SHOT appear there) counts as that corner: decided by the band or by touching the
     // edge, those texts flipped between moving and staying as they changed (jumping about).
-    const bool under_corner = y1 <= 112.0f && (x0 < 200.0f || x1 > 440.0f);
+    // Only text wholly on that side counts: the final boss's name (score font, x 320-446 under the right
+    // half of its centred life bar) reached past x 440 and went off to the right edge without its bar.
+    const bool under_corner = y1 <= 112.0f && ((x0 < 200.0f && x1 <= 272.0f) || (x1 > 440.0f && x0 >= 368.0f));
     if (!(x0 < 50.0f || x1 > 590.0f || y1 <= 72.0f || y0 >= 360.0f || under_corner)) return 0;  // gauge bullets start at x 41; comm window at 58
     const float cx = (std::max(x0, 0.0f) + std::min(x1, 640.0f)) / 2;
     return cx < 320.0f - 48.0f ? -1 : cx > 320.0f + 48.0f ? 1 : 0;

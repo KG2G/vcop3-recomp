@@ -28,10 +28,9 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | Variable | Setting | Values |
 |---|---|---|
 | `VC3_RENDERER` | Renderer | `opengl`, `vulkan` |
-| `VC3_RES_SCALE` | 3D resolution | `auto` (match display), `1`, `2`, `3`, `4`, `6`, `8` (times 640x480) |
+| `VC3_RES_SCALE` | Resolution | `auto` (match display), `1`, `2`, `3`, `4`, `6`, `8` (times 640x480) |
 | `VC3_WIDESCREEN` | Aspect ratio | `auto` (match display), `0` (4:3), `16:9`, `16:10`, `21:9` |
 | `VC3_WIDE_HUD` | HUD in widescreen | `1` at the screen edges, `0` in place |
-| `VC3_WIDE_AIM` | Aim in widescreen | `1` the whole picture, side areas included (default), `0` the 4:3 area only |
 | `VC3_ANISOTROPIC` | Anisotropic filtering | `1` (off), `2`, `4`, `8`, `16` |
 | `VC3_SMAA` | Anti-aliasing (SMAA) | `off`, `low`, `medium`, `high`, `ultra` |
 | `VC3_SHADER_CACHE` | Shader cache | `1` on (default): shaders are kept in `work/shadercache` (about 50 MB; it doesn't grow: older cache versions, a graphics driver's copy unused for 30 days and duplicate entries are removed at startup) and built at startup; `0` off: nothing is kept or precompiled, every shader builds when first needed -- **the game stutters** whenever something new appears, every run. Off also sets `MESA_SHADER_CACHE_DISABLE=true` and `__GL_SHADER_DISK_CACHE=0` (unless already set) so Mesa and NVIDIA drivers keep no cache either; the AMD Windows driver's cache can only be limited or cleared in AMD Software |
@@ -85,6 +84,7 @@ so recoil guns, rumble and lamp tools can react:
 |---|---|
 | `VC3_VK_DEVICE` | Vulkan: index of the graphics card to use (`0`, `1`, ...), when there are several. |
 | `VC3_VK_VALIDATION` | Vulkan: `1` enables the validation layer (needs it installed; for reporting renderer bugs). |
+| `VC3_WIDE_AIM` | `0` aims only in the 4:3 middle of a widescreen picture, as on the arcade (by default the whole picture, side areas included). |
 | `VC3_TRACE_HITCH` | `1` writes every slow frame, with its cause, to `vc3.log` (for reporting stutter). |
 | `VC3_GL_STATE_CACHE` | OpenGL: `0` sends every piece of drawing state again for each draw instead of only what changed (for a driver that misbehaves; slower). |
 | `VC3_GL_SAMPLERS` | OpenGL: `0` writes texture filtering into each texture for every draw instead of using sampler objects (the older way; slower on some drivers). |

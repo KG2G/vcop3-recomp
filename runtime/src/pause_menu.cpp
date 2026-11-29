@@ -37,7 +37,7 @@ Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_aim", "wide_hud"};
+const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud"};
 
 void destroy() {
     if (g_ctx) {
@@ -129,7 +129,6 @@ void apply(const char* key, const std::string& v) {
     } else if (!std::strcmp(key, "vsync")) gpu::set_vsync(v != "0");
     else if (!std::strcmp(key, "crosshair") || !std::strcmp(key, "crosshair_size"))
         gpu::set_crosshair(settings::get("crosshair") != "off", float(std::atof(settings::get("crosshair_size").c_str())));
-    else if (!std::strcmp(key, "wide_aim")) io::set_wide_aim(v != "0");
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");
 }
 

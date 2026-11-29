@@ -52,6 +52,8 @@ struct Waiter {
     int64_t seq;  // order within a priority: lower first (front placements are negative)
     std::atomic<bool> granted{false};
     int64_t granted_at = 0;  // steady-clock ns (handoff timing for the log)
+    int64_t queued_at = std::chrono::steady_clock::now().time_since_epoch().count();  // (anti-starvation)
+    bool boost = false;      // granted because it starved: runs at kBoostPriority for one slice
 #ifdef _WIN32
     void* wake = t_wake;
 #else
@@ -66,6 +68,16 @@ int g_owner_priority = 0;
 int64_t g_seq = 0, g_front_seq = 0;
 std::vector<Waiter*> g_waiters;
 std::atomic<int> g_best_waiting{INT_MIN};  // highest priority among waiters (INT_MIN: none)
+// Anti-starvation, as the NT kernel's balance-set manager does: a ready thread that hasn't had the CPU
+// for a while runs once at a raised priority. Without it, a higher-priority thread spinning on work a
+// lower one must do (CRI's thread 7, priority 10, waiting on threads of 6-9) held the game still until
+// a pause reshuffled the threads (issue #23: "pressing Esc twice fixes it").
+constexpr int64_t kStarveNs = 100'000'000;  // waited this long for the lock: its turn
+constexpr int64_t kBoostNs = 20'000'000;    // ... for one time slice
+constexpr int kBoostPriority = 15;
+std::atomic<int64_t> g_oldest_wait{INT64_MAX};  // queued_at of the longest waiter (INT64_MAX: none)
+std::atomic<bool> g_starve_on{false};  // from the first stage on (sched::anti_starvation): boot's thread setup as before
+thread_local int64_t t_boost_until = 0;
 // Handoff timing for the log: from being granted the lock to running.
 std::atomic<unsigned long long> g_handoffs{0}, g_handoff_ns_sum{0}, g_handoff_ns_max{0};
 std::atomic<int64_t> g_owner_since{0};      // steady-clock ns when the current owner got the lock
@@ -104,17 +116,41 @@ void trace_report() {
     std::fprintf(stderr, "%s\n", r.c_str());
 }
 
-int my_priority() { return g_fifo ? 0 : t_priority ? t_priority->load(std::memory_order_relaxed) : kHostPriority; }
+int64_t now_ns() { return std::chrono::steady_clock::now().time_since_epoch().count(); }
+
+int my_priority() {
+    if (g_fifo) return 0;
+    if (!t_priority) return kHostPriority;
+    const int p = t_priority->load(std::memory_order_relaxed);
+    if (t_boost_until) {
+        if (now_ns() < t_boost_until) return std::max(p, kBoostPriority);
+        t_boost_until = 0;
+    }
+    return p;
+}
 
 void update_best() {
     int best = INT_MIN;
-    for (const Waiter* w : g_waiters) best = std::max(best, g_fifo ? 0 : w->priority());
+    int64_t oldest = INT64_MAX;
+    for (const Waiter* w : g_waiters) {
+        best = std::max(best, g_fifo ? 0 : w->priority());
+        oldest = std::min(oldest, w->queued_at);
+    }
     g_best_waiting.store(best, std::memory_order_relaxed);
+    g_oldest_wait.store(oldest, std::memory_order_relaxed);
+}
+
+// A waiter has gone without the lock for kStarveNs.
+bool starving() {
+    if (g_fifo || !g_starve_on.load(std::memory_order_relaxed)) return false;
+    const int64_t oldest = g_oldest_wait.load(std::memory_order_relaxed);
+    return oldest != INT64_MAX && now_ns() - oldest > kStarveNs;
 }
 
 }  // namespace
 
 void set_priority_source(const std::atomic<int>* p) { t_priority = p; }
+void anti_starvation(bool on) { g_starve_on = on; }
 
 void priority_changed() {
     std::lock_guard lk(g_m);
@@ -151,6 +187,13 @@ static void acquire_raw(bool front = false) {
     w.wake->wait(lk, [&] { return w.granted.load(std::memory_order_relaxed); });
     lk.unlock();
 #endif
+    if (w.boost) {
+        t_boost_until = now_ns() + kBoostNs;
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 20)
+            std::fprintf(stderr, "[sched] a thread (priority %d) waited %.0f ms for its turn: given one (anti-starvation)\n", prio,
+                         double(w.granted_at - w.queued_at) / 1e6);
+    }
     {
         const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto ns = uint64_t(std::max<int64_t>(0, now - w.granted_at));
@@ -209,13 +252,25 @@ void gil_release() {
                 const int pa = g_fifo ? 0 : a->priority(), pb = g_fifo ? 0 : b->priority();
                 if (pa > pb || (pa == pb && a->seq < b->seq)) best = i;
             }
+            // Anti-starvation: the longest waiter, once it has waited kStarveNs, goes first (boosted).
+            bool boost = false;
+            if (starving()) {
+                size_t oldest = 0;
+                for (size_t i = 1; i < g_waiters.size(); ++i)
+                    if (g_waiters[i]->queued_at < g_waiters[oldest]->queued_at) oldest = i;
+                if (oldest != best) {
+                    best = oldest;
+                    boost = true;
+                }
+            }
             Waiter* w = g_waiters[best];
+            w->boost = boost;
             g_waiters.erase(g_waiters.begin() + std::ptrdiff_t(best));
             update_best();
             const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
             g_owner_since.store(now, std::memory_order_relaxed);
             g_owned = true;
-            g_owner_priority = g_fifo ? 0 : w->priority();
+            g_owner_priority = g_fifo ? 0 : boost ? std::max(w->priority(), kBoostPriority) : w->priority();
             w->granted_at = now;
 #ifdef _WIN32
             void* const wake = w->wake;  // (w may be gone once granted: copy first)
@@ -270,6 +325,10 @@ void start_preemption() {
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::microseconds(std::max(slice_us / 4, 250)));
                 if (g_best_waiting.load(std::memory_order_relaxed) == INT_MIN) continue;
+                if (starving()) {  // someone has had no turn for too long: the owner gives way at its next chance
+                    g_yield_request.store(true, std::memory_order_relaxed);
+                    continue;
+                }
                 const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
                 if (now - g_owner_since.load(std::memory_order_relaxed) >= slice_ns)
                     g_yield_request.store(true, std::memory_order_relaxed);
@@ -298,7 +357,7 @@ bool preempted() { return g_best_waiting.load(std::memory_order_relaxed) > my_pr
 bool should_yield() {
     // Time slices only rotate among threads of equal priority; a lower-priority
     // thread never runs while a higher one is ready.
-    return g_best_waiting.load(std::memory_order_relaxed) >= my_priority();
+    return g_best_waiting.load(std::memory_order_relaxed) >= my_priority() || starving();
 }
 
 void yield_to_equals() {

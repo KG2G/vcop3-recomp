@@ -31,6 +31,9 @@ void start_preemption();  // idempotent
 // The calling host thread's scheduling priority (a guest thread's current priority;
 // read on every acquisition). Threads without one outrank all guest threads.
 void set_priority_source(const std::atomic<int>* priority);
+// A ready thread that has waited 100 ms for the lock gets one boosted time slice (NT's anti-starvation);
+// switched on once the game runs (the first stage), so boot's thread setup is as before.
+void anti_starvation(bool on);
 // A thread of equal or higher priority is waiting (time-slice rotation may hand over).
 bool should_yield();
 // A strictly higher-priority thread is waiting; yield_preempted() hands it the lock and

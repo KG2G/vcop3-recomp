@@ -28,8 +28,7 @@ const std::vector<Option> kOptions = {
     {"res_scale", "VC3_RES_SCALE", "Graphics", "Resolution",
      "Internal 3D resolution as a multiple of the original 640x480. Match display picks the "
      "multiple closest to your screen's height (3x for 1440p, 2x for 1080p and the Steam Deck).",
-     {{"auto", "Match display"}, {"1", "1x (640x480)"}, {"2", "2x (1280x960)"}, {"3", "3x (1920x1440)"}, {"4", "4x (2560x1920)"},
-      {"6", "6x (3840x2880)"}, {"8", "8x (5120x3840)"}},
+     {{"auto", "Match display"}, {"1", "1x"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"6", "6x"}, {"8", "8x"}},
      "auto"},
     {"widescreen", "VC3_WIDESCREEN", "Graphics", "Aspect ratio",
      "Widescreen shows more of the 3D scene at the sides; aiming stays exact. Match display "
@@ -38,10 +37,8 @@ const std::vector<Option> kOptions = {
     {"wide_hud", "VC3_WIDE_HUD", "Graphics", "HUD in widescreen",
      "Move the score, ammo and lives panels out to the screen edges in widescreen.",
      {{"1", "At the edges"}, {"0", "In the 4:3 area"}}, "1"},
-    {"wide_aim", "VC3_WIDE_AIM", "Graphics", "Aim in widescreen",
-     "Whole picture: aim and shoot anywhere, the widescreen side areas included. 4:3 area: only the "
-     "middle part, as on the arcade (the sides just show more of the scene).",
-     {{"1", "Whole picture"}, {"0", "4:3 area"}}, "1"},
+    // (Aiming covers the whole widescreen picture, side areas included. VC3_WIDE_AIM=0, testing: only the
+    // 4:3 area, as on the arcade -- io/jvs.cpp.)
     {"anisotropic", "VC3_ANISOTROPIC", "Graphics", "Anisotropic filtering",
      "Sharper textures on surfaces seen at an angle (floors, roads, walls).",
      {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, "16"},
@@ -108,7 +105,7 @@ const std::vector<Option> kOptions = {
     {"cheat_slowmo", "VC3_CHEAT_SLOWMO", "Cheats", "Infinite E.S. slow motion",
      "The E.S. gauge (pedal slow motion) never runs down.", {{"0", "Off"}, {"1", "On"}}, "0"},
     {"cheat_final", "VC3_CHEAT_FINAL", "Cheats", "Start at the final stage",
-     "Whichever mission is chosen, the final stage is played instead.", {{"0", "Off"}, {"1", "On"}}, "0"},
+     "After you press Start, the game goes straight to the final stage (no mission select).", {{"0", "Off"}, {"1", "On"}}, "0"},
     {"cheat_turbo", "VC3_CHEAT_TURBO", "Cheats", "Turbo fire",
      "Holding the trigger keeps firing, as fast as the gun allows, with the guns that fire once per pull "
      "(handgun, shotgun, magnum, missile launcher); the machine guns fire as usual. Reloading is still up to you.",

@@ -55,7 +55,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 
 - **Settings**: renderer (OpenGL / Vulkan), 3D resolution (Match display or 1x-8x), aspect
   ratio (4:3, 16:9, 16:10, 21:9) with the HUD at the screen edges and aiming / shooting across the
-  whole picture (or only the 4:3 area, as on the arcade), anisotropic filtering, SMAA, shader cache (on, or off to keep nothing on disk at the cost of stutter),
+  whole picture, anisotropic filtering, SMAA, shader cache (on, or off to keep nothing on disk at the cost of stutter),
   display mode (fullscreen / windowed), window size, crosshair, its size and a custom crosshair image per player, Sinden lightgun border, vsync,
   sound, free play, cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo fire, fast-forward while a key is held (Tab by default), a
   starting weapon or all of them).
