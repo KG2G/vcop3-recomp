@@ -6,9 +6,12 @@
 //                         mice/guns don't share a cursor (Linux: evdev, needs read access to
 //                         /dev/input; Windows: Raw Input for mice / guns, HID for Wiimotes)
 //             "pad"       the player's gamepad, right stick (left stick: "pad_left")
+//             "keys"      the player's aim bindings (up / down / left / right: keys or buttons; they
+//                         also work alongside a gamepad stick)
 //             "none"
 //   pad:      which gamepad belongs to the player: "1", "2", ... (connection order)
-//   bindings: comma-separated inputs per action (trigger, reload, pedal, change, start, coin):
+//   bindings: comma-separated inputs per action (trigger, reload, pedal, change, start, coin,
+//             and up, down, left, right: moving the aim):
 //             "key:NAME"   keyboard key (SDL key name, e.g. "Space", "1")
 //             "mouse:BTN"  the player's mouse / lightgun button: left, right, middle, x1, x2
 //             "pad:BTN"    the player's gamepad: a, b, x, y, back, start, leftshoulder,
@@ -54,7 +57,8 @@ std::vector<std::string> raw_device_names(bool* access_ok = nullptr);
 
 // Default bindings per player and action (for the launcher's reset).
 std::string default_binding(int player, const char* action);
-extern const char* const kActions[6];        // trigger, reload, pedal, change, start, coin
-extern const char* const kActionLabels[6];
+constexpr int kActionCount = 10;
+extern const char* const kActions[kActionCount];  // trigger, reload, pedal, change, start, coin, up, down, left, right
+extern const char* const kActionLabels[kActionCount];
 
 }  // namespace vc3::io::input

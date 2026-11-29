@@ -11,12 +11,17 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <thread>
+#include <chrono>
 
 #include "log.h"
 #include "vc3/helpers.h"
 #include "vc3/recomp.h"
 #include "vc3/memory.h"
 #include "io/outputs.h"
+#include "kernel/ps.h"
+#include "pause.h"
+#include "scheduler.h"
 #include "io/jvs.h"
 
 #include "gpu/gl_backend.h"
@@ -211,7 +216,58 @@ void request_scene_skip() {}
 
 std::atomic<unsigned long> g_vblanks{0};  // per_vblank calls (for logs)
 
+// Stall reports (issue #23: the game sometimes stops at an area change; pause + resume gets it
+// going again). A watchdog: while someone is playing and the game isn't paused, the stage's frame
+// counter ([0x3DDC60]) not moving for 3 s logs what every guest thread is doing. (The first few
+// times per run; also when it moves again, how long it stood.)
+void stall_watchdog() {
+    using Clock = std::chrono::steady_clock;
+    int32_t last = -1;
+    Clock::time_point since = Clock::now();
+    int reported = 0;  // dumps for this stall: at 3 s, and again at 10 s (what changed: who spins)
+    int reports = 0;
+    // VC3_STALL_MS=N (testing): dump after N ms instead (one dump per stall; for short hitches).
+    static const int short_ms = std::getenv("VC3_STALL_MS") ? std::atoi(std::getenv("VC3_STALL_MS")) : 0;
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(short_ms > 0 ? 20 : 200));
+        const int32_t frame = rd<int32_t>(0x003DDC60);
+        const bool playing = player_in_game(0) || player_in_game(1);
+        const auto now = Clock::now();
+        if (frame != last || !playing || pause::active()) {
+            if (reported)
+                std::fprintf(stderr, "[stall] %.0f s: the game moved on after %.1f s (%s)\n", log::uptime(),
+                             std::chrono::duration<double>(now - since).count(),
+                             pause::active() ? "paused" : !playing ? "no player in game" : "by itself");
+            last = frame;
+            since = now;
+            reported = 0;
+            continue;
+        }
+        const int secs = reported == 0 ? 3 : 10;
+        if (short_ms > 0) {
+            if (reported >= 1 || now - since < std::chrono::milliseconds(short_ms) || reports >= 200) continue;
+            ++reported;
+            ++reports;
+            std::fprintf(stderr, "[stall] %.1f s: the game hasn't advanced for %d ms (stage frame %d, vblank %lu); %s\n%s",
+                         log::uptime(), short_ms, frame, g_vblanks.load(), sched::describe_lock().c_str(),
+                         kernel::ps::dump_threads().c_str());
+            continue;
+        }
+        if (reported >= 2 || now - since < std::chrono::seconds(secs) || reports >= 10) continue;
+        ++reported;
+        ++reports;
+        std::fprintf(stderr, "[stall] %.0f s: the game hasn't advanced for %d s (stage %d, stage frame %d, vblank %lu); %s\n%s",
+                     log::uptime(), secs, rd<int32_t>(0x003DDC54), frame, g_vblanks.load(), sched::describe_lock().c_str(),
+                     kernel::ps::dump_threads().c_str());
+    }
+}
+
 void per_vblank() {
+    static const bool watchdog = [] {
+        if (!(std::getenv("VC3_STALL_WATCH") && !std::strcmp(std::getenv("VC3_STALL_WATCH"), "0"))) std::thread(stall_watchdog).detach();
+        return true;
+    }();
+    (void)watchdog;
     g_vblanks.fetch_add(1, std::memory_order_relaxed);
     game_outputs();
     cheats();
@@ -574,6 +630,32 @@ void guest_hook(Cpu& c, uint32_t entry) {
             const int n = ++seen[key];
             if (n <= 3 || n % 300 == 0)
                 std::fprintf(stderr, "[sound] vblank %lu sf %d: %s (x%d)\n", g_vblanks.load(std::memory_order_relaxed), rd<int32_t>(0x003DDC60), key.c_str(), n);
+            break;
+        }
+        case 0x001885ce: {  // DSOUND: wait for a stopping voice ([this+0x12] bit 0x8000) to be off -- VC3_TRACE_APU
+            static const bool trace = std::getenv("VC3_TRACE_APU") != nullptr;
+            if (!trace) break;
+            const uint16_t flags = rd<uint16_t>(c.ecx + 0x12);
+            if ((flags & 0x8001) != 0x8001) break;  // nothing to wait for
+            std::string chain;
+            for (uint32_t i = 0, n = 0; i < 48 && n < 6; ++i) {
+                const uint32_t w = rd<uint32_t>(c.esp + 4 * i);
+                if (w >= 0x00011000u && w < 0x001B3000u) {
+                    char b[12];
+                    std::snprintf(b, sizeof b, " %06x", w);
+                    chain += b;
+                    ++n;
+                }
+            }
+            std::fprintf(stderr, "[dsound] %.2f s: waiting for voice object %08x to stop (flags %04x); from%s\n", log::uptime(),
+                         c.ecx, flags, chain.c_str());
+            break;
+        }
+        case 0x0018785e: {  // DSOUND: the 500 ms wait for a stopping voice timed out: forced off -- VC3_TRACE_APU
+            static const bool trace = std::getenv("VC3_TRACE_APU") != nullptr;
+            if (trace)
+                std::fprintf(stderr, "[dsound] %.2f s: voice object %08x never reported off: forced off after 500 ms (flags %04x)\n",
+                             log::uptime(), c.ecx, rd<uint16_t>(c.ecx + 0x12));
             break;
         }
         case 0x001878c3:    // DSOUND voice release / voice activate: who calls them (sound tracing)

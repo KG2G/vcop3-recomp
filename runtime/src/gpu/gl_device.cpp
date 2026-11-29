@@ -362,6 +362,7 @@ void init_program_cache() {
         std::filesystem::create_directories(dir, ec);
         if (!ec) {
             g_cache_dir = dir;
+            shader_store::mark_used(g_cache_dir);  // (housekeeping keeps caches used in the last 30 days)
             const auto t0 = std::chrono::steady_clock::now();
             size_t n = 0;
             for (const auto& e : std::filesystem::directory_iterator(g_cache_dir, ec)) {
@@ -480,6 +481,10 @@ public:
     }
     void destroy_texture(Tex t) override {
         if (!t) return;
+        swizzle_.erase(t.id);
+        for (GLuint& b : c_.tex)
+            if (b == t.id) b = ~0u;  // (a new texture may get the same name)
+        c_.fbo = ~0u;  // its framebuffers go below
         for (auto it = fbos_.begin(); it != fbos_.end();)
             if (it->first.first == t.id || it->first.second == t.id) {
                 glDeleteFramebuffers(1, &it->second);
@@ -515,7 +520,7 @@ public:
         glCopyImageSubData(src.id, GL_TEXTURE_2D, 0, x, y, 0, dst.id, GL_TEXTURE_2D, 0, x, y, 0, w, h, 1);
     }
     void blit(Tex src, int sx0, int sy0, int sx1, int sy1, Tex dst, int dx0, int dy0, int dx1, int dy1, bool linear) override {
-        glDisable(GL_SCISSOR_TEST);  // blits obey the scissor a draw may have left on
+        enable(kEnScissor, GL_SCISSOR_TEST, false);  // blits obey the scissor a draw may have left on
         glBlitNamedFramebuffer(fbo(src.id, 0), fbo(dst.id, 0), sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, GL_COLOR_BUFFER_BIT,
                                linear ? GL_LINEAR : GL_NEAREST);
     }
@@ -575,34 +580,42 @@ public:
     // ---- rendering
     void set_target(Tex color, Tex depth, int w, int h) override {
         depth_bound_ = depth.id != 0;
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo(color.id, depth.id));
-        glViewport(0, 0, w, h);
+        const GLuint f = fbo(color.id, depth.id);
+        if (f != c_.fbo) {
+            glBindFramebuffer(GL_FRAMEBUFFER, f);
+            c_.fbo = f;
+        }
+        if (w != c_.vw || h != c_.vh) {
+            glViewport(0, 0, w, h);
+            c_.vw = w;
+            c_.vh = h;
+        }
         target_w_ = w;
         target_h_ = h;
     }
     void clear(int x, int y, int w, int h, bool color, u8 color_mask, const float rgba[4], bool depth, float z, bool stencil,
                u8 s) override {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(x, y, w, h);
+        enable(kEnScissor, GL_SCISSOR_TEST, true);
+        scissor(x, y, w, h);
         GLbitfield mask = 0;
         if (color) {
-            glColorMask(color_mask & 1, (color_mask >> 1) & 1, (color_mask >> 2) & 1, (color_mask >> 3) & 1);
+            color_mask_set(color_mask & 0xF);
             glClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
             mask |= GL_COLOR_BUFFER_BIT;
         }
         if (depth) {
-            glDepthMask(GL_TRUE);
+            depth_mask_set(true);
             glClearDepth(z);
             mask |= GL_DEPTH_BUFFER_BIT;
         }
         if (stencil) {
-            glStencilMask(0xFF);
+            stencil_mask_set(0xFF);
             glClearStencil(GLint(s));
             mask |= GL_STENCIL_BUFFER_BIT;
         }
         if (mask) glClear(mask);
-        glDisable(GL_SCISSOR_TEST);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        enable(kEnScissor, GL_SCISSOR_TEST, false);
+        color_mask_set(0xF);
     }
     Program program(const std::string& vs_in, const std::string& fs) override {
         shader_store::save(vs_in, fs);
@@ -651,85 +664,141 @@ public:
             r.key.prog = 0;
             shader_store::record_recipe(&r, sizeof r);
         }
-        glUseProgram(dc.prog.id);
-        // Textures (2D units 4-7, cube 8-11, as the shaders' bindings)
+        // VC3_GL_STATE_CACHE=0 (testing / a driver that misbehaves): every state call made again each draw.
+        static const bool no_cache = std::getenv("VC3_GL_STATE_CACHE") && !std::strcmp(std::getenv("VC3_GL_STATE_CACHE"), "0");
+        // VC3_GL_SAMPLERS=0: filtering and wrapping written into each texture per draw (the old way).
+        static const bool no_samplers = std::getenv("VC3_GL_SAMPLERS") && !std::strcmp(std::getenv("VC3_GL_SAMPLERS"), "0");
+        if (no_cache) {
+            c_ = StateCache{};
+        }
+        if (c_.prog != dc.prog.id) {
+            glUseProgram(dc.prog.id);
+            c_.prog = dc.prog.id;
+        }
+        // Textures (2D units 4-7, cube 8-11, as the shaders' bindings). Filtering and wrapping come from
+        // a sampler object per distinct setup (bound in one call) instead of being written into the
+        // texture for every draw: on some drivers (AMD's OpenGL for older Radeons) each texture-parameter
+        // change makes the driver re-check the texture, and with ~13 per texture per draw that alone
+        // could take longer than a frame.
         for (int i = 0; i < 8; ++i) {
             const Tex t = dc.tex[i];
             if (!t) continue;
-            const SamplerDesc& s = dc.samp[i];
-            glBindTextureUnit(GLuint(4 + i), t.id);
-            GLint minf = s.min == kNearest ? GL_NEAREST : GL_LINEAR;
-            if (s.mip == kMipNearest) minf = s.min == kNearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
-            else if (s.mip == kMipLinear) minf = s.min == kNearest ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
-            glTextureParameteri(t.id, GL_TEXTURE_MIN_FILTER, minf);
-            glTextureParameteri(t.id, GL_TEXTURE_MAG_FILTER, s.mag == kNearest ? GL_NEAREST : GL_LINEAR);
-            glTextureParameterf(t.id, GL_TEXTURE_LOD_BIAS, s.lod_bias);
-            glTextureParameterf(t.id, GL_TEXTURE_MIN_LOD, s.min_lod);
-            glTextureParameterf(t.id, GL_TEXTURE_MAX_LOD, s.max_lod);
-            glTextureParameteri(t.id, GL_TEXTURE_WRAP_S, gl_wrap(s.wrap_u));
-            glTextureParameteri(t.id, GL_TEXTURE_WRAP_T, gl_wrap(s.wrap_v));
-            glTextureParameterfv(t.id, GL_TEXTURE_BORDER_COLOR, s.border);
-            glTextureParameteri(t.id, GL_TEXTURE_SWIZZLE_A, s.alpha_one ? GL_ONE : GL_ALPHA);
-            // Anisotropic filtering (VC3_ANISOTROPIC) for linearly filtered textures. The game
-            // rarely uses mipmaps; on level 0 alone it still samples along the direction a
-            // surface recedes (less shimmer on floors and walls seen at an angle).
-            glTextureParameterf(t.id, GL_TEXTURE_MAX_ANISOTROPY, s.min == kLinear ? max_aniso_ : 1.0f);
+            const SamplerDesc& sd = dc.samp[i];
+            const GLuint unit = GLuint(4 + i);
+            if (c_.tex[i] != t.id) {
+                glBindTextureUnit(unit, t.id);
+                c_.tex[i] = t.id;
+            }
+            if (no_samplers) {
+                if (c_.samp[i] != 0) {
+                    glBindSampler(unit, 0);
+                    c_.samp[i] = 0;
+                }
+                GLint minf = sd.min == kNearest ? GL_NEAREST : GL_LINEAR;
+                if (sd.mip == kMipNearest) minf = sd.min == kNearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
+                else if (sd.mip == kMipLinear) minf = sd.min == kNearest ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
+                glTextureParameteri(t.id, GL_TEXTURE_MIN_FILTER, minf);
+                glTextureParameteri(t.id, GL_TEXTURE_MAG_FILTER, sd.mag == kNearest ? GL_NEAREST : GL_LINEAR);
+                glTextureParameterf(t.id, GL_TEXTURE_LOD_BIAS, sd.lod_bias);
+                glTextureParameterf(t.id, GL_TEXTURE_MIN_LOD, sd.min_lod);
+                glTextureParameterf(t.id, GL_TEXTURE_MAX_LOD, sd.max_lod);
+                glTextureParameteri(t.id, GL_TEXTURE_WRAP_S, gl_wrap(sd.wrap_u));
+                glTextureParameteri(t.id, GL_TEXTURE_WRAP_T, gl_wrap(sd.wrap_v));
+                glTextureParameterfv(t.id, GL_TEXTURE_BORDER_COLOR, sd.border);
+                glTextureParameterf(t.id, GL_TEXTURE_MAX_ANISOTROPY, sd.min == kLinear ? max_aniso_ : 1.0f);
+            } else {
+                const GLuint smp = sampler(sd);
+                if (c_.samp[i] != smp) {
+                    glBindSampler(unit, smp);
+                    c_.samp[i] = smp;
+                }
+            }
+            // Swizzle is the texture's own (not a sampler's): only when it changes.
+            auto& sw = swizzle_[t.id];
+            if (sw != (sd.alpha_one ? 2 : 1)) {
+                glTextureParameteri(t.id, GL_TEXTURE_SWIZZLE_A, sd.alpha_one ? GL_ONE : GL_ALPHA);
+                sw = sd.alpha_one ? 2 : 1;
+            }
         }
         // Uniform blocks / HUD storage
-        if (dc.ubo0) glBindBufferRange(GL_UNIFORM_BUFFER, 0, dc.ubo0.buf, GLintptr(dc.ubo0.off), GLsizeiptr(dc.ubo0.size));
-        if (dc.ubo1) glBindBufferRange(GL_UNIFORM_BUFFER, 1, dc.ubo1.buf, GLintptr(dc.ubo1.off), GLsizeiptr(dc.ubo1.size));
-        if (dc.hud) glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 3, dc.hud.buf, GLintptr(dc.hud.off), GLsizeiptr(dc.hud.size));
+        if (dc.ubo0) bind_range(0, GL_UNIFORM_BUFFER, 0, dc.ubo0);
+        if (dc.ubo1) bind_range(1, GL_UNIFORM_BUFFER, 1, dc.ubo1);
+        if (dc.hud) bind_range(2, GL_SHADER_STORAGE_BUFFER, 3, dc.hud);
 
-        // Fixed-function state
+        // Fixed-function state (each call only when the value changes)
         const RasterState& r = dc.rs;
-        if (r.scissor) {
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(r.sx, r.sy, r.sw, r.sh);
-        } else {
-            glDisable(GL_SCISSOR_TEST);
+        enable(kEnScissor, GL_SCISSOR_TEST, r.scissor);
+        if (r.scissor) scissor(r.sx, r.sy, r.sw, r.sh);
+        const bool depth_on = r.depth_test || r.depth_write;  // writes without test: GL needs the test enabled
+        enable(kEnDepth, GL_DEPTH_TEST, depth_on);
+        if (depth_on) {
+            const GLenum f = r.depth_test ? gl_compare(r.depth_func) : GL_ALWAYS;
+            if (c_.depth_func != f) {
+                glDepthFunc(f);
+                c_.depth_func = f;
+            }
         }
-        if (r.depth_test || r.depth_write) {  // writes without test: GL needs the test enabled
-            glEnable(GL_DEPTH_TEST);
-            glDepthFunc(r.depth_test ? gl_compare(r.depth_func) : GL_ALWAYS);
-        } else {
-            glDisable(GL_DEPTH_TEST);
-        }
-        glDepthMask(r.depth_write ? GL_TRUE : GL_FALSE);
-        if (r.poly_offset) {
-            glEnable(GL_POLYGON_OFFSET_FILL);
-            glEnable(GL_POLYGON_OFFSET_LINE);
-            glEnable(GL_POLYGON_OFFSET_POINT);
+        depth_mask_set(r.depth_write);
+        enable(kEnOffsetFill, GL_POLYGON_OFFSET_FILL, r.poly_offset);
+        enable(kEnOffsetLine, GL_POLYGON_OFFSET_LINE, r.poly_offset);
+        enable(kEnOffsetPoint, GL_POLYGON_OFFSET_POINT, r.poly_offset);
+        if (r.poly_offset && (c_.po_scale != r.poly_offset_scale || c_.po_units != r.poly_offset_units || !c_.po_set)) {
             glPolygonOffset(r.poly_offset_scale, r.poly_offset_units);
-        } else {
-            glDisable(GL_POLYGON_OFFSET_FILL);
-            glDisable(GL_POLYGON_OFFSET_LINE);
-            glDisable(GL_POLYGON_OFFSET_POINT);
+            c_.po_scale = r.poly_offset_scale;
+            c_.po_units = r.poly_offset_units;
+            c_.po_set = true;
         }
+        enable(kEnStencil, GL_STENCIL_TEST, r.stencil_test);
         if (r.stencil_test) {
-            glEnable(GL_STENCIL_TEST);
-            glStencilFunc(gl_compare(r.stencil_func), GLint(r.stencil_ref), r.stencil_read_mask);
-            glStencilOp(gl_stencil_op(r.stencil_fail), gl_stencil_op(r.stencil_zfail), gl_stencil_op(r.stencil_zpass));
-            glStencilMask(r.stencil_write_mask);
-        } else {
-            glDisable(GL_STENCIL_TEST);
+            const GLenum f = gl_compare(r.stencil_func);
+            if (c_.st_func != f || c_.st_ref != GLint(r.stencil_ref) || c_.st_rmask != r.stencil_read_mask) {
+                glStencilFunc(f, GLint(r.stencil_ref), r.stencil_read_mask);
+                c_.st_func = f;
+                c_.st_ref = GLint(r.stencil_ref);
+                c_.st_rmask = r.stencil_read_mask;
+            }
+            const GLenum f1 = gl_stencil_op(r.stencil_fail), f2 = gl_stencil_op(r.stencil_zfail), f3 = gl_stencil_op(r.stencil_zpass);
+            if (c_.st_op[0] != f1 || c_.st_op[1] != f2 || c_.st_op[2] != f3) {
+                glStencilOp(f1, f2, f3);
+                c_.st_op[0] = f1;
+                c_.st_op[1] = f2;
+                c_.st_op[2] = f3;
+            }
+            stencil_mask_set(r.stencil_write_mask);
         }
+        enable(kEnBlend, GL_BLEND, r.blend);
         if (r.blend) {
-            glEnable(GL_BLEND);
-            glBlendFunc(gl_blend_factor(r.blend_src), gl_blend_factor(r.blend_dst));
-            glBlendEquation(gl_blend_eq(r.blend_eq));
-            glBlendColor(r.blend_color[0], r.blend_color[1], r.blend_color[2], r.blend_color[3]);
-        } else {
-            glDisable(GL_BLEND);
+            const GLenum bs = gl_blend_factor(r.blend_src), bd = gl_blend_factor(r.blend_dst), be = gl_blend_eq(r.blend_eq);
+            if (c_.bl_src != bs || c_.bl_dst != bd) {
+                glBlendFunc(bs, bd);
+                c_.bl_src = bs;
+                c_.bl_dst = bd;
+            }
+            if (c_.bl_eq != be) {
+                glBlendEquation(be);
+                c_.bl_eq = be;
+            }
+            if (!c_.bl_color_set || std::memcmp(c_.bl_color, r.blend_color, sizeof c_.bl_color) != 0) {
+                glBlendColor(r.blend_color[0], r.blend_color[1], r.blend_color[2], r.blend_color[3]);
+                std::memcpy(c_.bl_color, r.blend_color, sizeof c_.bl_color);
+                c_.bl_color_set = true;
+            }
         }
-        glColorMask(r.color_mask & 1, (r.color_mask >> 1) & 1, (r.color_mask >> 2) & 1, (r.color_mask >> 3) & 1);
+        color_mask_set(r.color_mask & 0xF);
         // Window y runs the same way as the guest's screen y here (lower-left origin with
         // row 0 at the bottom), so GL's winding is the mirror of the NV2A's: swap CW/CCW.
-        glFrontFace(r.front_ccw ? GL_CW : GL_CCW);
+        const GLenum front = r.front_ccw ? GL_CW : GL_CCW;
+        if (c_.front != front) {
+            glFrontFace(front);
+            c_.front = front;
+        }
+        enable(kEnCull, GL_CULL_FACE, r.cull != kCullNone);
         if (r.cull != kCullNone) {
-            glEnable(GL_CULL_FACE);
-            glCullFace(r.cull == kCullFront ? GL_FRONT : r.cull == kCullBack ? GL_BACK : GL_FRONT_AND_BACK);
-        } else {
-            glDisable(GL_CULL_FACE);
+            const GLenum cf = r.cull == kCullFront ? GL_FRONT : r.cull == kCullBack ? GL_BACK : GL_FRONT_AND_BACK;
+            if (c_.cull != cf) {
+                glCullFace(cf);
+                c_.cull = cf;
+            }
         }
 
         // Vertex input
@@ -757,27 +826,49 @@ public:
                 attr_on_ |= 1u << loc;
             }
             const GLuint rel = at.offset;
-            switch (at.fmt) {
-                case kF32x1: case kF32x2: case kF32x3: case kF32x4:
-                    glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kF32x1), GL_FLOAT, GL_FALSE, rel); break;
-                case kUN8x1: case kUN8x2: case kUN8x3: case kUN8x4:
-                    glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kUN8x1), GL_UNSIGNED_BYTE, GL_TRUE, rel); break;
-                case kBGRA8: glVertexArrayAttribFormat(vao_, loc, GL_BGRA, GL_UNSIGNED_BYTE, GL_TRUE, rel); break;
-                case kSN16x1: case kSN16x2: case kSN16x3: case kSN16x4:
-                    glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kSN16x1), GL_SHORT, GL_TRUE, rel); break;
-                case kS16x1: case kS16x2: case kS16x3: case kS16x4:
-                    glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kS16x1), GL_SHORT, GL_FALSE, rel); break;
-                case kU32x1: glVertexArrayAttribIFormat(vao_, loc, 1, GL_UNSIGNED_INT, rel); break;
-                default: break;
+            AttrState& as = c_.attr[loc & 15];
+            if (as.fmt != int(at.fmt) || as.offset != rel) {
+                switch (at.fmt) {
+                    case kF32x1: case kF32x2: case kF32x3: case kF32x4:
+                        glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kF32x1), GL_FLOAT, GL_FALSE, rel); break;
+                    case kUN8x1: case kUN8x2: case kUN8x3: case kUN8x4:
+                        glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kUN8x1), GL_UNSIGNED_BYTE, GL_TRUE, rel); break;
+                    case kBGRA8: glVertexArrayAttribFormat(vao_, loc, GL_BGRA, GL_UNSIGNED_BYTE, GL_TRUE, rel); break;
+                    case kSN16x1: case kSN16x2: case kSN16x3: case kSN16x4:
+                        glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kSN16x1), GL_SHORT, GL_TRUE, rel); break;
+                    case kS16x1: case kS16x2: case kS16x3: case kS16x4:
+                        glVertexArrayAttribFormat(vao_, loc, 1 + (at.fmt - kS16x1), GL_SHORT, GL_FALSE, rel); break;
+                    case kU32x1: glVertexArrayAttribIFormat(vao_, loc, 1, GL_UNSIGNED_INT, rel); break;
+                    default: break;
+                }
+                as.fmt = int(at.fmt);
+                as.offset = rel;
             }
-            glVertexArrayAttribBinding(vao_, loc, at.binding);
+            if (as.binding != int(at.binding)) {
+                glVertexArrayAttribBinding(vao_, loc, at.binding);
+                as.binding = int(at.binding);
+            }
         }
-        for (int b = 0; b < dc.nbind; ++b)
-            glVertexArrayVertexBuffer(vao_, GLuint(b), dc.vbuf[b].buf, GLintptr(dc.vbuf[b].off), GLsizei(dc.stride[b]));
-        glBindVertexArray(vao_);
+        for (int b = 0; b < dc.nbind; ++b) {
+            VbufState& vb = c_.vbuf[b & 15];
+            const GLintptr off = GLintptr(dc.vbuf[b].off);
+            if (vb.buf != dc.vbuf[b].buf || vb.off != off || vb.stride != GLsizei(dc.stride[b])) {
+                glVertexArrayVertexBuffer(vao_, GLuint(b), dc.vbuf[b].buf, off, GLsizei(dc.stride[b]));
+                vb.buf = dc.vbuf[b].buf;
+                vb.off = off;
+                vb.stride = GLsizei(dc.stride[b]);
+            }
+        }
+        if (!c_.vao_bound) {
+            glBindVertexArray(vao_);
+            c_.vao_bound = true;
+        }
         const GLenum prim = gl_topology(dc.rs.topology);
         if (dc.index) {
-            glVertexArrayElementBuffer(vao_, dc.index.buf);
+            if (c_.elem != dc.index.buf) {
+                glVertexArrayElementBuffer(vao_, dc.index.buf);
+                c_.elem = dc.index.buf;
+            }
             glDrawElements(prim, GLsizei(dc.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(dc.index.off));
         } else {
             glDrawArrays(prim, GLint(dc.first), GLsizei(dc.count));
@@ -819,6 +910,10 @@ public:
             if (glClientWaitSync(f, 0, 0) == GL_TIMEOUT_EXPIRED) break;
             glDeleteSync(f);
             glDeleteBuffers(GLsizei(bufs.size()), bufs.data());
+            // Deleting a buffer unbinds it (and its name may come back for a new one): bind afresh.
+            for (VbufState& vb : c_.vbuf) vb = VbufState{};
+            for (RangeState& rs : c_.range) rs = RangeState{};
+            c_.elem = ~0u;
             big_fences_.erase(big_fences_.begin());
         }
     }
@@ -838,6 +933,105 @@ private:
     struct Info { Fmt fmt = Fmt::BGRA8; bool cube = false; };
     struct Read { GLuint pbo = 0; GLsync fence = nullptr; size_t size = 0; void* map = nullptr; bool busy = false; };
     static constexpr size_t kRingBytes = 128u << 20, kChunks = 4, kChunk = kRingBytes / kChunks;
+
+    // ---- GL state as last set on this context (only this device changes the GPU thread's context):
+    // calls that wouldn't change anything are skipped. ~0 / -1 = unknown.
+    enum { kEnScissor, kEnDepth, kEnOffsetFill, kEnOffsetLine, kEnOffsetPoint, kEnStencil, kEnBlend, kEnCull, kEnCount };
+    struct AttrState { int fmt = -1, binding = -1; GLuint offset = ~0u; };
+    struct VbufState { GLuint buf = ~0u; GLintptr off = -1; GLsizei stride = -1; };
+    struct RangeState { GLuint buf = ~0u; GLintptr off = -1; GLsizeiptr size = -1; };
+    struct StateCache {
+        GLuint fbo = ~0u;
+        int vw = -1, vh = -1;
+        GLuint prog = ~0u;
+        int en[kEnCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        int sx = -1, sy = -1, sw = -1, sh = -1;
+        GLenum depth_func = 0;
+        int depth_mask = -1, color_mask = -1;
+        GLuint stencil_mask = ~0u;
+        bool stencil_mask_set = false;
+        float po_scale = 0, po_units = 0;
+        bool po_set = false;
+        GLenum st_func = 0, st_op[3] = {0, 0, 0};
+        GLint st_ref = -1;
+        GLuint st_rmask = ~0u;
+        GLenum bl_src = 0, bl_dst = 0, bl_eq = 0;
+        float bl_color[4] = {};
+        bool bl_color_set = false;
+        GLenum front = 0, cull = 0;
+        GLuint tex[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}, samp[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+        RangeState range[3];
+        AttrState attr[16];
+        VbufState vbuf[16];
+        bool vao_bound = false;
+        GLuint elem = ~0u;
+    } c_;
+    std::unordered_map<GLuint, int> swizzle_;            // texture -> alpha swizzle set (1 = alpha, 2 = one)
+    std::unordered_map<std::string, GLuint> samplers_;   // sampler setup -> sampler object
+
+    void enable(int i, GLenum cap, bool on) {
+        if (c_.en[i] == int(on)) return;
+        if (on) glEnable(cap);
+        else glDisable(cap);
+        c_.en[i] = on;
+    }
+    void scissor(int x, int y, int w, int h) {
+        if (c_.sx == x && c_.sy == y && c_.sw == w && c_.sh == h) return;
+        glScissor(x, y, w, h);
+        c_.sx = x, c_.sy = y, c_.sw = w, c_.sh = h;
+    }
+    void color_mask_set(int m) {
+        if (c_.color_mask == m) return;
+        glColorMask(m & 1, (m >> 1) & 1, (m >> 2) & 1, (m >> 3) & 1);
+        c_.color_mask = m;
+    }
+    void depth_mask_set(bool on) {
+        if (c_.depth_mask == int(on)) return;
+        glDepthMask(on ? GL_TRUE : GL_FALSE);
+        c_.depth_mask = on;
+    }
+    void stencil_mask_set(GLuint m) {
+        if (c_.stencil_mask_set && c_.stencil_mask == m) return;
+        glStencilMask(m);
+        c_.stencil_mask = m;
+        c_.stencil_mask_set = true;
+    }
+    void bind_range(int slot, GLenum target, GLuint index, const Slice& sl) {
+        RangeState& rs = c_.range[slot];
+        if (rs.buf == sl.buf && rs.off == GLintptr(sl.off) && rs.size == GLsizeiptr(sl.size)) return;
+        glBindBufferRange(target, index, sl.buf, GLintptr(sl.off), GLsizeiptr(sl.size));
+        rs.buf = sl.buf;
+        rs.off = GLintptr(sl.off);
+        rs.size = GLsizeiptr(sl.size);
+    }
+    GLuint sampler(const SamplerDesc& sd) {
+        std::string key;
+        key.reserve(40);
+        const u8 b[5] = {sd.min, sd.mag, sd.mip, sd.wrap_u, sd.wrap_v};
+        key.append(reinterpret_cast<const char*>(b), sizeof b);
+        const float f[7] = {sd.lod_bias, sd.min_lod, sd.max_lod, sd.border[0], sd.border[1], sd.border[2], sd.border[3]};
+        key.append(reinterpret_cast<const char*>(f), sizeof f);
+        if (auto it = samplers_.find(key); it != samplers_.end()) return it->second;
+        GLuint smp = 0;
+        glCreateSamplers(1, &smp);
+        GLint minf = sd.min == kNearest ? GL_NEAREST : GL_LINEAR;
+        if (sd.mip == kMipNearest) minf = sd.min == kNearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
+        else if (sd.mip == kMipLinear) minf = sd.min == kNearest ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
+        glSamplerParameteri(smp, GL_TEXTURE_MIN_FILTER, minf);
+        glSamplerParameteri(smp, GL_TEXTURE_MAG_FILTER, sd.mag == kNearest ? GL_NEAREST : GL_LINEAR);
+        glSamplerParameterf(smp, GL_TEXTURE_LOD_BIAS, sd.lod_bias);
+        glSamplerParameterf(smp, GL_TEXTURE_MIN_LOD, sd.min_lod);
+        glSamplerParameterf(smp, GL_TEXTURE_MAX_LOD, sd.max_lod);
+        glSamplerParameteri(smp, GL_TEXTURE_WRAP_S, gl_wrap(sd.wrap_u));
+        glSamplerParameteri(smp, GL_TEXTURE_WRAP_T, gl_wrap(sd.wrap_v));
+        glSamplerParameterfv(smp, GL_TEXTURE_BORDER_COLOR, sd.border);
+        // Anisotropic filtering (VC3_ANISOTROPIC) for linearly filtered textures. The game
+        // rarely uses mipmaps; on level 0 alone it still samples along the direction a
+        // surface recedes (less shimmer on floors and walls seen at an angle).
+        glSamplerParameterf(smp, GL_TEXTURE_MAX_ANISOTROPY, sd.min == kLinear ? max_aniso_ : 1.0f);
+        samplers_.emplace(std::move(key), smp);
+        return smp;
+    }
 
     bool g_s3tc_ = false;
     GLint ubo_align_ = 256;
@@ -897,6 +1091,12 @@ bool disk() {
     return on;
 }
 
+void mark_used(const std::string& path) {
+    std::error_code ec;
+    if (disk() && std::filesystem::exists(path, ec))
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
+}
+
 bool write_file(const std::string& path, const void* a, size_t na, const void* b, size_t nb) {
     if (!disk()) return false;
     const std::string tmp = path + ".tmp";
@@ -916,6 +1116,59 @@ void save(const std::string& vs, const std::string& fs) {
     if (g_saved.count(k)) return;
     const std::string all = vs + '\0' + fs;
     if (write_file(std::string(kSourceDir) + "/" + key_name(k) + ".glsl", all.data(), all.size())) g_saved.insert(k);
+}
+
+constexpr const char* kRecipeFile = "work/shadercache/v4/vk-recipes.bin";
+constexpr size_t kRecipeSize = sizeof(Recipe);
+
+// Keep the cache from growing over time (startup, before anything reads it):
+// - folders of older cache versions (v1-v3: a release changed the format) go;
+// - a driver's own cache (gl-<id> folder / vk-<id>.bin, one per GPU + driver version) that hasn't
+//   been used for 30 days goes -- a driver update starts a new one; a second GPU in use keeps its;
+// - vk-recipes.bin loses duplicates (each build's seed used to append all its recipes again);
+// - markers of earlier seeds go.
+void housekeeping() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator("work/shadercache", ec)) {
+        const std::string n = e.path().filename().string();
+        std::error_code ec2;
+        if (n.size() >= 2 && n[0] == 'v' && n.find_first_not_of("0123456789", 1) == std::string::npos && n != "v4" &&
+            e.is_directory(ec2)) {
+            const auto removed = fs::remove_all(e.path(), ec2);
+            std::fprintf(stderr, "[shaders] removed the old shader cache %s (%ju files)\n", n.c_str(), uintmax_t(removed));
+        }
+    }
+    const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
+    const std::string seed_marker = std::string("seeded-") + vc3::shader_seed::g_id;
+    for (const auto& e : fs::directory_iterator("work/shadercache/v4", ec)) {
+        const std::string n = e.path().filename().string();
+        std::error_code ec2;
+        if (n.rfind("seeded-", 0) == 0 && n != seed_marker) {
+            fs::remove(e.path(), ec2);
+            continue;
+        }
+        const bool gl = n.rfind("gl-", 0) == 0 && e.is_directory(ec2);
+        const bool vk = n.rfind("vk-", 0) == 0 && n != "vk-recipes.bin" && e.path().extension() == ".bin";
+        if (!gl && !vk) continue;
+        const auto t = fs::last_write_time(e.path(), ec2);
+        if (ec2 || t > cutoff) continue;
+        fs::remove_all(e.path(), ec2);
+        std::fprintf(stderr, "[shaders] removed %s (a driver's cache unused for 30 days)\n", n.c_str());
+    }
+    // vk-recipes.bin: the first copy of each recipe, in order.
+    if (std::FILE* f = std::fopen(kRecipeFile, "rb")) {
+        std::vector<std::string> all;
+        char r[kRecipeSize];
+        while (std::fread(r, 1, kRecipeSize, f) == kRecipeSize) all.emplace_back(r, kRecipeSize);
+        std::fclose(f);
+        std::unordered_set<std::string> seen;
+        std::string out;
+        for (const std::string& x : all)
+            if (seen.insert(x).second) out += x;
+        if (out.size() < all.size() * kRecipeSize && write_file(kRecipeFile, out.data(), out.size()))
+            std::fprintf(stderr, "[shaders] pipeline list: %zu duplicates removed (%zu kept)\n", all.size() - seen.size(), seen.size());
+    }
 }
 
 // Copy the embedded seed into this install's cache once (per seed): its programs and
@@ -948,11 +1201,22 @@ void apply_seed() {
             if (kind == 0) {
                 const std::string path = std::string(kSourceDir) + "/" + name;
                 if (!std::filesystem::exists(path, ec) && write_file(path, p, size)) ++sources;
-            } else if (kind == 1) {  // appended: duplicates are dropped when the file is read
-                if (std::FILE* f = std::fopen("work/shadercache/v4/vk-recipes.bin", "ab")) {
-                    std::fwrite(p, 1, size, f);
+            } else if (kind == 1) {  // the recipes not in the file yet (each new build's seed has them all)
+                std::unordered_set<std::string> have;
+                if (std::FILE* f = std::fopen(kRecipeFile, "rb")) {
+                    char r[kRecipeSize];
+                    while (std::fread(r, 1, kRecipeSize, f) == kRecipeSize) have.emplace(r, kRecipeSize);
                     std::fclose(f);
                 }
+                std::string add;
+                for (u32 o = 0; o + kRecipeSize <= size; o += kRecipeSize)
+                    if (have.emplace(reinterpret_cast<const char*>(p + o), kRecipeSize).second)
+                        add.append(reinterpret_cast<const char*>(p + o), kRecipeSize);
+                if (!add.empty())
+                    if (std::FILE* f = std::fopen(kRecipeFile, "ab")) {
+                        std::fwrite(add.data(), 1, add.size(), f);
+                        std::fclose(f);
+                    }
             }
         }
         p += size;
@@ -966,6 +1230,7 @@ void for_each(const std::function<void(const std::string&, const std::string&)>&
     std::error_code ec;
     std::filesystem::create_directories(kSourceDir, ec);
     if (ec) return;
+    housekeeping();
     apply_seed();
     g_enabled = true;
     for (const auto& e : std::filesystem::directory_iterator(kSourceDir, ec)) {

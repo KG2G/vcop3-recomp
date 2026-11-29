@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "objects.h"
+#include "log.h"
 
 #include <chrono>
 #include <string>
@@ -125,8 +126,25 @@ static void satisfy(u32 obj, u32 thread) {
     }
 }
 
+// VC3_TRACE_WAITS=1 (testing): log kernel waits that took 100 ms or more (a hitch with nothing busy is
+// often the game waiting on something that never came, until a timeout): object, outcome, the call chain.
+static void trace_long_wait(const std::vector<u32>& objs, std::optional<s64> timeout, u32 result,
+                            std::chrono::steady_clock::time_point t0) {
+    static const bool on = std::getenv("VC3_TRACE_WAITS") != nullptr;
+    if (!on) return;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms < 100) return;
+    double tmo_ms = -1;
+    if (timeout) tmo_ms = double(*timeout < 0 ? -*timeout : *timeout - system_time_100ns()) / 1e4;
+    std::fprintf(stderr, "[wait] %.1f s: thread %u waited %.0f ms for %08x (type %u%s)%s timeout %s -> %s; from%s\n", log::uptime(),
+                 ps::current_thread_id(), ms, objs[0], unsigned(rd<u8>(objs[0] + kHdrType)), objs.size() > 1 ? ", +more" : "",
+                 "", tmo_ms < 0 ? "none" : (std::to_string(int(tmo_ms)) + " ms").c_str(),
+                 result == STATUS_TIMEOUT ? "TIMEOUT" : "signalled", ps::current_stack().c_str());
+}
+
 u32 wait_for_objects(const std::vector<u32>& objs, bool wait_all, std::optional<s64> timeout) {
     using namespace std::chrono;
+    const auto t_wait0 = steady_clock::now();
     const u32 me = ps::current_kthread();
     std::optional<steady_clock::time_point> deadline;
     if (timeout) {
@@ -206,6 +224,7 @@ u32 wait_for_objects(const std::vector<u32>& objs, bool wait_all, std::optional<
     }
     lk.unlock();
     sched::gil_acquire();
+    trace_long_wait(objs, timeout, *result, t_wait0);
     return *result;
 }
 

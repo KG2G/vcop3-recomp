@@ -17,6 +17,7 @@
 // only yields to an equal- or higher-priority waiter. Kernel waits/sleeps
 // release the lock while blocked. VC3_SCHED_FIFO=1 restores plain FIFO.
 #pragma once
+#include <string>
 #include <atomic>
 #include <cstdint>
 
@@ -46,6 +47,8 @@ void preempt_for(int prio);
 void priority_changed();
 // Handoffs since the last call: how long from being granted the lock to running (for the log).
 void take_handoff_stats(double& avg_us, double& max_us, unsigned long long& count);
+// For stall reports: who holds the guest lock (priority, ms held) and the waiters' priorities.
+std::string describe_lock();
 
 // Hitch diagnostics: the longest single guest-lock hold since the last call (ns) and
 // the holder's priority; and cumulative host file-read time.

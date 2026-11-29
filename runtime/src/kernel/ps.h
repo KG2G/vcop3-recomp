@@ -8,6 +8,7 @@
 #pragma once
 #include <cstdint>
 #include <initializer_list>
+#include <string>
 
 #include "vc3/recomp.h"
 
@@ -27,6 +28,15 @@ void wait_all_threads();
 // The pause menu: every guest thread stops at its next chance (never inside a critical
 // section), and all continue when unpaused.
 void pause_threads(bool paused);
+
+// Stall reports: the kernel call each guest thread is in (or made last), noted by kernel::call;
+// dump_threads() describes every guest thread (its call, how many calls since the last dump,
+// return addresses on its stack), for a game that stopped advancing.
+void note_kernel_call(const char* name, uint32_t esp, bool entering);
+std::string dump_threads();
+// The calling guest thread: return addresses into the game's code from its current kernel call's stack.
+std::string current_stack();
+uint32_t current_thread_id();
 
 // Run guest code `fn(args...)` (stdcall) on a host-owned helper context, e.g.
 // DPCs and interrupt service routines. Caller must hold the guest lock.

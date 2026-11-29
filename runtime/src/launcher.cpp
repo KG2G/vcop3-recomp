@@ -193,7 +193,7 @@ void controls_page(float label_w) {
             ImGui::EndCombo();
         }
         // Buttons
-        for (int a = 0; a < 6; ++a) {
+        for (int a = 0; a < io::input::kActionCount; ++a) {
             ImGui::PushID(a);
             const std::string k = key_of(p, io::input::kActions[a]);
             const bool cap = g_cap.player == p && g_cap.action == a;
@@ -216,7 +216,8 @@ void controls_page(float label_w) {
             ImGui::PopID();
         }
         if (ImGui::Button("Reset to defaults")) {
-            for (int a = 0; a < 6; ++a) settings::set(key_of(p, io::input::kActions[a]).c_str(), io::input::default_binding(p, io::input::kActions[a]));
+            for (int a = 0; a < io::input::kActionCount; ++a)
+                settings::set(key_of(p, io::input::kActions[a]).c_str(), io::input::default_binding(p, io::input::kActions[a]));
             settings::set(key_of(p, "aim").c_str(), p == 0 ? "mouse" : "pad");
             settings::set(key_of(p, "pad").c_str(), p == 0 ? "1" : "2");
         }

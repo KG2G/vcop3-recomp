@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "kernel.h"
+#include "log.h"
 #include "mm.h"
 #include "objects.h"
 #include "scheduler.h"
@@ -42,6 +43,12 @@ struct GuestThread {
     std::atomic<int> priority{8};
     int increment = 0;
     int cs_held = 0;  // critical sections currently owned (a suspension waits for 0)
+    // Stall reports (note_kernel_call): the current / last kernel call, its first stack
+    // argument and the stack pointer at the call; calls since the last dump.
+    std::atomic<const char*> kcall{nullptr};
+    std::atomic<u32> karg{0}, kesp{0};
+    std::atomic<bool> in_kcall{false};
+    std::atomic<u64> kcalls{0};
 };
 
 thread_local GuestThread* t_self = nullptr;
@@ -166,6 +173,60 @@ void park_if_suspended() {
 
 u32 current_kthread() { return t_self ? t_self->kthread : 0; }
 
+void note_kernel_call(const char* name, u32 esp, bool entering) {
+    GuestThread* t = t_self;
+    if (!t) return;
+    if (entering) {
+        t->kcall.store(name, std::memory_order_relaxed);
+        t->karg.store(rd<u32>(esp + 4), std::memory_order_relaxed);
+        t->kesp.store(esp, std::memory_order_relaxed);
+        t->kcalls.fetch_add(1, std::memory_order_relaxed);
+    }
+    t->in_kcall.store(entering, std::memory_order_relaxed);
+}
+
+std::string current_stack() {
+    std::string r;
+    const GuestThread* t = t_self;
+    const u32 esp = t ? t->kesp.load() : 0;
+    for (u32 i = 0, n = 0; esp && i < 128 && n < 8; ++i) {
+        const u32 w = rd<u32>(esp + 4 * i);
+        if (w >= 0x00011000u && w < 0x001B3000u) {
+            char b[12];
+            std::snprintf(b, sizeof b, " %06x", w);
+            r += b;
+            ++n;
+        }
+    }
+    return r;
+}
+u32 current_thread_id() { return t_self ? t_self->id : 0; }
+
+std::string dump_threads() {
+    std::string r;
+    std::lock_guard lk(g_threads_m);
+    for (GuestThread& t : g_threads) {
+        char b[256];
+        const char* call = t.kcall.load(std::memory_order_relaxed);
+        std::snprintf(b, sizeof b, "  thread %u prio %d%s%s: %s %s(%08x), %llu kernel calls since last report; stack:", t.id,
+                      t.priority.load(), t.suspend_count > 0 ? " SUSPENDED" : "", t.cs_held > 0 ? " (in a critical section)" : "",
+                      t.in_kcall.load() ? "in" : "running guest code, last call", call ? call : "-", t.karg.load(),
+                      (unsigned long long)t.kcalls.exchange(0));
+        r += b;
+        const u32 esp = t.kesp.load();
+        for (u32 i = 0, n = 0; esp && i < 128 && n < 10; ++i) {  // return addresses into the game's code
+            const u32 w = rd<u32>(esp + 4 * i);
+            if (w >= 0x00011000u && w < 0x001B3000u) {
+                std::snprintf(b, sizeof b, " %06x", w);
+                r += b;
+                ++n;
+            }
+        }
+        r += "\n";
+    }
+    return r;
+}
+
 void critical_section_held(int delta) {
     GuestThread* t = t_self;
     if (!t) return;
@@ -276,6 +337,9 @@ KEXPORT(KeDelayExecutionThread) {
         sched::yield_to_equals();
         return STATUS_SUCCESS;
     }
+    if (rel >= 1000000 && std::getenv("VC3_TRACE_WAITS"))  // (100 ms or more)
+        std::fprintf(stderr, "[wait] %.1f s: thread %u sleeps %lld ms; from%s\n", log::uptime(), t_self ? t_self->id : 0,
+                     (long long)(rel / 10000), current_stack().c_str());
     sched::Unlocked unlocked;
     platform::sleep_for(std::chrono::nanoseconds(rel * 100));
     return STATUS_SUCCESS;

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 #include "io/input.h"
 #include "platform.h"
 #include "pause.h"
+#include "gpu/timed_device.h"
 #include "pause_menu.h"
 #include "gpu/crosshair_image.h"
 #include "io/jvs.h"
@@ -153,6 +155,7 @@ u32 ramht_lookup(u32 handle) {
 // picture changed: a new display buffer, or a new frame written into it). Logs every frame longer than
 // 20 ms with what happened meanwhile, and a summary every 5 s.
 extern std::atomic<u64> g_gpu_busy_total_ns;
+extern std::atomic<u64> g_gpu_wait_ns;
 // Without it, the log still gets a performance line every minute and frames over 100 ms
 // (the first 50), for bug reports.
 void note_frame_light() {
@@ -160,6 +163,22 @@ void note_frame_light() {
     static u64 n = 0, over20 = 0, over33 = 0, logged = 0;
     static double worst = 0, sum = 0;
     const auto now = Clock::now();
+    // What the program did meanwhile (for the minute line on slow frames): GPU-thread time, shader
+    // builds, file reads, the longest guest-lock hold.
+    static u64 last_busy = g_gpu_busy_total_ns.load(), last_io = sched::g_io_ns.load(), last_sn = 0, last_sns = 0;
+    static u64 minute_busy0 = g_gpu_busy_total_ns.load();
+    static u64 slow_n = 0, slow_shaders = 0;
+    static double slow_ms = 0, slow_busy = 0, slow_shader_ms = 0, slow_io = 0, slow_hold = 0;
+    static int slow_hold_prio = 0;
+    u64 sn, sns;
+    pgraph::glb::shader_stats(sn, sns);
+    const u64 busy = g_gpu_busy_total_ns.load(), io = sched::g_io_ns.load();
+    u64 hold;
+    int hold_prio;
+    sched::take_max_hold(hold, hold_prio);
+    const double d_busy = double(busy - last_busy) / 1e6, d_io = double(io - last_io) / 1e6, d_sns = double(sns - last_sns) / 1e6;
+    const u64 d_sn = sn - last_sn;
+    last_busy = busy, last_io = io, last_sn = sn, last_sns = sns;
     static unsigned resumes = 0;
     if (pause::resumes() != resumes) {  // the first frame after the pause menu: not a slow frame
         resumes = pause::resumes();
@@ -168,6 +187,15 @@ void note_frame_light() {
     }
     const double ms = std::chrono::duration<double, std::milli>(now - last).count();
     last = now;
+    if (ms > 20.0) {
+        ++slow_n;
+        slow_ms += ms;
+        slow_busy += d_busy;
+        slow_shaders += d_sn;
+        slow_shader_ms += d_sns;
+        slow_io += d_io;
+        if (double(hold) / 1e6 > slow_hold) slow_hold = double(hold) / 1e6, slow_hold_prio = hold_prio;
+    }
     if (ms > 100.0 && logged < 50 && log::uptime() > 15.0) {  // (not while starting up)
         ++logged;
         std::fprintf(stderr, "[perf] %.0f s: one frame took %.0f ms\n", log::uptime(), ms);
@@ -184,6 +212,30 @@ void note_frame_light() {
         std::fprintf(stderr, "[perf] %.0f s: last minute %llu frames, avg %.1f ms, worst %.0f ms, over 20 ms: %llu, over 33 ms: %llu; I/O polls %.1f/s\n",
                      log::uptime(), (unsigned long long)n, sum / double(n), worst, (unsigned long long)over20,
                      (unsigned long long)over33, double(polls - last_polls) / secs);
+        std::fprintf(stderr, "[perf] memory %.0f MB; GPU command thread occupied %.0f%% of the minute", platform::memory_mb(),
+                     double(busy - minute_busy0) / 1e7 / secs);
+        if (slow_n)
+            std::fprintf(stderr, "; in the slow frames (avg %.1f ms): GPU command thread occupied avg %.1f ms, %llu shaders built (%.0f ms), "
+                                 "file reads %.0f ms, longest lock hold %.1f ms (priority %d)",
+                         slow_ms / double(slow_n), slow_busy / double(slow_n), (unsigned long long)slow_shaders, slow_shader_ms,
+                         slow_io, slow_hold, slow_hold_prio);
+        std::fprintf(stderr, "\n");
+        // Per guest frame, where the GPU command thread's time went (device calls; the rest is decoding).
+        {
+            static u64 wait0 = 0;
+            const u64 wait = g_gpu_wait_ns.load();
+            const double frames = std::max<double>(1, double(n));
+            const double busy_ms = double(busy - minute_busy0) / 1e6 / frames, wait_ms = double(wait - wait0) / 1e6 / frames;
+            wait0 = wait;
+            double dev_ms = 0;
+            const std::string dev = gpu::dev::take_timing_report(frames, &dev_ms);
+            std::fprintf(stderr, "[perf] GPU thread per frame: working %.2f ms (graphics API %.2f ms, decoding the game's commands %.2f ms), "
+                                 "waiting %.2f ms; API: %s\n",
+                         busy_ms - wait_ms, dev_ms, std::max(0.0, busy_ms - wait_ms - dev_ms), wait_ms, dev.c_str());
+        }
+        minute_busy0 = busy;
+        slow_n = slow_shaders = 0;
+        slow_ms = slow_busy = slow_shader_ms = slow_io = slow_hold = 0;
         last_polls = polls;
         double h_avg, h_max;
         unsigned long long h_n;
@@ -263,7 +315,9 @@ void kelvin_method(u32 method, u32 data) {
         case 0x0130: {  // FLIP_STALL
             std::unique_lock lk(g.m);
             if (g.flip_modulo && g_flip_stall) {
+                const auto w0 = Clock::now();
                 const bool ok = g.cv.wait_for(lk, std::chrono::milliseconds(100), [] { return g.flip_read != g.flip_write; });
+                g_gpu_wait_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
                 if (!ok) {
                     static int n = 0;
                     if (n++ < 3) std::fprintf(stderr, "[nv2a] FLIP_STALL timed out (read %u write %u modulo %u)\n", g.flip_read, g.flip_write, g.flip_modulo);
@@ -330,7 +384,9 @@ void method(int subch, u32 m, u32 data) {
         g.regs[PGRAPH + 0x108] = 1;                        // NSOURCE: notification
         g.pgraph_intr |= 1u << 20;                         // INTR_ERROR
         update_irq();
+        const auto w0 = Clock::now();
         g.cv.wait(lk, [] { return !(g.pgraph_intr & (1u << 20)) && g.fifo_access; });
+        g_gpu_wait_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
         return;
     }
     // Context DMA handles are resolved to instances when set (methods 0x180-0x1FC).
@@ -399,7 +455,10 @@ void run_pusher(u32 base) {
 }
 
 std::atomic<u64> g_gpu_busy_ns{0};  // time the pusher spent processing (VC3_FPS)
-std::atomic<u64> g_gpu_busy_total_ns{0};  // same, never reset (VC3_TRACE_HITCH)
+std::atomic<u64> g_gpu_busy_total_ns{0};
+// Of that, time spent waiting inside the command stream (FLIP_STALL: for the display to take a picture;
+// a graphics interrupt the game must handle first): not work (the minute line splits it out).
+std::atomic<u64> g_gpu_wait_ns{0};  // same, never reset (VC3_TRACE_HITCH)
 std::atomic<bool> g_pusher_busy{false};
 u64 g_vb_missed_busy = 0, g_vb_missed_idle = 0;  // vblanks without a new frame, by GPU thread state
 
@@ -807,8 +866,9 @@ void on_refresh(Clock::time_point now) {
     // Presents must keep the display's own rate closely (0.5%): on Windows, OpenGL presents in a window
     // came back every 17.0-17.3 ms on a 16.68 ms display (missing compositor frames); the lock then
     // followed that slipping clock and the game's speed wobbled ("super jumpy"). Off the mark, the
-    // game keeps its steady 60 Hz timer instead.
-    const bool ok = std::fabs(ema - expected) < 0.005 * expected;
+    // game keeps its steady 60 Hz timer instead. Once locked, it holds within 1% (the timer's own
+    // range): a display a little off its nominal rate (a CRT modeline at 59.7 Hz) doesn't flap.
+    const bool ok = std::fabs(ema - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
     good = ok ? good + 1 : 0;
     bad = ok ? 0 : bad + 1;
     if (!g_vs_locked && good > 30) {  // ~0.5 s of presents on time (after a fullscreen switch: re-lock soon)
@@ -1305,10 +1365,21 @@ void report_dwm_timing() {
     }
     if (!g_vs_k || cnt == last_cnt) return;
     last_cnt = cnt;
+    // The refresh period from the compositor's own vblank times over the last ~2 s (refreshes counted
+    // between them), not its reported period: on some setups (an AMD card with CRT EmuDriver) that
+    // estimate jumped to 17.7 ms and crept back over many seconds while the display ran steadily at
+    // 60 Hz, so the lock kept dropping. Until there are 60 refreshes to measure, the reported one.
+    static std::deque<std::pair<unsigned long long, long long>> hist;  // (refresh count, vblank ns)
+    if (!hist.empty() && (cnt < hist.back().first || vb <= hist.back().second)) hist.clear();
+    hist.emplace_back(cnt, vb);
+    while (hist.size() > 2 && hist.front().first + 120 < cnt) hist.pop_front();
+    const unsigned long long span = cnt - hist.front().first;
+    const double per_ms = span >= 60 ? double(vb - hist.front().second) / double(span) / 1e6 : double(per) / 1e6;
+    const double expected = 1000.0 / g_refresh;
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
-    // (one per guest vblank: 120 Hz -> every 2nd).
-    const double per_ms = double(per) / 1e6, expected = 1000.0 / g_refresh;
-    const bool ok = std::fabs(per_ms - expected) < 0.005 * expected;
+    // (one per guest vblank: 120 Hz -> every 2nd). Once locked, hold within 1% (the timer's own range):
+    // a CRT mode measured at 16.67 / 16.75 ms (59.7 Hz) flapped in and out of the lock at 0.5%.
+    const bool ok = std::fabs(per_ms - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
     if (ok && !g_vs_locked) {
         g_vs_locked = true;
         std::fprintf(stderr, "[present] phase-locked to the desktop compositor (%.3f ms refresh)\n", per_ms);

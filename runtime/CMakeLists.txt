@@ -46,6 +46,7 @@ add_library(vc3_runtime STATIC
   src/io/usb.cpp
   src/io/baseboard.cpp
   src/io/outputs.cpp
+  src/gpu/timed_device.cpp
   src/io/mediaboard.cpp
   src/audio/apu.cpp
   src/audio/aci.cpp

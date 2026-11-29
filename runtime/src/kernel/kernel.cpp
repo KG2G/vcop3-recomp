@@ -1,4 +1,5 @@
 #include "kernel.h"
+#include "ps.h"
 
 #include <chrono>
 #include <cstdio>
@@ -135,7 +136,9 @@ void call(Cpu& c, uint32_t ordinal) {
         for (int i = 0; i < e->nargs; ++i) std::fprintf(stderr, "%s%08x", i ? ", " : "", a[unsigned(i)]);
         std::fprintf(stderr, ") from %08x\n", rd<u32>(c.esp));
     }
+    ps::note_kernel_call(e->name, c.esp, true);
     const u32 ret = h(c, a);
+    ps::note_kernel_call(e->name, c.esp, false);
     c.eax = ret;
     // Pop the return address, then stack arguments for callee-cleaned conventions.
     u32 pop = 4;

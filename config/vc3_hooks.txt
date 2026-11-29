@@ -15,3 +15,5 @@
 0x0010dc10  # sound engine: post a request (cmd word): VC3_TRACE_SOUND logs who posts what
 0x001878c3  # DSOUND: voice release (VOICE_RELEASE): VC3_TRACE_APU logs who calls it
 0x00188ac3  # DSOUND: voice activate (VOICE_ON): VC3_TRACE_APU logs who calls it
+0x001885ce  # DSOUND: wait until a stopping voice is off (500 ms timeout): VC3_TRACE_APU logs waits
+0x0018785e  # DSOUND: force a voice off after the 500 ms wait timed out: VC3_TRACE_APU logs it

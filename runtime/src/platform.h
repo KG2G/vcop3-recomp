@@ -59,4 +59,7 @@ bool dwm_timing(long long& vblank_ns, long long& period_ns, unsigned long long& 
 void set_env(const char* name, const char* value);
 void unset_env(const char* name);
 
+// The process's memory in use (resident set / working set), MB; 0 if unknown (for the log).
+double memory_mb();
+
 }  // namespace vc3::platform

@@ -232,6 +232,19 @@ void gil_release() {
 #endif
 }
 
+std::string describe_lock() {
+    std::lock_guard lk(g_m);
+    char b[96];
+    const double held_ms = double(std::chrono::steady_clock::now().time_since_epoch().count() -
+                                  g_owner_since.load(std::memory_order_relaxed)) / 1e6;
+    std::snprintf(b, sizeof b, "lock %s (owner priority %d, %.0f ms), waiting:", g_owned ? "held" : "free", g_owner_priority,
+                  g_owned ? held_ms : 0.0);
+    std::string r = b;
+    for (const Waiter* w : g_waiters) r += " p" + std::to_string(w->priority());
+    if (g_waiters.empty()) r += " none";
+    return r;
+}
+
 void take_handoff_stats(double& avg_us, double& max_us, unsigned long long& count) {
     count = g_handoffs.exchange(0);
     const unsigned long long sum = g_handoff_ns_sum.exchange(0);

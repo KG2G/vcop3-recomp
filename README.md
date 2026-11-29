@@ -39,9 +39,10 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   display mode (fullscreen / windowed), window size, crosshair, its size and a custom crosshair image per player, Sinden lightgun border, vsync,
   sound, free play, cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo fire, fast-forward while a key is held (Tab by default), a
   starting weapon or all of them).
-- **Controls**: per player, the aim device (system mouse, a gamepad stick, one specific mouse or
-  lightgun read on its own, a Wiimote's IR pointer) and the inputs for trigger, reload, pedal,
-  change weapon, start and coin; test / service; gamepad aim speed; controller API; recoil / lamp
+- **Controls**: per player, the aim device (system mouse, a gamepad stick, keyboard / buttons, one
+  specific mouse or lightgun read on its own, a Wiimote's IR pointer) and the inputs for trigger,
+  reload, pedal, change weapon, start, coin and aim up / down / left / right (arrow keys and D-pad
+  by default; they also work alongside a gamepad stick); test / service; gamepad aim speed; controller API; recoil / lamp
   outputs for MAMEHooker, QMamehook and similar tools (as MAME sends them, game name `vcop3`; see
   [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on

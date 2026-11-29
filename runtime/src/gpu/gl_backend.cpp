@@ -1,5 +1,6 @@
 #include "gl_backend.h"
 #include "gpu/device.h"
+#include "gpu/timed_device.h"
 #include "gpu/gl_device.h"
 #include "gpu/smaa.h"
 #include "platform.h"
@@ -994,6 +995,7 @@ bool init() {
         g_shared = vkp::active();  // the window presents device textures directly
 #endif
     }
+    g_dev = dev::timed(g_dev);  // (per-category timing for the log; forwards everything)
     g_active = true;
     return true;
 }

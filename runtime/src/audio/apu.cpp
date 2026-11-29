@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "apu.h"
+#include "log.h"
 
 #include <SDL3/SDL.h>
 
@@ -162,6 +163,8 @@ void voice_off(uint16_t v) {
     if (vget(v, V_FMT) & FMT_STREAM) n += g_vh[v].ssl_index & 1;
     notify(v, n);
 }
+
+const bool g_trace_traps = std::getenv("VC3_TRACE_TRAPS") != nullptr;  // (testing) idle-voice traps and their acknowledgements
 
 // VC3_TRACE_APU: why a voice stopped (with its buffer, to match the VOICE_ON line).
 void trace_stop(uint16_t v, const char* why) {
@@ -874,9 +877,49 @@ void stems_write() {
     }
 }
 
+// An idle-voice trap: an inactive voice is still linked in a voice list; DSOUND unlinks it (and only
+// then is a voice it stopped really "off" for it). CVL/NVL point at it, as when the processor met it.
+std::vector<uint16_t> g_trapped_this_frame;  // (g_m) voices trapped since the last frame began
+void raise_idle_trap(int list, uint16_t v) {
+    reg(CVL2D + 12 * list) = v;
+    reg(NVL2D + 12 * list) = next_voice(v);
+    reg(FEDECMETH) = SE2FE_IDLE_VOICE;
+    reg(FEDECPARAM) = v;
+    ring('T', v, 0);
+    if (g_trace_traps) std::fprintf(stderr, "[apu] %.3f s: idle-voice trap for voice %u (list %d)\n", ::vc3::log::uptime(), v, list);
+    reg(FECTL) = (reg(FECTL) & ~(FECTL_METHMODE | FECTL_TRAPREASON)) | FECTL_TRAPPED | FECTL_TRAP_REQUESTED;
+    ++g_stat.traps;
+    g_trap_raised_ns.store(now_ns(), std::memory_order_relaxed);
+    g_trapped_this_frame.push_back(v);
+    update_irq();
+}
+// Between mixing bursts (the frame thread produces ~20 ms of sound at a time, then waits): the next
+// idle voice, every millisecond, as the hardware keeps scanning its lists. Traps only during mixing let
+// stopped sounds pile up behind each other (one per burst, ~20 ms each); after heavy shooting, a voice
+// DSOUND waits for (the music/ambience voice, stopped at a camera cut) came after its 500 ms timeout:
+// the game froze for half a second. (A voice is trapped once per frame at most: one DSOUND leaves
+// linked isn't asked about again and again.)
+void trap_next_idle() {
+    if (!(reg(FETFORCE1) & FETFORCE1_IDLE_VOICE)) return;
+    if ((reg(FECTL) & FECTL_METHMODE) != 0) return;  // only while the front end runs (not trapped / halted)
+    if (((reg(SECTL) >> 3) & 3) == 0 || (reg(VPVADDR) & 0x7FFFFFF) == 0) return;  // (processor off)
+    for (int list = 0; list < 3; ++list) {
+        uint16_t v = uint16_t(reg(TVL2D + 12 * list));
+        for (int guard = 0; v != kNoVoice && v < kMaxVoices && guard < kMaxVoices; ++guard) {
+            if (!(vget(v, V_STATE) & ST_ACTIVE) &&
+                std::find(g_trapped_this_frame.begin(), g_trapped_this_frame.end(), v) == g_trapped_this_frame.end()) {
+                raise_idle_trap(list, v);
+                return;
+            }
+            v = next_voice(v);
+        }
+    }
+}
+
 // One VP frame (32 samples) of all voice lists into `out`. Returns false when the
 // front end isn't running (sample counter off, or trapped/halted).
 bool run_frame(float* out) {
+    g_trapped_this_frame.clear();
     // A trapped or halted front end only stops method processing; the voice
     // processor keeps mixing (DSOUND handles a trap from its interrupt, which can
     // take a while: silencing the output meanwhile left gaps of up to 20 ms).
@@ -899,15 +942,9 @@ bool run_frame(float* out) {
             if (!(vget(v, V_STATE) & ST_ACTIVE)) {
                 // Inactive voice still linked: ask DSOUND to unlink it (trap the FE).
                 if (!trapped && (reg(FETFORCE1) & FETFORCE1_IDLE_VOICE)) {
-                    reg(FEDECMETH) = SE2FE_IDLE_VOICE;
-                    reg(FEDECPARAM) = v;
-                    ring('T', v, 0);
-                    reg(FECTL) = (reg(FECTL) & ~(FECTL_METHMODE | FECTL_TRAPREASON)) | FECTL_TRAPPED |
-                                 FECTL_TRAP_REQUESTED;
+                    raise_idle_trap(list, v);
+                    reg(NVL2D + 12 * list) = nxt;
                     trapped = true;
-                    ++g_stat.traps;
-                    g_trap_raised_ns.store(now_ns(), std::memory_order_relaxed);
-                    update_irq();
                 }
             } else if (g_vh[v].locked) {
                 ++g_stat.locked_skips;
@@ -1028,15 +1065,24 @@ void frame_thread() {
             next = Clock::now();
             continue;
         }
+        auto service_traps = [] {
+            std::lock_guard lk(g_m);
+            trap_next_idle();
+        };
         if (g_stream) {
             if (SDL_GetAudioStreamQueued(g_stream) >= kTargetQueued) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                service_traps();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
         } else {
             next += kChunk;
             const auto now = Clock::now();
             if (now > next + std::chrono::milliseconds(100)) next = now;  // fell far behind: resync
+            while (Clock::now() + std::chrono::milliseconds(1) < next) {
+                service_traps();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
             platform::sleep_until(next);
         }
 
@@ -1149,6 +1195,10 @@ void write(void*, uint32_t addr, uint32_t v, unsigned size) {
         case FECTL:
         case SECTL:
             if (off == FECTL && (reg(FECTL) & FECTL_METHMODE) == FECTL_TRAPPED && (v & FECTL_METHMODE) != FECTL_TRAPPED) {
+                if (g_trace_traps)
+                    std::fprintf(stderr, "[apu] %.3f s: trap acknowledged (param %u, voice now %s; fectl %#x -> %#x)\n", ::vc3::log::uptime(),
+                                 reg(FEDECPARAM), (vget(uint16_t(reg(FEDECPARAM)), V_STATE) & ST_ACTIVE) ? "active" : "inactive",
+                                 reg(FECTL), v);
                 if (const int64_t t = g_trap_raised_ns.exchange(0, std::memory_order_relaxed)) {
                     const int64_t d = now_ns() - t;
                     g_trap_open_sum_ns += d;
@@ -1156,6 +1206,9 @@ void write(void*, uint32_t addr, uint32_t v, unsigned size) {
                     if (d > g_trap_open_max_ns.load(std::memory_order_relaxed)) g_trap_open_max_ns.store(d, std::memory_order_relaxed);
                 }
             }
+            if (g_trace_traps && off == FECTL && (reg(FECTL) & FECTL_METHMODE) != (v & FECTL_METHMODE))
+                std::fprintf(stderr, "[apu] %.3f s: fectl mode %#x -> %#x\n", ::vc3::log::uptime(), reg(FECTL) & FECTL_METHMODE,
+                             v & FECTL_METHMODE);
             reg(off) = v;
             update_irq();
             g_cv.notify_all();

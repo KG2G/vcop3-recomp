@@ -139,6 +139,28 @@ bool dwm_timing(long long& vblank_ns, long long& period_ns, unsigned long long& 
 }
 #endif
 
+double memory_mb() {
+#ifdef _WIN32
+    // K32GetProcessMemoryInfo (kernel32, no psapi link): PROCESS_MEMORY_COUNTERS.WorkingSetSize.
+    struct Counters {
+        DWORD cb, faults;
+        SIZE_T peak_ws, ws, a, b, c, d, pagefile, peak_pagefile;
+    } c{};
+    c.cb = sizeof c;
+    using Fn = BOOL(WINAPI*)(HANDLE, void*, DWORD);
+    static const Fn fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32GetProcessMemoryInfo")));
+    if (!fn || !fn(GetCurrentProcess(), &c, c.cb)) return 0;
+    return double(c.ws) / (1024.0 * 1024.0);
+#else
+    long pages = 0, resident = 0;
+    if (std::FILE* f = std::fopen("/proc/self/statm", "r")) {
+        if (std::fscanf(f, "%ld %ld", &pages, &resident) != 2) resident = 0;
+        std::fclose(f);
+    }
+    return double(resident) * double(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0);
+#endif
+}
+
 void init_process() {
 #ifdef _WIN32
     timeBeginPeriod(1);  // for the life of the process (Windows restores it on exit)

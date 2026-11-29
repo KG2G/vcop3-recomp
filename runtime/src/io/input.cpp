@@ -34,9 +34,11 @@ extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE,
 
 namespace vc3::io::input {
 
-const char* const kActions[6] = {"trigger", "reload", "pedal", "change", "start", "coin"};
-const char* const kActionLabels[6] = {"Trigger", "Reload", "Pedal (E.S. slow motion)", "Change weapon", "Start",
-                                      "Insert coin"};
+const char* const kActions[kActionCount] = {"trigger", "reload", "pedal", "change", "start",
+                                            "coin",    "up",     "down",  "left",   "right"};
+const char* const kActionLabels[kActionCount] = {"Trigger", "Reload", "Pedal (E.S. slow motion)", "Change weapon", "Start",
+                                                 "Insert coin", "Aim up", "Aim down", "Aim left", "Aim right"};
+constexpr int kButtons = 6;  // actions 0-5 are cabinet buttons; 6-9 move the aim
 
 std::string default_binding(int player, const char* action) {
     const std::string a = action;
@@ -47,6 +49,10 @@ std::string default_binding(int player, const char* action) {
         if (a == "change") return "mouse:middle,key:E,pad:x";
         if (a == "start") return "key:1,pad:start,mouse:plus";
         if (a == "coin") return "key:5,pad:back,mouse:minus";
+        if (a == "up") return "key:Up,pad:dpup";
+        if (a == "down") return "key:Down,pad:dpdown";
+        if (a == "left") return "key:Left,pad:dpleft";
+        if (a == "right") return "key:Right,pad:dpright";
     } else {
         if (a == "trigger") return "mouse:left,pad:righttrigger";
         if (a == "reload") return "mouse:right,pad:lefttrigger";
@@ -54,6 +60,10 @@ std::string default_binding(int player, const char* action) {
         if (a == "change") return "mouse:middle,pad:x";
         if (a == "start") return "key:2,pad:start,mouse:plus";
         if (a == "coin") return "key:6,pad:back,mouse:minus";
+        if (a == "up") return "pad:dpup";
+        if (a == "down") return "pad:dpdown";
+        if (a == "left") return "pad:dpleft";
+        if (a == "right") return "pad:dpright";
     }
     return "";
 }
@@ -622,11 +632,12 @@ struct Player {
     std::string aim = "none";
     int pad = 0;  // 1-based gamepad slot
     RawState* raw = nullptr;
-    std::vector<Input> bind[6];
+    std::vector<Input> bind[kActionCount];
     float x = 320, y = 240;  // aim (game pixels)
     unsigned mouse_buttons = 0;  // system mouse (players aiming with it)
-    int presses[6] = {};         // per action: presses since the last update()
-    Uint64 press_ns[6] = {};     // when the first of them happened (event time, for the log)
+    int presses[kActionCount] = {};      // per action: presses since the last update()
+    Uint64 press_ns[kActionCount] = {};  // when the first of them happened (event time, for the log)
+    float aim_held_s = 0;                // how long the aim bindings have been moving it (speeds up)
 };
 Player g_p[2];
 std::vector<SDL_Gamepad*> g_pads;  // connection order
@@ -744,7 +755,7 @@ void init() {
         Player& pl = g_p[p];
         pl.aim = setting(p, "aim");
         pl.pad = std::atoi(setting(p, "pad").c_str());
-        for (int a = 0; a < 6; ++a) pl.bind[a] = parse(setting(p, kActions[a]));
+        for (int a = 0; a < kActionCount; ++a) pl.bind[a] = parse(setting(p, kActions[a]));
         if (pl.aim.rfind("raw:", 0) == 0) pl.raw = open_raw(pl.aim.substr(4));
         std::fprintf(stderr, "[input] player %d: aim %s, gamepad %d\n", p + 1, pl.aim.c_str(), pl.pad);
     }
@@ -772,7 +783,7 @@ void count_press(Input::Kind kind, int code, Uint64 when_ns, SDL_JoystickID pad 
             SDL_Gamepad* g = player_pad(p);
             if (!g || SDL_GetGamepadID(g) != pad) continue;
         }
-        for (int a = 0; a < 6; ++a)
+        for (int a = 0; a < kButtons; ++a)
             for (const Input& in : p.bind[a])
                 if (in.kind == kind && in.code == code) {
                     if (!p.presses[a]++) p.press_ns[a] = when_ns;
@@ -901,9 +912,39 @@ void update() {
                 p.y = std::clamp(p.y + axis(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY) * kSpeed * dt, 0.0f, 480.0f);
             }
         }
-        bool st[6];
-        int pr[6];
-        for (int a = 0; a < 6; ++a) {
+        // Aim bindings (keys / buttons): aim "keys", or alongside a gamepad stick. Slow at first for
+        // fine aiming, full speed after ~0.4 s held.
+        if (p.aim == "keys" || pad_aim(p)) {
+            auto down = [&](int a) {
+                for (const Input& in : p.bind[a])
+                    if (held(p, in)) return true;
+                return false;
+            };
+            const float dx = float(down(9)) - float(down(8)), dy = float(down(7)) - float(down(6));
+            if (dx != 0 || dy != 0) {
+                static const float sens = [] {
+                    const float v = float(std::atof(settings::get("pad_sensitivity").c_str()));
+                    return v > 0.05f ? v : 1.0f;
+                }();
+                p.aim_held_s += dt;
+                const float speed = 700.0f * sens * (0.3f + 0.7f * std::min(1.0f, p.aim_held_s / 0.4f));
+                p.x = std::clamp(p.x + dx * speed * dt, -io::aim_extent(), 640.0f + io::aim_extent());
+                p.y = std::clamp(p.y + dy * speed * dt, 0.0f, 480.0f);
+            } else {
+                p.aim_held_s = 0;
+            }
+        }
+        if (std::getenv("VC3_TRACE_AIM")) {  // (testing) the aim, when it moved
+            static float last[2][2] = {{-1, -1}, {-1, -1}};
+            if (std::fabs(p.x - last[i][0]) >= 1 || std::fabs(p.y - last[i][1]) >= 1) {
+                last[i][0] = p.x;
+                last[i][1] = p.y;
+                std::fprintf(stderr, "[input] %.2f s: P%d aim %.0f, %.0f\n", double(now) / 1e9, i + 1, p.x, p.y);
+            }
+        }
+        bool st[kButtons];
+        int pr[kButtons];
+        for (int a = 0; a < kButtons; ++a) {
             st[a] = false;
             pr[a] = p.presses[a];
             p.presses[a] = 0;
@@ -967,7 +1008,8 @@ bool crosshair(int p, float& x, float& y) {
 
 std::vector<Device> aim_devices() {
     std::vector<Device> d = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"},
-                             {"pad_left", "Gamepad (left stick)"}, {"none", "None"}};
+                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
+                             {"none", "None"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
 #ifdef __linux__
     for (const WiiDev& w : scan_wii()) d.push_back({"raw:" + w.name, w.name + " (IR pointer, sensor bar)"});

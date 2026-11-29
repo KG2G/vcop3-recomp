@@ -1596,22 +1596,33 @@ private:
             ci.pInitialData = nullptr;
             VKCHECK(vkCreatePipelineCache(dev_, &ci, nullptr, &pcache_));
         }
+        shader_store::mark_used(name);
         if (shader_store::disk()) std::fprintf(stderr, "[vk] pipeline cache %s: %zu bytes\n", name, data.size());
         else std::fprintf(stderr, "[vk] shader cache off: shaders and pipelines build when first used (expect stutter)\n");
     }
+    // Saved on a thread of its own: reading out the whole cache (~12 MB) and writing it took the GPU
+    // thread away for a moment each time the game first showed something new (a hitch ~5 s after a new
+    // effect or area). Pipeline caches are internally synchronized, so pipelines keep being created meanwhile.
     void save_pipeline_cache(bool force) {
         if (!shader_store::disk()) return;
         if (!new_pipes_ || (!force && ++frames_since_save_ < 300)) return;
+        if (saving_.exchange(true)) return;  // the previous save is still running: try again later
         frames_since_save_ = 0;
         new_pipes_ = 0;
-        size_t n = 0;
-        if (vkGetPipelineCacheData(dev_, pcache_, &n, nullptr) != VK_SUCCESS || !n) return;
-        std::vector<u8> data(n);
-        if (vkGetPipelineCacheData(dev_, pcache_, &n, data.data()) != VK_SUCCESS) return;
-        std::error_code ec;
-        std::filesystem::create_directories("work/shadercache/v4", ec);
-        shader_store::write_file(pcache_path_, data.data(), n);
+        std::thread([this] {
+            size_t n = 0;
+            if (vkGetPipelineCacheData(dev_, pcache_, &n, nullptr) == VK_SUCCESS && n) {
+                std::vector<u8> data(n);
+                if (vkGetPipelineCacheData(dev_, pcache_, &n, data.data()) == VK_SUCCESS) {
+                    std::error_code ec;
+                    std::filesystem::create_directories("work/shadercache/v4", ec);
+                    shader_store::write_file(pcache_path_, data.data(), n);
+                }
+            }
+            saving_ = false;
+        }).detach();
     }
+    std::atomic<bool> saving_{false};
 
     vk::Context& c_;
     VkDevice dev_;
