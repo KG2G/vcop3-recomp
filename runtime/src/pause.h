@@ -6,7 +6,10 @@
 namespace vc3::pause {
 
 bool active();
-void set(bool paused);
+void set(bool paused);  // the pause menu
+// Hold the game still regardless of the menu (the start-up shader build: the game's USB driver must not see
+// seconds pass while the GPU thread is busy -- a timed-out transfer racing our controller crashed the game).
+void hold(bool on);
 unsigned resumes();  // times the game was resumed (frame timing skips the paused gap)
 
 }  // namespace vc3::pause

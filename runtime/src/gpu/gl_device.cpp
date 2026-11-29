@@ -4,6 +4,7 @@
 #include "gpu/device.h"
 #include "gpu/gl_device.h"
 #include "gpu/pipe_recipe.h"
+#include "pause.h"
 
 #ifdef _WIN32
 #include <SDL3/SDL.h>  // WGL contexts through SDL
@@ -284,6 +285,8 @@ std::string gl_vertex_source(const std::string& vs_in) {
 
 // Compile every known program source that has no binary for this driver yet.
 void warm_from_sources() {
+    pause::hold(true);  // the game stands still meanwhile (see pause.h)
+    struct Release { ~Release() { pause::hold(false); } } release;
     struct Pending { SrcKey k; std::string vs, fs, stored_vs; GLuint v = 0, f = 0, prog = 0; };
     std::vector<Pending> todo;
     shader_store::for_each([&](const std::string& stored_vs, const std::string& fs) {
@@ -456,7 +459,7 @@ public:
         glCreateVertexArrays(1, &vao_);
         glCreateBuffers(1, &ring_);
         const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-        glNamedBufferStorage(ring_, GLsizeiptr(kRingBytes), nullptr, flags);
+        glNamedBufferStorage(ring_, GLsizeiptr(kRingBytes), nullptr, flags | client_storage());
         ring_ptr_ = static_cast<u8*>(glMapNamedBufferRange(ring_, 0, GLsizeiptr(kRingBytes), flags));
     }
 
@@ -629,7 +632,8 @@ public:
         if (bytes > kChunk) {  // larger than a ring chunk: a buffer of its own, freed once used
             GLuint b = 0;
             glCreateBuffers(1, &b);
-            glNamedBufferStorage(b, GLsizeiptr(bytes), nullptr, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
+            glNamedBufferStorage(b, GLsizeiptr(bytes), nullptr,
+                                 GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT | client_storage());
             u8* p = static_cast<u8*>(glMapNamedBufferRange(b, 0, GLsizeiptr(bytes),
                                                             GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT));
             big_.push_back(b);
@@ -1031,6 +1035,15 @@ private:
         glSamplerParameterf(smp, GL_TEXTURE_MAX_ANISOTROPY, sd.min == kLinear ? max_aniso_ : 1.0f);
         samplers_.emplace(std::move(key), smp);
         return smp;
+    }
+
+    // The streaming memory (vertices, indices, uniforms of every draw: 1-3 MB a frame) in system memory
+    // (GL_CLIENT_STORAGE_BIT): without the hint, AMD's older Windows driver seemed to place it where each CPU
+    // write is slow (the GPU thread's own work took 14-19 ms a frame on an older Radeon against ~3.5 ms
+    // elsewhere). VC3_GL_CLIENT_STORAGE=0: the old placement.
+    static GLbitfield client_storage() {
+        static const bool off = std::getenv("VC3_GL_CLIENT_STORAGE") && !std::strcmp(std::getenv("VC3_GL_CLIENT_STORAGE"), "0");
+        return off ? 0 : GL_CLIENT_STORAGE_BIT;
     }
 
     bool g_s3tc_ = false;

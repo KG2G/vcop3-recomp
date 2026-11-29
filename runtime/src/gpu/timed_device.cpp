@@ -11,6 +11,8 @@ enum Cat { kDraw, kUpload, kCopy, kRead, kWait, kTarget, kClear, kProgram, kStre
 const char* const kNames[kCount] = {"draws",  "uploads", "copies",   "readbacks", "GPU waits", "target switches",
                                     "clears", "shaders", "streaming", "submits",  "textures made"};
 std::atomic<unsigned long long> g_ns[kCount], g_n[kCount];
+std::atomic<unsigned long long> g_write_ns{0}, g_write_bytes{0};
+std::atomic<unsigned long long> g_exec_ns{0}, g_exec_max_ns{0}, g_exec_n{0};
 
 struct Timer {
     Cat cat;
@@ -105,6 +107,15 @@ private:
 }  // namespace
 
 Device* timed(Device* inner) { return inner ? new TimedDevice(inner) : nullptr; }
+void note_gpu_exec(u64 ns) {
+    g_exec_ns.fetch_add(ns, std::memory_order_relaxed);
+    g_exec_n.fetch_add(1, std::memory_order_relaxed);
+    if (ns > g_exec_max_ns.load(std::memory_order_relaxed)) g_exec_max_ns.store(ns, std::memory_order_relaxed);
+}
+void note_stream_write(u64 ns, size_t bytes) {
+    g_write_ns.fetch_add(ns, std::memory_order_relaxed);
+    g_write_bytes.fetch_add(bytes, std::memory_order_relaxed);
+}
 
 std::string take_timing_report(double frames, double* total_ms) {
     if (frames < 1) frames = 1;
@@ -118,6 +129,24 @@ std::string take_timing_report(double frames, double* total_ms) {
         std::snprintf(b, sizeof b, "%s%s %.2f ms (%.0f)", r.empty() ? "" : ", ", kNames[c], double(ns) / 1e6 / frames,
                       double(n) / frames);
         r += b;
+    }
+    {
+        const unsigned long long ns = g_write_ns.exchange(0), bytes = g_write_bytes.exchange(0);
+        if (bytes) {
+            char b[96];
+            std::snprintf(b, sizeof b, "%sstream writes %.2f ms (%.0f KB)", r.empty() ? "" : ", ", double(ns) / 1e6 / frames,
+                          double(bytes) / 1024.0 / frames);
+            r += b;  // (part of the backend's own work, not of the API total)
+        }
+    }
+    {
+        const unsigned long long ns = g_exec_ns.exchange(0), n = g_exec_n.exchange(0), mx = g_exec_max_ns.exchange(0);
+        if (n) {
+            char b[128];
+            std::snprintf(b, sizeof b, "; GPU rendering %.2f ms per frame (longest submission %.2f ms)", double(ns) / 1e6 / frames,
+                          double(mx) / 1e6);
+            r += b;
+        }
     }
     if (total_ms) *total_ms = total;
     return r;

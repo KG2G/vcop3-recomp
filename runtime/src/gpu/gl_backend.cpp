@@ -1143,7 +1143,14 @@ void close_hud_frame() {
             // into the middle, while its digits still moved out.
             const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
             const bool two_panels = a.x1 - a.x0 > 60.0f && b.x1 - b.x0 > 60.0f;
-            if (!two_panels && a.x0 <= b.x1 + gap && b.x0 <= a.x1 + gap && a.y0 < b.y1 && b.y0 < a.y1 &&
+            // A small piece joins a wide one (a bar, a panel) only from inside its span (digits on a
+            // panel, a bar's fill), not from beside it: the E.S. mode life bar, zooming out over the
+            // bottom band, passed next to the ammo digits; grouped with it, the left ammo panel went back
+            // to its 4:3 place for a frame (a jump each time E.S. mode started).
+            const bool wide_a = a.x1 - a.x0 > 100.0f, wide_b = b.x1 - b.x0 > 100.0f;
+            const bool beside_wide = (wide_a && !wide_b && (b.x0 < a.x0 - 4.0f || b.x1 > a.x1 + 4.0f)) ||
+                                     (wide_b && !wide_a && (a.x0 < b.x0 - 4.0f || a.x1 > b.x1 + 4.0f));
+            if (!two_panels && !beside_wide && a.x0 <= b.x1 + gap && b.x0 <= a.x1 + gap && a.y0 < b.y1 && b.y0 < a.y1 &&
                 std::max(ha, hb) <= 2.0f * std::max(1.0f, std::min(ha, hb)))
                 parent[size_t(find(int(i)))] = find(int(j));
         }
@@ -1866,6 +1873,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     const float zmax = d.surf.zeta_fmt == 1 ? 65535.0f : 16777215.0f;
     dev::Slice vs;
     GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
+    dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
     for (size_t i = 0; i < tris.size(); ++i) {
         const Vertex& v = tris[i];
         GpuVertex& g = vb[i];
@@ -2206,7 +2214,9 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
     for (int g2 = 0; g2 < ngroups; ++g2) {
         Group& gr = groups[g2];
         const size_t n = gr.hi - gr.lo;
-        std::memcpy(g_dev->stream(n, 16, g_dc.vbuf[g2]), ram(gr.lo), n);
+        u8* dst = g_dev->stream(n, 16, g_dc.vbuf[g2]);
+        dev::StreamWriteTimer swt(n);
+        std::memcpy(dst, ram(gr.lo), n);
         g_dc.stride[g2] = gr.stride;
     }
     g_dc.nbind = u8(ngroups);
@@ -2236,10 +2246,34 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
     }
 
     // Uniforms
-    fill_ubo(g_dev->stream(ubo_size, g_dev->ubo_align(), g_dc.ubo1));
+    {
+        // Built here, then copied to streamed memory only when it differs from the last draw's this frame
+        // (the vertex-program block, ~3 KB, is mostly the same draw after draw): over half of all
+        // streamed bytes, and on some drivers each byte written there is slow. (An earlier slice of the
+        // same frame is still valid.)
+        static std::vector<u8> cur, last;
+        static dev::Slice last_slice{};
+        static u64 last_epoch = ~0ull;
+        cur.assign(ubo_size, 0);
+        fill_ubo(cur.data());
+        if (last_epoch == g_epoch && last.size() == ubo_size && last_slice && std::memcmp(cur.data(), last.data(), ubo_size) == 0) {
+            g_dc.ubo1 = last_slice;
+        } else {
+            u8* dst = g_dev->stream(ubo_size, g_dev->ubo_align(), g_dc.ubo1);
+            dev::StreamWriteTimer swt(ubo_size);
+            std::memcpy(dst, cur.data(), ubo_size);
+            last.swap(cur);
+            last_slice = g_dc.ubo1;
+            last_epoch = g_epoch;
+        }
+    }
 
     // Indices
-    std::memcpy(g_dev->stream(idx.size() * 4, 4, g_dc.index), idx.data(), idx.size() * 4);
+    {
+        u8* dst = g_dev->stream(idx.size() * 4, 4, g_dc.index);
+        dev::StreamWriteTimer swt(idx.size() * 4);
+        std::memcpy(dst, idx.data(), idx.size() * 4);
+    }
     g_dc.count = u32(idx.size());
     submit_draw();
     if (d.color_mask_bits) cs->gl_dirty = true;

@@ -12,6 +12,8 @@
 #include "gpu/vk_device.h"
 #include "gpu/gl_device.h"
 #include "gpu/pipe_recipe.h"  // shader_store
+#include "gpu/timed_device.h"  // note_gpu_exec
+#include "pause.h"
 
 #include <SDL3/SDL_vulkan.h>
 #include <shaderc/shaderc.h>
@@ -230,6 +232,28 @@ bool init(SDL_Window* window) {
         dext.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
         c.custom_border = true;
     }
+    // When each presented picture reaches the screen (for the log: pictures shown late / twice).
+    VkPhysicalDevicePresentIdFeaturesKHR pid{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+    VkPhysicalDevicePresentWaitFeaturesKHR pwait{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+    VkPhysicalDevicePresentIdFeaturesKHR pid_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+    VkPhysicalDevicePresentWaitFeaturesKHR pwait_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+    if (c.swapchain && has_ext(dexts, VK_KHR_PRESENT_ID_EXTENSION_NAME) && has_ext(dexts, VK_KHR_PRESENT_WAIT_EXTENSION_NAME) &&
+        !std::getenv("VC3_NO_PRESENT_WAIT")) {
+        VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        q.pNext = &pid;
+        pid.pNext = &pwait;
+        vkGetPhysicalDeviceFeatures2(c.phys, &q);
+        if (pid.presentId && pwait.presentWait) {
+            pid_on.presentId = VK_TRUE;
+            pwait_on.presentWait = VK_TRUE;
+            pid_on.pNext = &pwait_on;
+            pwait_on.pNext = on13.pNext;  // (after the custom-border-colour features, if any)
+            on13.pNext = &pid_on;
+            dext.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+            dext.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+            c.present_wait = true;
+        }
+    }
     VkPhysicalDeviceFeatures2 on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     on.pNext = &on12;
     on.features.textureCompressionBC = f2.features.textureCompressionBC;
@@ -355,6 +379,20 @@ public:
         VkCommandBuffer cbs[kCmdBufs];
         VKCHECK(vkAllocateCommandBuffers(dev_, &ai, cbs));
         for (u32 i = 0; i < kCmdBufs; ++i) cmd_[i].cb = cbs[i];
+        // GPU timestamps (the log's GPU rendering time), where the queue supports them.
+        {
+            u32 nf = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(c_.phys, &nf, nullptr);
+            std::vector<VkQueueFamilyProperties> qf(nf);
+            vkGetPhysicalDeviceQueueFamilyProperties(c_.phys, &nf, qf.data());
+            if (c_.queue_family < nf && qf[c_.queue_family].timestampValidBits && c_.props.limits.timestampPeriod > 0) {
+                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qi.queryCount = 2 * kCmdBufs;
+                if (vkCreateQueryPool(dev_, &qi, nullptr, &tq_) != VK_SUCCESS) tq_ = VK_NULL_HANDLE;
+                ts_period_ = c_.props.limits.timestampPeriod;
+            }
+        }
         // Streaming ring
         ring_ = make_buffer(kRingBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -928,7 +966,7 @@ private:
             cv.notify_one();
         }
     };
-    struct Cmd { VkCommandBuffer cb = VK_NULL_HANDLE; u64 value = 0; };
+    struct Cmd { VkCommandBuffer cb = VK_NULL_HANDLE; u64 value = 0; bool timed = false; };
 
     static constexpr u32 kCmdBufs = 6;
     static constexpr size_t kRingBytes = 128u << 20, kChunks = 4, kChunk = kRingBytes / kChunks;
@@ -1039,10 +1077,21 @@ private:
         if (!recording_) {
             Cmd& cm = cmd_[cur_cmd_];
             if (cm.value) wait_value(g_gpu_tl(), cm.value);
+            if (cm.timed) {  // its GPU time (finished: the wait above), for the log
+                cm.timed = false;
+                u64 ts[2] = {};
+                if (vkGetQueryPoolResults(dev_, tq_, 2 * cur_cmd_, 2, sizeof ts, ts, sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
+                    ts[1] >= ts[0])
+                    note_gpu_exec(u64(double(ts[1] - ts[0]) * ts_period_));
+            }
             VKCHECK(vkResetCommandBuffer(cm.cb, 0));
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             VKCHECK(vkBeginCommandBuffer(cm.cb, &bi));
+            if (tq_) {
+                vkCmdResetQueryPool(cm.cb, tq_, 2 * cur_cmd_, 2);
+                vkCmdWriteTimestamp2(cm.cb, VK_PIPELINE_STAGE_2_NONE, tq_, 2 * cur_cmd_);
+            }
             recording_ = true;
             bound_pipe_ = VK_NULL_HANDLE;
             // Order everything here after all earlier submissions on the queue (a barrier
@@ -1056,6 +1105,10 @@ private:
         if (!recording_) return submitted_;
         end_rendering();
         Cmd& cm = cmd_[cur_cmd_];
+        if (tq_) {
+            vkCmdWriteTimestamp2(cm.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tq_, 2 * cur_cmd_ + 1);
+            cm.timed = true;
+        }
         VKCHECK(vkEndCommandBuffer(cm.cb));
         cm.value = ++submitted_;
         VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
@@ -1289,6 +1342,8 @@ private:
         load_recipes();
         const char* pc = std::getenv("VC3_SHADER_PRECOMPILE");
         if (pc && !std::strcmp(pc, "0")) return;
+        pause::hold(true);  // the game stands still meanwhile (see pause.h)
+        struct Release { ~Release() { pause::hold(false); } } release;
         const auto t0 = std::chrono::steady_clock::now();
         shader_store::warm_total = int(all.size() + recipes_.size());
         quiet_ = true;
@@ -1629,6 +1684,8 @@ private:
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Cmd cmd_[kCmdBufs];
     u32 cur_cmd_ = 0;
+    VkQueryPool tq_ = VK_NULL_HANDLE;  // GPU timestamps: start and end of each command buffer (2 per slot)
+    double ts_period_ = 1.0;           // ns per timestamp tick
     bool recording_ = false, rendering_ = false;
     u64 submitted_ = 0, epoch_ = 1;
     std::vector<u64> waits_;  // presenter timeline values the next submission waits for

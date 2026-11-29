@@ -585,8 +585,15 @@ void vblank_thread() {
             const u64 r = g_vs_reports.load(std::memory_order_acquire);
             if (r != seen_reports) {
                 seen_reports = r;
+                // VC3_VS_PHASE=f (testing): where between two refreshes the tick falls, as a fraction of a
+                // refresh after the reported one (default 0.5: halfway).
+                static const double phase = [] {
+                    const char* e = std::getenv("VC3_VS_PHASE");
+                    const double v = e ? std::atof(e) : 0.5;
+                    return v > 0.0 && v < 1.0 ? v : 0.5;
+                }();
                 const double target = double(g_vs_report_ns.load(std::memory_order_relaxed)) +
-                                      period / double(g_vs_per_vblank.load(std::memory_order_relaxed)) / 2;
+                                      period / double(g_vs_per_vblank.load(std::memory_order_relaxed)) * phase;
                 double err = std::fmod(target - double(to_ns(next)), period);  // where the next tick should move
                 if (err > period / 2) err -= period;
                 if (err < -period / 2) err += period;
@@ -1364,17 +1371,25 @@ void report_dwm_timing() {
         return;
     }
     if (!g_vs_k || cnt == last_cnt) return;
+    const unsigned long long jump = cnt - last_cnt;
     last_cnt = cnt;
     // The refresh period from the compositor's own vblank times over the last ~2 s (refreshes counted
     // between them), not its reported period: on some setups (an AMD card with CRT EmuDriver) that
     // estimate jumped to 17.7 ms and crept back over many seconds while the display ran steadily at
     // 60 Hz, so the lock kept dropping. Until there are 60 refreshes to measure, the reported one.
     static std::deque<std::pair<unsigned long long, long long>> hist;  // (refresh count, vblank ns)
-    if (!hist.empty() && (cnt < hist.back().first || vb <= hist.back().second)) hist.clear();
+    // A refresh count that went back, jumped (more than 8 refreshes since the last reading: we read it every
+    // present) or a vblank time that didn't move on: measure afresh from here.
+    if (!hist.empty() && (cnt < hist.back().first || jump > 8 || vb <= hist.back().second)) hist.clear();
     hist.emplace_back(cnt, vb);
     while (hist.size() > 2 && hist.front().first + 120 < cnt) hist.pop_front();
     const unsigned long long span = cnt - hist.front().first;
-    const double per_ms = span >= 60 ? double(vb - hist.front().second) / double(span) / 1e6 : double(per) / 1e6;
+    // Only a measurement close to the compositor's own estimate counts (within 20%): with VK_KHR_present_wait
+    // in use, the counter / times read back on one Windows PC gave "0.02 ms" and the lock flipped 1300 times a
+    // minute. Otherwise the reported period.
+    const double reported_ms = double(per) / 1e6;
+    const double measured_ms = span >= 60 ? double(vb - hist.front().second) / double(span) / 1e6 : reported_ms;
+    const double per_ms = std::fabs(measured_ms - reported_ms) <= 0.2 * reported_ms ? measured_ms : reported_ms;
     const double expected = 1000.0 / g_refresh;
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
     // (one per guest vblank: 120 Hz -> every 2nd). Once locked, hold within 1% (the timer's own range):
@@ -1382,10 +1397,14 @@ void report_dwm_timing() {
     const bool ok = std::fabs(per_ms - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
     if (ok && !g_vs_locked) {
         g_vs_locked = true;
-        std::fprintf(stderr, "[present] phase-locked to the desktop compositor (%.3f ms refresh)\n", per_ms);
+        static int logged = 0;
+        if (logged++ < 30) std::fprintf(stderr, "[present] phase-locked to the desktop compositor (%.3f ms refresh)\n", per_ms);
     } else if (!ok && g_vs_locked) {
         g_vs_locked = false;
-        std::fprintf(stderr, "[present] compositor lock released (%.3f ms refresh)\n", per_ms);
+        static int logged = 0;
+        if (logged++ < 30)
+            std::fprintf(stderr, "[present] compositor lock released (%.3f ms refresh; measured %.3f, reported %.3f, count +%llu)\n",
+                         per_ms, measured_ms, reported_ms, jump);
     }
     if (ok && cnt % u64(g_vs_k) == 0) {
         g_vs_report_ns.store(vb, std::memory_order_relaxed);
@@ -1446,6 +1465,14 @@ bool present() {
                          (unsigned long long)m_presents, (unsigned long long)m_new, (unsigned long long)m_skipped, g_refresh,
                          g_vs_locked ? "phase-locked" : "free timer", g_present_blocks ? ", vsync" : "",
                          (unsigned long long)m_missed, m_worst_work, m_worst_gap);
+#ifdef VC3_HAVE_VULKAN
+            unsigned long long shown = 0, late = 0, close = 0;
+            double worst = 0;
+            if (g_vulkan && vkp::take_display_stats(shown, late, close, worst))
+                std::fprintf(stderr, "[present] on screen: %llu pictures shown; a gap over 25 ms (an older picture stayed up) %llu times, "
+                                     "worst %.1f ms; two within 8 ms (one barely seen) %llu times\n",
+                             shown, late, worst, close);
+#endif
             m_presents = m_new = m_skipped = m_missed = 0;
             m_worst_work = m_worst_gap = 0;
             m_t0 = now;

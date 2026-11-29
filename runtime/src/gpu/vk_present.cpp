@@ -3,6 +3,7 @@
 // swapchain image at every present.
 #include "gpu/vk_present.h"
 #include "gpu/vk_device.h"
+#include "pause.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -63,6 +64,61 @@ Buf g_overlay_img[kFrames];  // overlay images (custom crosshairs)
 Buf g_shot;              // VC3_WINDOW_SHOT readback
 std::string g_shot_path;  // a capture's window shot, waiting for the next present
 bool g_sc_readable = false;
+
+// ---- When pictures reach the screen (VK_KHR_present_wait, where the driver has it), for the log. We present
+// one new picture per game frame, so pictures should reach the screen ~16.7 ms apart: a longer gap means the
+// screen kept showing an older picture (a hitch, judder), two close together that one was barely seen.
+// Our own statistics can't see this (it happens after the present, in the compositor / driver).
+std::mutex g_pw_m;                          // the waiter's use of the swapchain vs. its replacement
+VkSwapchainKHR g_pw_sc = VK_NULL_HANDLE;    // (g_pw_m) the swapchain the ids belong to
+std::atomic<u64> g_pw_issued{0};            // last present id handed out on g_pw_sc
+u64 g_pw_next = 1;                          // (g_pw_m) the next id the waiter waits for
+std::atomic<u64> g_pw_shown{0}, g_pw_late{0}, g_pw_close{0}, g_pw_worst_us{0};
+std::atomic<bool> g_pw_on{false};
+void present_waiter() {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last{};
+    for (;;) {
+        {
+            std::unique_lock lk(g_pw_m);
+            if (g_pw_sc && g_pw_next <= g_pw_issued.load()) {
+                const VkResult r = vkWaitForPresentKHR(g_dev, g_pw_sc, g_pw_next, 20'000'000ull);
+                if (r == VK_TIMEOUT) continue;
+                ++g_pw_next;
+                if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+                    last = {};
+                    continue;
+                }
+                const auto now = Clock::now();
+                if (pause::active()) {  // (the game stands still: the same picture stays up by design)
+                    last = {};
+                    continue;
+                }
+                if (last.time_since_epoch().count()) {
+                    const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+                    if (ms < 250) {  // (longer: a pause or a load, not a hitch)
+                        ++g_pw_shown;
+                        if (ms > 25.0) ++g_pw_late;
+                        if (ms < 8.0) ++g_pw_close;
+                        const u64 us = u64(ms * 1000);
+                        if (us > g_pw_worst_us.load()) g_pw_worst_us = us;
+                    }
+                }
+                last = now;
+                continue;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));  // (caught up: the next present is due)
+    }
+}
+// Hand the waiter a new swapchain (nullptr: none) -- ids start again at 1.
+void pw_set_swapchain(VkSwapchainKHR sc) {
+    if (!g_pw_on) return;
+    std::lock_guard lk(g_pw_m);
+    g_pw_sc = sc;
+    g_pw_issued = 0;
+    g_pw_next = 1;
+}
 
 // Pending for the next present: copy a device texture into g_pic.
 struct Take { dev::Tex t; int w = 0, h = 0; dev::Sync ready = 0; bool on = false; } g_take;
@@ -167,6 +223,7 @@ void global_barrier(VkCommandBuffer cb) {
 }
 
 void destroy_swapchain() {
+    pw_set_swapchain(VK_NULL_HANDLE);
     for (VkSemaphore s : g_done_sem) vkDestroySemaphore(g_dev, s, nullptr);
     g_done_sem.clear();
     g_sc_images.clear();
@@ -178,6 +235,7 @@ bool build_swapchain() {
     auto& c = dev::vk::ctx();
     queue_idle();
     VkSwapchainKHR old = g_sc;
+    pw_set_swapchain(VK_NULL_HANDLE);  // (the waiter lets go of the old one first)
     for (VkSemaphore s : g_done_sem) vkDestroySemaphore(g_dev, s, nullptr);
     g_done_sem.clear();
     VkSurfaceCapabilitiesKHR caps;
@@ -223,7 +281,14 @@ bool build_swapchain() {
     // With three, the driver queued two frames ahead (presents go through the desktop compositor
     // there): about two refreshes of extra aim lag and an uneven present rhythm (choppy).
     if (g_mode == VK_PRESENT_MODE_FIFO_KHR) ci.minImageCount = std::max(caps.minImageCount, 2u);
+    // Windows, mailbox (borderless fullscreen / window with VSync: the compositor shows the newest picture):
+    // four, so a moment of heavy GPU work (8x + SMAA in a cutscene) doesn't use up every image -- a present
+    // then blocked for two refreshes (33-38 ms) and a picture was skipped: a visible hitch (issue #21).
+    // Mailbox replaces queued pictures by newer ones, so the extra image adds no delay.
+    if (g_mode == VK_PRESENT_MODE_MAILBOX_KHR) ci.minImageCount = std::max(caps.minImageCount, 4u);
 #endif
+    // VC3_VK_IMAGES=N (testing): this many swapchain images instead.
+    if (const char* e = std::getenv("VC3_VK_IMAGES"); e && std::atoi(e) >= 2) ci.minImageCount = std::max(caps.minImageCount, uint32_t(std::atoi(e)));
     if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat = fmt.format;
     ci.imageColorSpace = fmt.colorSpace;
@@ -246,6 +311,7 @@ bool build_swapchain() {
     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     g_done_sem.resize(n);
     for (auto& s : g_done_sem) VKCHECK(vkCreateSemaphore(g_dev, &si, nullptr, &s));
+    pw_set_swapchain(g_sc);
     std::fprintf(stderr, "[present] Vulkan swapchain %ux%u, %u images, %s\n", g_sc_ext.width, g_sc_ext.height, n,
                  g_mode == VK_PRESENT_MODE_FIFO_KHR ? "vsync (FIFO)" : g_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate");
     g_need_rebuild = false;
@@ -272,12 +338,25 @@ bool init(SDL_Window* window) {
     for (auto& b : g_staging) b = make_buf(640 * 480 * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     g_ram = make_img(640, 480);
     g_show_ram = true;
+    if (c.present_wait) {
+        g_pw_on = true;
+        std::thread(present_waiter).detach();
+    }
     if (!build_swapchain()) g_need_rebuild = true;
     g_active = true;
     return true;
 }
 
 bool active() { return g_active; }
+
+bool take_display_stats(unsigned long long& shown, unsigned long long& late, unsigned long long& close, double& worst_ms) {
+    if (!g_pw_on) return false;
+    shown = g_pw_shown.exchange(0);
+    late = g_pw_late.exchange(0);
+    close = g_pw_close.exchange(0);
+    worst_ms = double(g_pw_worst_us.exchange(0)) / 1000.0;
+    return true;
+}
 
 // Windows: after a fullscreen switch the presentation stayed jumpy until a restart (the swapchain was
 // rebuilt on the same surface, handed the old one: the driver kept how it had been showing that
@@ -605,6 +684,14 @@ void present(float x, float y, float pw, float ph, const std::vector<dev::Overla
     pi.swapchainCount = 1;
     pi.pSwapchains = &g_sc;
     pi.pImageIndices = &idx;
+    VkPresentIdKHR pid{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+    u64 present_id = 0;
+    if (g_pw_on) {
+        present_id = g_pw_issued.load() + 1;
+        pid.swapchainCount = 1;
+        pid.pPresentIds = &present_id;
+        pi.pNext = &pid;
+    }
     {
         auto& c = dev::vk::ctx();
         std::lock_guard lk(c.queue_m);
@@ -612,6 +699,7 @@ void present(float x, float y, float pw, float ph, const std::vector<dev::Overla
         r = vkQueuePresentKHR(c.queue, &pi);
     }
     dev::vk::presenter_submitted(value);
+    if (present_id && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) g_pw_issued = present_id;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g_need_rebuild = true;
     g_frame = (g_frame + 1) % kFrames;
     if (shot) {
