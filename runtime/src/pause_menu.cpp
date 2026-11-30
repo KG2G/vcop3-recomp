@@ -37,7 +37,9 @@ Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud", "haze"};
+const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud", "haze", "rumble",
+                                    "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve",
+                                    "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve"};
 
 void destroy() {
     if (g_ctx) {
@@ -286,6 +288,14 @@ void frame(SDL_Window* win) {
         for (const char* key : kOptionKeys) {
             const settings::Option* o = find_option(key);
             if (!o) continue;
+            // A player's stick settings: only while they aim with a gamepad stick (the aim speed also for keys).
+            std::string label = o->label;
+            if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
+                const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
+                const bool stick = aim == "pad" || aim == "pad_left";
+                if (!stick && !(aim == "keys" && std::strstr(key, "_pad_sensitivity"))) continue;
+                label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
+            }
             std::string cur = settings::get(key);
             if (!std::strcmp(key, "fullscreen")) cur = gpu::fullscreen_on() ? "1" : "0";  // (F11 may have switched)
             const char* cur_label = cur.c_str();
@@ -293,7 +303,7 @@ void frame(SDL_Window* win) {
                 if (cur == c.value) cur_label = c.label;
             const bool locked = settings::overridden(key);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(o->label);
+            ImGui::TextUnformatted(label.c_str());
             ImGui::SameLine(label_w);
             ImGui::SetNextItemWidth(-1);
             ImGui::BeginDisabled(locked);

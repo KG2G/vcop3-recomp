@@ -130,9 +130,32 @@ const std::vector<Option> kOptions = {
     {"input_api", nullptr, "Controls", "Controller API",
      "Windows: which system API reads controllers (Auto lets SDL choose per device). Linux always uses evdev.",
      {{"auto", "Auto"}, {"xinput", "XInput"}, {"dinput", "DirectInput"}, {"rawinput", "Raw Input"}}, "auto"},
-    {"pad_sensitivity", nullptr, "Controls", "Gamepad aim speed",
-     "How fast a gamepad stick moves the crosshair.",
-     {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, {"3", "300%"}}, "1"},
+    // Per player (the Controls page shows them in the player's block while they aim with a gamepad; the
+    // aim speed also for keys). pad_sensitivity: the one shared setting before v0.1.15, kept only so a
+    // value set then carries over to both players (load()).
+    {"pad_sensitivity", nullptr, "Controls", "",  "",
+     {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"},
+      {"3", "300%"}, {"4", "400%"}}, "1"},
+#define VC3_PAD_OPTIONS(P)                                                                                               \
+    {P "_pad_sensitivity", nullptr, "Controls", "Aim speed",                                                           \
+     "How fast the gamepad stick (or the aim keys) moves the crosshair.",                                              \
+     {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, \
+      {"3", "300%"}, {"4", "400%"}}, "1"},                                                                             \
+    {P "_pad_deadzone", nullptr, "Controls", "Stick dead zone",                                                        \
+     "How far the stick must tilt before the crosshair moves. Lower for precise sticks, higher if a worn "            \
+     "stick drifts on its own.",                                                                                       \
+     {{"0.05", "5%"}, {"0.1", "10%"}, {"0.15", "15%"}, {"0.2", "20%"}, {"0.25", "25%"}}, "0.15"},                      \
+    {P "_pad_curve", nullptr, "Controls", "Stick response",                                                            \
+     "Linear: speed follows the tilt evenly. Precise: small tilts move the crosshair slower, for fine "              \
+     "aiming, while full tilt is as fast as before.",                                                                  \
+     {{"linear", "Linear"}, {"precise", "Precise"}}, "linear"},
+    VC3_PAD_OPTIONS("p1")
+    VC3_PAD_OPTIONS("p2")
+#undef VC3_PAD_OPTIONS
+    {"rumble", "VC3_RUMBLE", "Controls", "Rumble",
+     "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit, on each player's "
+     "gamepad.",
+     {{"0", "Off"}, {"1", "On"}}, "0"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
      "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
      "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "
@@ -225,6 +248,7 @@ void load() {
     g_file = locate();
     std::ifstream f(g_file);
     std::string line;
+    std::set<std::string> seen;  // keys the file sets
     while (std::getline(f, line)) {
         line = trim(line);
         if (line.empty() || line[0] == '#' || line[0] == '[') continue;
@@ -233,11 +257,16 @@ void load() {
         const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
         const Option* o = find(k.c_str());
         if (!o) continue;
+        seen.insert(k);
         if (o->choices.empty()) g_values[k] = v;  // free-form (control bindings)
         for (const auto& c : o->choices)  // only values the option offers
             if (v == c.value) g_values[k] = v;
     }
     f.close();
+    // The shared gamepad aim speed of before: to each player who hasn't one of their own.
+    if (seen.count("pad_sensitivity"))
+        for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})
+            if (!seen.count(k)) g_values[k] = g_values["pad_sensitivity"];
     if (!same_dir(fs::path(g_file).parent_path(), platform::user_data_dir())) {
         // A folder of the player's own: it is where settings.ini is (also after the folder was moved).
         g_values["install_dir"] = fs::path(g_file).parent_path().string();

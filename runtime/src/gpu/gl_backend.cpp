@@ -1158,6 +1158,18 @@ bool gauge_bullet(const TriBox& b) {
     auto on = [&](float x) { return std::fabs(x - line) <= 4 || (x >= 25.0f && x <= 50.0f); };
     return on(b.x0) || on(640.0f - b.x1);
 }
+// The M629's cylinder panel in a lower HUD corner: its rounds (HUD atlas u 0.38-0.47, v 0.67-0.77) and the
+// cylinder disc itself (u 0.73-0.85, v 0.88-1 -- the same artwork as the spinning blue shot spark). Both turn
+// with the cylinder, so each frame they're "new" pieces, and the spark rules (a new piece at the aim, or within
+// 48 px of a recent spark) caught them; once one was a spark, the next frame's were near a recent spark and
+// stayed sparks for good -- left in the 4:3 part while the rest of the panel moved out (issue #26).
+bool revolver_part(const TriBox& b, bool atlas) {
+    if (static const bool off = std::getenv("VC3_NO_REVOLVER_FIX") != nullptr; off) return false;  // (testing)
+    if (!atlas || b.y0 < 280.0f || !(b.x1 <= 260.0f || b.x0 >= 380.0f)) return false;
+    const bool rounds = b.u0 >= 0.375f && b.u1 <= 0.47f && b.v0 >= 0.67f && b.v1 <= 0.765f;
+    const bool disc = b.u0 >= 0.73f && b.u1 <= 0.85f && b.v0 >= 0.885f && b.v1 <= 1.0f;
+    return rounds || disc;
+}
 // Same place and size as a steady HUD element (centre within 12 px, size within 40%).
 bool at_steady_spot(const TriBox& b) {
     const float cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, w = b.x1 - b.x0, h = b.y1 - b.y0;
@@ -1324,6 +1336,9 @@ bool hud_enabled(const DrawState& d) {
                          (unsigned long long)g_epoch, bb.x0, bb.y0, bb.x1, bb.y1, g_draw_tris.size());
         }
     }
+    if (static const bool tc = std::getenv("VC3_TRACE_HUD_CLASS") != nullptr; tc && d.bx1 < 230 && d.by0 > 300 && d.bx1 - d.bx0 < 120)  // (testing)
+        std::fprintf(stderr, "[hudtex2] tex %016llx known %d flat %d fs %d tris %zu bounds %.0f,%.0f-%.0f,%.0f\n", (unsigned long long)g_draw_tex0_hash,
+                     int(hud_texture(g_draw_tex0_hash)), int(d.flat2d), int(d.full_screen_2d), g_draw_tris.size(), d.bx0, d.by0, d.bx1, d.by1);
     if (!g_wide_hud || d.full_screen_2d || !d.flat2d || g_draw_tris.empty() || !hud_texture(g_draw_tex0_hash)) return false;
     if (g_draw_tex0_hash == kHudAtlas)
         for (const TriBox& b : g_draw_tris)  // the score panel frame: ~190 px wide, in a top corner
@@ -1360,7 +1375,8 @@ bool hud_enabled(const DrawState& d) {
         // Bullets tumbling out with it (the bullet sprite, rotated) belong to the magazine too.
         const bool mag_bullet = flash && g_mag_fall.epoch + 90 >= g_epoch && std::fabs(mcx - g_mag_fall.x) <= 260 &&
                                 std::fabs(mcy - g_mag_fall.y) <= 260;
-        if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet)
+        const bool round = revolver_part(tb, atlas_draw);
+        if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round)
             for (int gun = 0; gun < 2 && !at_aim; ++gun) {
                 float ax, ay;
                 vc3::io::aim_point(gun, ax, ay);
@@ -1368,13 +1384,30 @@ bool hud_enabled(const DrawState& d) {
             }
         // ...and its later animation frames stay sparks after the aim has moved on.
         const float cx = (tb.x0 + tb.x1) / 2, cy = (tb.y0 + tb.y1) / 2;
-        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet)
+        bool near_spark = false;  // (a spark's later frames: not a new spark itself)
+        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round)
             for (const auto& sp : g_recent_sparks)
-                if (sp.epoch + 30 >= g_epoch && std::fabs(cx - sp.x) <= 48 && std::fabs(cy - sp.y) <= 48) { at_aim = true; break; }
-        const bool spark = at_aim || (atlas_draw && spark_part(tb));  // the bullet sprite spark is caught at the aim
+                if (sp.epoch + 30 >= g_epoch && std::fabs(cx - sp.x) <= 48 && std::fabs(cy - sp.y) <= 48) { near_spark = true; break; }
+        const bool spark = at_aim || near_spark || (atlas_draw && spark_part(tb));  // the bullet sprite spark is caught at the aim
+        if (static const bool tc = std::getenv("VC3_TRACE_HUD_CLASS") != nullptr; tc && tb.x1 < 200 && tb.y0 > 300)  // (testing)
+        {
+            float a0x, a0y, a1x, a1y;
+            vc3::io::aim_point(0, a0x, a0y);
+            vc3::io::aim_point(1, a1x, a1y);
+            std::fprintf(stderr, "[hudclass] tex %016llx frame %llu box %.0f,%.0f-%.0f,%.0f uv %.3f,%.3f-%.3f,%.3f atlas %d at_aim %d spark %d prev %d aims %.0f,%.0f %.0f,%.0f\n",
+                         (unsigned long long)g_draw_tex0_hash, (unsigned long long)g_epoch, tb.x0, tb.y0, tb.x1, tb.y1, tb.u0, tb.v0, tb.u1,
+                         tb.v1, int(atlas_draw), int(at_aim), int(spark), it != g_hud_prev_side.end() ? it->second : 9, a0x, a0y, a1x, a1y);
+        }
         if (spark) {
-            if (g_recent_sparks.size() >= 32) g_recent_sparks.erase(g_recent_sparks.begin());
-            g_recent_sparks.push_back({cx, cy, g_epoch});
+            // Only real sparks (at a gun's aim, or the atlas's spark frames) count as recent sparks: pieces taken for
+            // one because they were near one refreshed the list themselves, and HUD parts that change near a corner
+            // (the M629's turning cylinder, the G36C's gauge as it empties) then stayed "sparks" for good, left in the
+            // 4:3 part while the rest of their panel moved out (issue #26).
+            if (near_spark) {
+            } else {
+                if (g_recent_sparks.size() >= 32) g_recent_sparks.erase(g_recent_sparks.begin());
+                g_recent_sparks.push_back({cx, cy, g_epoch});
+            }
         }
         if (!spark) g_hud_frame_tris.push_back(g_draw_tris[t]);
         const TriBox& b = g_draw_tris[t];
@@ -1405,6 +1438,9 @@ bool hud_enabled(const DrawState& d) {
         // pieces are the communication window's (header bracket, stripes), which sits in the top-left band
         // like the score panel: those were taken for HUD and moved to the edge. They stay (clipped).
         if (side && g_draw_tex0_hash == kAmmoSheet && b.y1 < 240.0f) side = 0;
+        if (static const bool tc2 = std::getenv("VC3_TRACE_HUD_CLASS") != nullptr; tc2 && b.x1 < 200 && b.y0 > 300 && b.x1 - b.x0 > 30)
+            std::fprintf(stderr, "[hudside] tex %016llx box %.0f,%.0f-%.0f,%.0f side %d\n", (unsigned long long)g_draw_tex0_hash, b.x0, b.y0,
+                         b.x1, b.y1, side);
         if (!side) continue;
         any = true;
         for (int k = 0; k < 3; ++k) g_hud_sides[g_draw_corners[3 * t + size_t(k)]] = float(side);
@@ -1766,6 +1802,7 @@ const DrawState* g_trace_d = nullptr;
 const char* g_trace_path = "";  // "cpu", "ff", "vp"
 std::mutex g_trace_m;
 std::string g_trace_req_dir;  // a capture's folder, waiting for the next frame (guarded)
+u32 g_trace_vb = 0;           // the draw's position array (set_trace_vb)
 std::string g_trace_dir;          // the trace being written
 u64 g_trace_epoch = ~0ull;        // ...during this frame
 int g_trace_n = 0;
@@ -1782,14 +1819,49 @@ void trace_take_request() {
         g_trace_n = 0;
     }
 }
+// VC3_DRAW_TRACE=N, or FROM:TO:STEP (several frames, each into work/drawtrace/eNNNNN).
+bool env_trace_epoch(long e) {
+    static long from = -1, to = -1, step = 1;
+    static const bool parsed = [] {
+        if (const char* v = std::getenv("VC3_DRAW_TRACE")) {
+            from = to = std::atol(v);
+            if (const char* c = std::strchr(v, ':')) {
+                to = std::atol(c + 1);
+                if (const char* c2 = std::strchr(c + 1, ':')) step = std::max(1L, std::atol(c2 + 1));
+            }
+        }
+        return true;
+    }();
+    (void)parsed;
+    return from >= 0 && e >= from && e <= to && (e - from) % step == 0;
+}
+bool env_trace_multi() {
+    static const bool m = std::getenv("VC3_DRAW_TRACE") && std::strchr(std::getenv("VC3_DRAW_TRACE"), ':');
+    return m;
+}
 void trace_draw() {
-    static const long at = std::getenv("VC3_DRAW_TRACE") ? std::atol(std::getenv("VC3_DRAW_TRACE")) : -1;
     std::string& dir = g_trace_dir;
     int& n = g_trace_n;
     std::FILE*& log = g_trace_log;
     trace_take_request();
     const bool requested = g_epoch == g_trace_epoch;
-    if (!g_trace_d || (!requested && (at < 0 || long(g_epoch) != at))) return;
+    static long env_epoch = -1;
+    if (!g_trace_d || (!requested && !env_trace_epoch(long(g_epoch)))) return;
+    if (!requested && env_trace_multi() && env_epoch != long(g_epoch)) {  // a new traced frame: its own folder
+        if (log) std::fclose(log);
+        log = nullptr;
+        n = 0;
+        char d[64];
+        std::snprintf(d, sizeof d, "work/drawtrace/e%05ld", long(g_epoch));
+        dir = d;
+        // (with the frame's guest RAM, for finding the game's data behind the draws)
+        std::filesystem::create_directories(dir);
+        if (std::FILE* f = std::fopen((dir + "/ram.bin").c_str(), "wb")) {
+            std::fwrite(ram(0), 1, mem::kRamSize, f);
+            std::fclose(f);
+        }
+    }
+    env_epoch = long(g_epoch);
     if (!requested && dir.empty()) dir = "work/drawtrace";
     if (!log) {
         std::filesystem::create_directories(dir);
@@ -1815,7 +1887,7 @@ void trace_draw() {
         for (float sd : g_hud_sides) l += sd < -0.5f, r += sd > 0.5f && sd < 1.5f, c += sd > 1.5f;
         std::fprintf(log, " hud L%d R%d clip%d", l, r, c);
     }
-    std::fprintf(log, "\n");
+    std::fprintf(log, " vb %08x\n", g_trace_vb);
     std::fflush(log);
     const int w = g_cur_gw, h = g_cur_gh;
     std::vector<u32> px(size_t(w) * size_t(h));
@@ -1846,9 +1918,8 @@ bool no_cull() { return g_no_cull; }
 bool toggle_no_cull() { return g_no_cull = !g_no_cull; }
 
 bool tracing_now() {
-    static const long at = std::getenv("VC3_DRAW_TRACE") ? std::atol(std::getenv("VC3_DRAW_TRACE")) : -1;
     trace_take_request();
-    return g_epoch == g_trace_epoch || (at >= 0 && long(g_epoch) == at);
+    return g_epoch == g_trace_epoch || env_trace_epoch(long(g_epoch));
 }
 
 void request_draw_trace(const std::string& dir) {
@@ -2869,6 +2940,7 @@ void shader_stats(u64& n, u64& ns) { n = dev::shader_store::compile_n.load(); ns
 void set_wide_hud(bool on) { g_wide_hud = on; }
 void set_haze(bool on) { g_haze = on; }
 void set_stage(int stage) { g_stage = stage; }
+void set_trace_vb(uint32_t base) { g_trace_vb = base; }
 u64 ram_writes() { return g_ram_writes.load(std::memory_order_acquire); }
 std::mutex& ram_write_mutex() { return g_ram_write_m; }
 

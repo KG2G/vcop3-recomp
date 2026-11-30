@@ -101,6 +101,8 @@ void set_wide_hud(bool on);
 // The "Haze / blur effect" setting (VC3_HAZE=1: on, as on the arcade) and the mission being played (set-stage hook).
 void set_haze(bool on);
 void set_stage(int stage);
+// The draw's position array (physical address), for the draw trace (draws.txt "vb").
+void set_trace_vb(uint32_t base);
 bool debug_no_depth();
 bool debug_no_alpha();
 // Complete finished asynchronous write-backs (GPU thread, when otherwise idle).

@@ -40,6 +40,9 @@ void update();
 bool is_pause_event(const SDL_Event& e);
 // Forget held keys and buttons (events missed while the pause menu had them).
 void release_held();
+// Gamepad rumble for player p (any thread; applied by update() on that player's gamepad, setting "rumble").
+// low / high: the two motors' strength 0-1.
+void rumble(int p, float low, float high, int ms);
 
 // Player p's aim (game pixels) and whether they have a working aim device (crosshair).
 // The longest gap between input updates (window loop) since the last call, for the log.

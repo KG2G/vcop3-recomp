@@ -867,7 +867,42 @@ void handle_event(const SDL_Event& e) {
     }
 }
 
+// Rumble requests from the game thread (game_outputs), applied here on the main thread: packed strength
+// low (bits 0-15), high (16-31), duration ms (32-63); 0 = none.
+namespace {
+std::atomic<uint64_t> g_rumble_req[2];
+std::atomic<bool> g_rumble_on{false};  // the setting, copied by update() (the game thread only reads this)
+}  // namespace
+
+void rumble(int p, float low, float high, int ms) {
+    if (p < 0 || p > 1 || !g_rumble_on.load(std::memory_order_relaxed)) return;
+    const auto u16v = [](float v) { return uint64_t(std::clamp(v, 0.0f, 1.0f) * 65535.0f); };
+    g_rumble_req[p].store(u16v(low) | u16v(high) << 16 | uint64_t(std::max(1, ms)) << 32, std::memory_order_relaxed);
+}
+
+namespace {
+void apply_rumble() {
+    g_rumble_on.store(settings::get("rumble") == "1", std::memory_order_relaxed);
+    for (int p = 0; p < 2; ++p) {
+        const uint64_t r = g_rumble_req[p].exchange(0, std::memory_order_relaxed);
+        if (!r) continue;
+        SDL_Gamepad* g = player_pad(g_p[p]);
+        if (std::getenv("VC3_TRACE_OUTPUTS"))
+            std::fprintf(stderr, "[input] P%d rumble %u/%u for %u ms on %s\n", p + 1, unsigned(r & 0xFFFF), unsigned((r >> 16) & 0xFFFF),
+                         unsigned(r >> 32), g ? SDL_GetGamepadName(g) : "(no gamepad)");
+        // (consecutive pulses one step apart: SDL doesn't resend a rumble equal to the one it last sent -- it only
+        // extends that one's timer -- so with identical pulses every other shot was lost)
+        static unsigned flip[2] = {};
+        flip[p] ^= 1;
+        const Uint16 lo = Uint16(std::max<int>(0, int(r & 0xFFFF) - int(flip[p]))), hi = Uint16((r >> 16) & 0xFFFF);
+        if (g && !SDL_RumbleGamepad(g, lo, hi, Uint32(r >> 32)) && std::getenv("VC3_TRACE_OUTPUTS"))
+            std::fprintf(stderr, "[input] P%d rumble refused: %s\n", p + 1, SDL_GetError());
+    }
+}
+}  // namespace
+
 void update() {
+    apply_rumble();
     if (io::scripted()) return;  // scripted test input drives the cabinet
     const Uint64 now = SDL_GetTicksNS();
     g_loop_gap_max_ns = std::max(g_loop_gap_max_ns, now - g_last_tick);  // (for the log)
@@ -897,13 +932,18 @@ void update() {
         } else if (p.aim == "pad" || p.aim == "pad_left") {
             if (SDL_Gamepad* g = player_pad(p)) {
                 const bool left = p.aim == "pad_left";
+                // (settings read each update: the pause menu can change them while playing)
+                const float dz = std::clamp(float(std::atof(setting(i, "pad_deadzone").c_str())), 0.0f, 0.5f);
+                const bool precise = setting(i, "pad_curve") == "precise";
                 auto axis = [&](SDL_GamepadAxis a) {
                     const float v = float(SDL_GetGamepadAxis(g, a)) / 32767.0f;
-                    const float dz = 0.15f;
-                    return std::fabs(v) < dz ? 0.0f : std::copysign((std::fabs(v) - dz) / (1.0f - dz), v);
+                    if (std::fabs(v) < dz) return 0.0f;
+                    float m = std::min(1.0f, (std::fabs(v) - dz) / (1.0f - dz));
+                    if (precise) m = m * m;  // slower near the centre, the same at full tilt
+                    return std::copysign(m, v);
                 };
-                static const float sens = [] {
-                    const float v = float(std::atof(settings::get("pad_sensitivity").c_str()));
+                const float sens = [&] {
+                    const float v = float(std::atof(setting(i, "pad_sensitivity").c_str()));
                     return v > 0.05f ? v : 1.0f;
                 }();
                 const float kSpeed = 700.0f * sens;  // game pixels per second at full tilt
@@ -922,8 +962,8 @@ void update() {
             };
             const float dx = float(down(9)) - float(down(8)), dy = float(down(7)) - float(down(6));
             if (dx != 0 || dy != 0) {
-                static const float sens = [] {
-                    const float v = float(std::atof(settings::get("pad_sensitivity").c_str()));
+                const float sens = [&] {
+                    const float v = float(std::atof(setting(i, "pad_sensitivity").c_str()));
                     return v > 0.05f ? v : 1.0f;
                 }();
                 p.aim_held_s += dt;

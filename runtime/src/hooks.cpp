@@ -19,6 +19,7 @@
 #include "vc3/recomp.h"
 #include "vc3/memory.h"
 #include "io/outputs.h"
+#include "io/input.h"
 #include "kernel/ps.h"
 #include "pause.h"
 #include "scheduler.h"
@@ -149,6 +150,9 @@ void game_outputs() {
         else if (s.recoil_again) s.recoil_again = false, s.recoil = kRecoilVblanks;
         if (hit) s.damaged = kDamageVblanks;
         else if (s.damaged > 0) --s.damaged;
+        // Gamepad rumble (setting "rumble", off by default): a light pulse per shot, a strong one when hit.
+        if (shot) io::input::rumble(p, 0.25f, 0.55f, 80);
+        if (hit) io::input::rumble(p, 0.9f, 0.6f, 250);
         o::set(id(o::P1_CtmRecoil), s.recoil > 0);
         o::set(id(o::P1_Damaged), s.damaged > 0);
         o::set(id(o::P1_Ammo), mag);

@@ -130,7 +130,8 @@ const char* cabinet_key(int c) { return c == 0 ? "test" : c == 1 ? "service" : c
 void controls_page(float label_w) {
     // Controller API (Windows), gamepad aim speed, ...
     for (const auto& o : settings::options()) {
-        if (std::strcmp(o.section, "Controls") || o.choices.empty()) continue;
+        if (std::strcmp(o.section, "Controls") || o.choices.empty() || !*o.label) continue;
+        if (!std::strncmp(o.key, "p1_", 3) || !std::strncmp(o.key, "p2_", 3)) continue;  // (in the player blocks)
         ImGui::PushID(o.key);
         const std::string cur = settings::get(o.key);
         const char* lab = cur.c_str();
@@ -191,6 +192,32 @@ void controls_page(float label_w) {
                 if (ImGui::Selectable(pad_label(s).c_str(), std::atoi(pad.c_str()) == s))
                     settings::set(key_of(p, "pad").c_str(), std::to_string(s));
             ImGui::EndCombo();
+        }
+        // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys).
+        const bool stick = aim == "pad" || aim == "pad_left";
+        for (const char* what : {"pad_sensitivity", "pad_deadzone", "pad_curve"}) {
+            if (!stick && !(aim == "keys" && !std::strcmp(what, "pad_sensitivity"))) continue;
+            const std::string k = key_of(p, what);
+            const settings::Option* o = nullptr;
+            for (const auto& opt : settings::options())
+                if (k == opt.key) o = &opt;
+            if (!o) continue;
+            ImGui::PushID(what);
+            const std::string cur = settings::get(o->key);
+            const char* lab = cur.c_str();
+            for (const auto& c : o->choices)
+                if (cur == c.value) lab = c.label;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(o->label);
+            ImGui::SameLine(label_w);
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##opt", lab)) {
+                for (const auto& c : o->choices)
+                    if (ImGui::Selectable(c.label, cur == c.value)) settings::set(o->key, c.value);
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o->help);
+            ImGui::PopID();
         }
         // Buttons
         for (int a = 0; a < io::input::kActionCount; ++a) {

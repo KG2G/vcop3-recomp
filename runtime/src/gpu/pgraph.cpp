@@ -1,6 +1,7 @@
 #include "pgraph.h"
 #include "pgraph_internal.h"
 #include "gl_backend.h"
+#include "nv2a.h"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 #include <condition_variable>
 #include <cstring>
@@ -1710,18 +1712,39 @@ bool try_draw_ff_gpu() {
         }
         if (x0 <= x1) { d.bx0 = x0; d.bx1 = x1; d.by0 = y0; d.by1 = y1; }
     }
-    // VC3_DUMP_TEX=hex (testing, with VC3_DRAW_TRACE): the transformed triangles of draws using that texture
-    // (any stage) -> work/drawtrace/verts_N.txt: per vertex x y z w, diffuse, specular, tex0 uv, tex1 uv.
-    if (static const char* dt = std::getenv("VC3_DUMP_TEX"); dt && glb::tracing_now() && hi - lo < 65536) {
+    // VC3_DUMP_TEX=hex (testing): the transformed triangles (and lighting state) of the first 12 draws using that
+    // texture (any stage) -> work/vdump/verts_N.txt: per vertex x y z w, diffuse, specular, tex0 uv, tex1 uv.
+    if (static const char* dt = std::getenv("VC3_DUMP_TEX"); dt && hi - lo < 65536) {
         const u32 want = u32(std::strtoul(dt, nullptr, 16));
         bool hit = false;
         for (int i = 0; i < 4; ++i) hit |= d.tex[i].enabled && d.tex[i].base == want;
-        static int n = 0;
-        if (hit) {
+        static int n = 0, hits = 0;
+        // (and window shots at the 300th, 600th, 900th, 1200th such draw: the scene with that texture, whatever the timing)
+        if (hit && ++hits % 300 == 0 && hits <= 1200)
+            request_window_shot("work/vdump/shot_" + std::to_string(hits / 300) + ".ppm");
+        if (hit && n < 12) {
+            std::filesystem::create_directories("work/vdump");
             char name[96];
-            std::snprintf(name, sizeof name, "work/drawtrace/verts_%02d.txt", n++);
+            std::snprintf(name, sizeof name, "work/vdump/verts_%02d.txt", n++);
             if (std::FILE* f = std::fopen(name, "w")) {
                 std::fprintf(f, "# prim %u tris %zu tex0 %08x tex1 %08x\n", d.gl_prim, idx.size() / 3, d.tex[0].base, d.tex[1].base);
+                const FfState& L = g_ff;
+                std::fprintf(f, "# lighting %d nlights %d normalize %d two_sided %d local_eye %d spec_en %d sep_spec %d src e%u a%u d%u s%u "
+                                "scene_amb %.3f %.3f %.3f mat_alpha %.3f skin %d\n",
+                             int(L.lighting), L.nlights, int(L.normalize), int(L.two_sided), int(L.local_eye), int(L.specular_enable),
+                             int(L.separate_specular), L.emission_src, L.ambient_src, L.diffuse_src, L.specular_src, L.scene_ambient[0],
+                             L.scene_ambient[1], L.scene_ambient[2], L.mat_alpha, L.skin_count);
+                for (int r = 0; r < 4; ++r)
+                    std::fprintf(f, "# mv%d %.6f %.6f %.6f %.6f   imv%d %.6f %.6f %.6f %.6f\n", r, L.mv[0][r][0], L.mv[0][r][1], L.mv[0][r][2],
+                                 L.mv[0][r][3], r, L.imv[0][r][0], L.imv[0][r][1], L.imv[0][r][2], L.imv[0][r][3]);
+                for (int li = 0; li < L.nlights && li < 8; ++li) {
+                    const Light& l = L.lights[li];
+                    std::fprintf(f, "# light %d type %d amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f dir %.3f %.3f %.3f "
+                                    "pos %.1f %.1f %.1f atten %.4f %.6f %.8f range %.1f bdif %.3f %.3f %.3f\n",
+                                 li, l.type, l.amb[0], l.amb[1], l.amb[2], l.dif[0], l.dif[1], l.dif[2], l.spc[0], l.spc[1], l.spc[2],
+                                 l.dir[0], l.dir[1], l.dir[2], l.pos[0], l.pos[1], l.pos[2], l.atten[0], l.atten[1], l.atten[2], l.range,
+                                 l.bdif[0], l.bdif[1], l.bdif[2]);
+                }
                 for (size_t t = 0; t < idx.size(); ++t) {
                     const Vertex v = fetch_array_vertex(idx[t]);
                     std::fprintf(f, "%u %.4f %.4f %.2f %.6f  %.3f %.3f %.3f %.3f  %.3f %.3f %.3f %.3f  %.5f %.5f  %.5f %.5f\n", idx[t], v.x, v.y,
@@ -1738,6 +1761,7 @@ bool try_draw_ff_gpu() {
         for (u32 i = lo; i <= hi; ++i) own.push_back(fetch_array_vertex(i));
         d.own_target_bounds(own.data(), own.size());
     }
+    glb::set_trace_vb(arr.attr[0].base);
     if (g_ff.program) {
         const glb::VpInfo vp{g_vp.code, k(0x1EA0), g_vp.c};
         if (!glb::draw_vp(d, g_ff, arr, idx, vp)) return false;
