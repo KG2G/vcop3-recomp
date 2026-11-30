@@ -33,12 +33,12 @@
 #include "pause.h"
 #include "gpu/timed_device.h"
 #include "pause_menu.h"
+#include "scheduler.h"
 #include "gpu/crosshair_image.h"
 #include "io/jvs.h"
 #include "kernel/ke.h"
 #include "mmio.h"
 #include "profiler.h"
-#include "scheduler.h"
 #include "vc3/helpers.h"
 #include "vc3/memory.h"
 
@@ -560,6 +560,7 @@ void maybe_screenshot() {
 std::atomic<bool> g_vs_locked{false};
 std::atomic<s64> g_vs_report_ns{0};  // time of the latest locked refresh (steady clock, ns)
 std::atomic<u64> g_vs_reports{0};
+std::atomic<s64> g_tick_ns{0};  // when the latest guest vblank ticked (VC3_TRACE_SCREEN)
 std::atomic<int> g_vs_per_vblank{1};    // display refreshes per guest vblank while lockable
 // Like the CRTC, the picture shown during a refresh is latched at vblank: the
 // window presents the buffer that was being scanned out at the last guest vblank.
@@ -612,10 +613,20 @@ void vblank_thread() {
         // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
         static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
         const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
-        next += std::chrono::nanoseconds(s64(hold ? period / std::min(hold_factor, 16.0) : fast ? period / fast_factor : period));
+        // VC3_SLOW_AFTER=V:F (testing): from guest vblank V on, the frame clock F times slower (every frame
+        // of a scene captured by a slow renderer, e.g. VC3_WINDOW_SHOT without dropped frames).
+        static const double slow_after = std::getenv("VC3_SLOW_AFTER") ? std::atof(std::getenv("VC3_SLOW_AFTER")) : 0;
+        static const double slow_factor = [] {
+            const char* e = std::getenv("VC3_SLOW_AFTER");
+            const char* c = e ? std::strchr(e, ':') : nullptr;
+            return c ? std::max(1.0, std::atof(c + 1)) : 4.0;
+        }();
+        const double slow = slow_after > 0 && double(g.frames) >= slow_after ? slow_factor : 1.0;
+        next += std::chrono::nanoseconds(s64(hold ? period / std::min(hold_factor, 16.0) : fast ? period / fast_factor : period * slow));
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
         platform::sleep_until(next);
+        g_tick_ns.store(to_ns(Clock::now()), std::memory_order_relaxed);
         std::lock_guard lk(g.m);
         ++g.frames;
         g_display_start = g.pcrtc_start;
@@ -825,6 +836,8 @@ bool g_dwm_mode = false;        // presents don't wait (mode 1)
 bool g_fresh_only = false;      // only new pictures are presented (modes 1, 2)
 bool g_dwm_lock = false;        // the lock follows the compositor's timing (modes 1, 2)
 bool g_dwm_failed = false;      // no compositor timing: mode 0 for good
+bool g_lock_off = false;        // auto_lock_check: the compositor lock turned off (trial or for good)
+u64 g_skipped_total = 0;        // pictures never presented (a newer one came first), since start
 
 void update_display_mode() {
     const SDL_DisplayMode* m = g_window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window)) : nullptr;
@@ -1249,9 +1262,31 @@ void draw_picture() {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glNamedFramebufferTexture(g_read_fbo, GL_COLOR_ATTACHMENT0, g_src_tex, 0);
+    // A picture over twice the window's size: halved first (2:1 linear blits = 2x2 averages), as in the
+    // Vulkan presenter -- one linear blit from far larger shimmered (issue #3). VC3_NO_HALVING=1: off.
+    GLuint read = g_read_fbo;
+    int sw = g_src_w, sh = g_src_h;
+    {
+        static const bool no_halving = std::getenv("VC3_NO_HALVING") != nullptr;
+        static GLuint half_tex[4] = {}, half_fbo[4] = {};
+        static int half_w[4] = {}, half_h[4] = {};
+        for (int i = 0; !no_halving && i < 4 && sw >= 2 * int(pw) && sh >= 2 * int(ph) && sw >= 4 && sh >= 4; ++i) {
+            const int hw = sw / 2, hh = sh / 2;
+            if (!half_tex[i] || half_w[i] != hw || half_h[i] != hh) {
+                if (half_tex[i]) glDeleteTextures(1, &half_tex[i]);
+                if (!half_fbo[i]) glCreateFramebuffers(1, &half_fbo[i]);
+                glCreateTextures(GL_TEXTURE_2D, 1, &half_tex[i]);
+                glTextureStorage2D(half_tex[i], 1, GL_RGBA8, hw, hh);
+                glNamedFramebufferTexture(half_fbo[i], GL_COLOR_ATTACHMENT0, half_tex[i], 0);
+                half_w[i] = hw, half_h[i] = hh;
+            }
+            glBlitNamedFramebuffer(read, half_fbo[i], 0, 0, hw * 2, hh * 2, 0, 0, hw, hh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            read = half_fbo[i];
+            sw = hw, sh = hh;
+        }
+    }
     // Texture row 0 is the top line; the window's row 0 is the bottom.
-    glBlitNamedFramebuffer(g_read_fbo, 0, 0, 0, g_src_w, g_src_h, GLint(x), GLint(y + ph), GLint(x + pw), GLint(y),
-                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBlitNamedFramebuffer(read, 0, 0, 0, sw, sh, GLint(x), GLint(y + ph), GLint(x + pw), GLint(y), GL_COLOR_BUFFER_BIT, GL_LINEAR);
     // Crosshairs, Sinden border: solid rectangles (scissored clears; GL's window rows run bottom-up).
     std::vector<OverlayImage> images;
     const std::vector<OverlayRect> rects = overlay_rects(w, h, x, y, pw, ph, images);
@@ -1370,6 +1405,31 @@ void report_dwm_timing() {
         std::fprintf(stderr, "[present] no desktop compositor timing: vsync'd presents every refresh\n");
         return;
     }
+    // Only timing that is current counts: its latest refresh within 3 refreshes of now. A window the driver
+    // shows without composing it (a borderless fullscreen one handed to the display directly: "independent
+    // flip") leaves the compositor's clock standing -- on one Windows PC (Vulkan, borderless) the reported
+    // refresh time took ~15 values in 80 s while the lock, on the reported period, kept steering the game's
+    // tick toward that frozen time: ticks 15-18 ms apart, ~2% of pictures a refresh late at any phase. Stale
+    // for ~0.5 s: lock released, the game's own timer; current again for ~1 s: may lock again.
+    {
+        static int stale_n = 0, fresh_n = 0, logged = 0;
+        static bool stale_mode = false;
+        const long long now_ns = to_ns(Clock::now());
+        const bool stale = per <= 0 || now_ns - vb > 3 * per || vb > now_ns + per;
+        if (stale) ++stale_n, fresh_n = 0;
+        else ++fresh_n, stale_n = 0;
+        if (!stale_mode && stale_n >= 30) {
+            stale_mode = true;
+            g_vs_locked = false;
+            if (logged++ < 10)
+                std::fprintf(stderr, "[present] the compositor's refresh times aren't updating (the picture likely goes to the "
+                                     "display directly): game's own timer\n");
+        } else if (stale_mode && fresh_n >= 60) {
+            stale_mode = false;
+            if (logged++ < 10) std::fprintf(stderr, "[present] the compositor's refresh times are updating again\n");
+        }
+        if (stale || stale_mode) return;
+    }
     if (!g_vs_k || cnt == last_cnt) return;
     const unsigned long long jump = cnt - last_cnt;
     last_cnt = cnt;
@@ -1394,7 +1454,7 @@ void report_dwm_timing() {
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
     // (one per guest vblank: 120 Hz -> every 2nd). Once locked, hold within 1% (the timer's own range):
     // a CRT mode measured at 16.67 / 16.75 ms (59.7 Hz) flapped in and out of the lock at 0.5%.
-    const bool ok = std::fabs(per_ms - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
+    const bool ok = !g_lock_off && std::fabs(per_ms - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
     if (ok && !g_vs_locked) {
         g_vs_locked = true;
         static int logged = 0;
@@ -1409,6 +1469,97 @@ void report_dwm_timing() {
     if (ok && cnt % u64(g_vs_k) == 0) {
         g_vs_report_ns.store(vb, std::memory_order_relaxed);
         g_vs_reports.fetch_add(1, std::memory_order_release);
+    }
+}
+#endif
+
+#if defined(_WIN32) && defined(VC3_HAVE_VULKAN)
+// Issue #21: on some Windows setups the timer locked to the compositor still left a picture up for two
+// refreshes now and then, where the game's own 60 Hz timer may do better. With Vulkan's record of when
+// pictures really reached the screen, from 20 s after the game starts (not start-up's loading or the attract
+// demo's first pipelines): 10 s windows while locked, counting misses = one-refresh hitches (25-42 ms) +
+// pictures barely seen (two within 8 ms) + pictures never presented (skipped: the free timer's way of
+// missing, which the screen record doesn't see); a window with a longer gap (a load, a slow frame: no timer
+// fixes those) doesn't count. Two windows in a row with 5+ misses and 1%+ of the pictures -> 30 s on the game's
+// own timer (after 2 s to settle), kept if its miss rate is under half the locked one, else locked again.
+// Decided once, logged (first Windows test: start-up hitches set it off and 10 skipped pictures a minute on
+// the free timer went uncounted, so it wrongly kept the free timer). VC3_AUTO_UNLOCK=0: never.
+// VC3_AUTO_UNLOCK_LATE=N: the miss count that sets it off (testing: 0 sets it off in the first window).
+void auto_lock_check(Clock::time_point now) {
+    static const bool off = std::getenv("VC3_AUTO_UNLOCK") && !std::strcmp(std::getenv("VC3_AUTO_UNLOCK"), "0");
+    static const unsigned long long need = [] {
+        const char* e = std::getenv("VC3_AUTO_UNLOCK_LATE");
+        return e ? std::strtoull(e, nullptr, 10) : 5ull;
+    }();
+    static int state = 0;  // 0 watching the lock, 1 settling on the free timer, 2 measuring it, 3 decided
+    static Clock::time_point t0{};
+    static vkp::DisplayTotals w0;
+    static double locked_rate = 0;
+    static u64 sk0 = 0;
+    static int bad_windows = 0;
+    static Clock::time_point running_since{};
+    if (off || state == 3 || !g_dwm_lock) return;
+    if (!sched::game_running()) return;
+    if (!running_since.time_since_epoch().count()) running_since = now;
+    if (now - running_since < std::chrono::seconds(20)) return;
+    vkp::DisplayTotals t;
+    if (!vkp::display_totals(t)) return;
+    const auto restart = [&] { t0 = now, w0 = t, sk0 = g_skipped_total; };
+    if (pause::active()) return restart();  // (paused: nothing to judge)
+    if (state == 0 && !g_vs_locked) {  // only time spent locked counts
+        bad_windows = 0;
+        return restart();
+    }
+    if (!t0.time_since_epoch().count() || t.long_gap != w0.long_gap) return restart();
+    const double secs = std::chrono::duration<double>(now - t0).count();
+    if (state == 1) {
+        if (secs >= 2) {
+            state = 2;
+            restart();
+        }
+        return;
+    }
+    if (secs < (state == 0 ? 10 : 30)) return;
+    const unsigned long long ds = t.shown - w0.shown,
+                             dm = (t.hitch - w0.hitch) + (t.close - w0.close) + (g_skipped_total - sk0);
+    if (ds < 300 * secs / 10) return restart();  // (too few pictures counted: not a fair window)
+    const double rate = double(dm) / double(ds);
+    if (state == 0) {
+        // Pictures shown closer together than the refresh: a variable-refresh display (G-Sync / FreeSync in a
+        // window). It has no fixed refreshes to lock to; the compositor's timing goes erratic (on one Windows PC:
+        // updated every 0.25-5 s, its refresh count jumping by thousands) and the lock steered by it made a
+        // picture half a refresh late every ~0.25 s, then a run of 14-15 ms gaps (4-20% of pictures) as the
+        // display caught up; on the free timer 0.5%. -> the game's own steady 60 Hz for good, no trial.
+        const unsigned long long df = t.fast - w0.fast;
+        if (df >= 20 && df * 100 >= ds * 3) {
+            std::fprintf(stderr, "[present] %llu of %llu pictures were shown closer together than the display's refresh in %.0f s: "
+                                 "variable refresh (G-Sync / FreeSync), game's own timer\n", df, ds, secs);
+            g_lock_off = true;
+            g_vs_locked = false;
+            state = 3;
+            return;
+        }
+        const bool bad = dm >= need && dm * 100 >= ds * (need ? 1 : 0);
+        bad_windows = bad ? bad_windows + 1 : 0;
+        if (bad_windows == 1) locked_rate = rate;
+        if (bad_windows >= 2) {
+            locked_rate = std::min(locked_rate, rate);  // (the better of the two windows: the fairer comparison)
+            std::fprintf(stderr, "[present] locked to the compositor: %llu of %llu pictures missed their refresh in %.0f s "
+                                 "(twice in a row); trying the game's own timer\n", dm, ds, secs);
+            g_lock_off = true;
+            g_vs_locked = false;
+            state = 1;
+        }
+        return restart();
+    }
+    state = 3;
+    if (rate < locked_rate / 2) {
+        std::fprintf(stderr, "[present] own timer: %llu of %llu pictures missed their refresh in %.0f s (locked: %.1f%%): "
+                             "keeping the own timer\n", dm, ds, secs, locked_rate * 100);
+    } else {
+        std::fprintf(stderr, "[present] own timer: %llu of %llu pictures missed their refresh in %.0f s (locked: %.1f%%): "
+                             "no better, locking again\n", dm, ds, secs, locked_rate * 100);
+        g_lock_off = false;
     }
 }
 #endif
@@ -1432,6 +1583,9 @@ bool present() {
     const bool fresh = seq != shown_seq;
     choose_pacing();
     if ((!g_vs_k || g_fresh_only) && !fresh && !pause::active() && now - last_present < std::chrono::milliseconds(100)) return false;
+    // Paused (the menu, the start-up hold): ~60 presents a second for the menu. Uncapped, a non-blocking swapchain
+    // presented ~5000 times a second (the window loop calls straight back), taking CPU and GPU from the shader build.
+    if (pause::active() && now - last_present < std::chrono::microseconds(16000)) return false;
     last_present = now;
     static u64 uploads = 0, skipped = 0;
     static const bool tp = std::getenv("VC3_TRACE_PRESENT") != nullptr;
@@ -1457,7 +1611,7 @@ bool present() {
         ++m_presents;
         if (fresh) {
             ++m_new;
-            if (shown_seq && seq - shown_seq > 1) m_skipped += seq - shown_seq - 1;
+            if (shown_seq && seq - shown_seq > 1) m_skipped += seq - shown_seq - 1, g_skipped_total += seq - shown_seq - 1;
         }
         if (now - m_t0 > std::chrono::seconds(60)) {
             std::fprintf(stderr, "[present] last minute: %llu presents, %llu new pictures, %llu skipped; %.2f Hz display, %s%s; "
@@ -1569,6 +1723,14 @@ bool present() {
         picture_rect(float(w), float(h), x, y, pw, ph);
         std::vector<OverlayImage> images;
         const std::vector<OverlayRect> rects = overlay_rects(w, h, x, y, pw, ph, images);
+        if (vkp::screen_trace_on()) {
+            long long vb = 0, per = 0;
+            unsigned long long cnt = 0;
+#ifdef _WIN32
+            platform::dwm_timing(vb, per, cnt);
+#endif
+            vkp::note_screen_meta(g_tick_ns.load(std::memory_order_relaxed), vb, cnt);
+        }
         vkp::present(x, y, pw, ph, rects, images);
     } else
 #endif
@@ -1604,6 +1766,9 @@ bool present() {
     last_present_ms = std::chrono::duration<double, std::milli>(last_done - t_pr).count();
 #ifdef _WIN32
     if (g_dwm_lock) report_dwm_timing();
+#ifdef VC3_HAVE_VULKAN
+    if (g_vulkan) auto_lock_check(now);
+#endif
 #endif
     if (g_vs_k && !g_dwm_lock) on_refresh(last_done);
     if (tp) {

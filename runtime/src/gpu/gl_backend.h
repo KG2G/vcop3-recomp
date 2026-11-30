@@ -98,6 +98,9 @@ bool toggle_no_alpha_test();
 bool toggle_no_depth_test();
 // HUD in widescreen (VC3_WIDE_HUD) while playing (the pause menu).
 void set_wide_hud(bool on);
+// The "Haze / blur effect" setting (VC3_HAZE=1: on, as on the arcade) and the mission being played (set-stage hook).
+void set_haze(bool on);
+void set_stage(int stage);
 bool debug_no_depth();
 bool debug_no_alpha();
 // Complete finished asynchronous write-backs (GPU thread, when otherwise idle).

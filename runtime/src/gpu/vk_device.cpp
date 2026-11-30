@@ -876,7 +876,7 @@ public:
         vkCmdSetRasterizerDiscardEnable(c, VK_FALSE);
         vkCmdSetLineWidth(c, 1.0f);
         if (idx) {
-            vkCmdBindIndexBuffer(c, buffer_of(idx), idx.off, VK_INDEX_TYPE_UINT32);
+            vkCmdBindIndexBuffer(c, buffer_of(idx), idx.off, dc.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(c, count, 1, 0, 0, 0);
         } else {
             vkCmdDraw(c, count, 1, dc.first, 0);
@@ -1344,6 +1344,8 @@ private:
         if (pc && !std::strcmp(pc, "0")) return;
         pause::hold(true);  // the game stands still meanwhile (see pause.h)
         struct Release { ~Release() { pause::hold(false); } } release;
+        // VC3_TEST_HOLD_MS=N (testing): N ms longer, like a first launch's slow shader build.
+        if (const char* th = std::getenv("VC3_TEST_HOLD_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(th)));
         const auto t0 = std::chrono::steady_clock::now();
         shader_store::warm_total = int(all.size() + recipes_.size());
         quiet_ = true;

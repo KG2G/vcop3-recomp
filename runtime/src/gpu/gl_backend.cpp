@@ -4,6 +4,7 @@
 #include "gpu/gl_device.h"
 #include "gpu/smaa.h"
 #include "platform.h"
+#include "log.h"
 #ifdef VC3_HAVE_VULKAN
 #include "gpu/vk_present.h"
 #endif
@@ -156,6 +157,18 @@ std::mutex g_display_m;  // guards g_published, read fences
 std::map<u32, DisplayFrame> g_published;
 
 u64 g_epoch = 0;
+// VC3_TRACE_STREAM=1 (testing): streamed bytes by kind, every 600 frames.
+u64 g_sb[5] = {};  // 0 uniforms, 1 vertex arrays, 2 indices, 3 CPU-path vertices, 4 draws
+void stream_trace_tick() {
+    static const bool on = std::getenv("VC3_TRACE_STREAM") != nullptr;
+    static u64 last_epoch = 0;
+    if (!on || g_epoch < last_epoch + 600) return;
+    const double f = double(g_epoch - last_epoch);
+    last_epoch = g_epoch;
+    std::fprintf(stderr, "[stream] per frame: uniforms %.0f KB, vertex arrays %.0f KB, indices %.0f KB, CPU-path vertices %.0f KB, %.0f GPU-path draws\n",
+                 g_sb[0] / 1024.0 / f, g_sb[1] / 1024.0 / f, g_sb[2] / 1024.0 / f, g_sb[3] / 1024.0 / f, g_sb[4] / f);
+    for (u64& v : g_sb) v = 0;
+}
 u64 g_3d_epoch = ~0ull;  // last frame with a 3D draw (any target)
 std::atomic<bool> g_no_cull{false};   // F8 (developer)
 std::atomic<bool> g_no_atest{false};  // F7 (developer)
@@ -1040,6 +1053,42 @@ void clear(const Surface& s, u32 flags, u32 rect_h, u32 rect_v, u32 color, u32 z
 // drawn with the HUD's textures move out to the edge on their side of the screen
 // (player 1 left, player 2 right). VC3_WIDE_HUD=0 keeps the HUD in the 4:3 part.
 bool g_wide_hud = true;
+// "Haze / blur effect" off (the default): the two section-2 screen effects are left out.
+//  - Normal mission (stage 0), section 2: the heat haze -- ~40 quads drawn into the picture, each reading a
+//    32x32 noise texture and the picture itself (offset by the noise). The hard mission's underwater intro
+//    draws the same way, which is why this one is matched by mission.
+//  - Hard mission (stage 2), section 2: the blur -- the scene shrunk into a 256x256 buffer with 4 taps, that
+//    buffer added back over the picture with 4 taps of itself (the add is left out; the shrink is harmless).
+bool g_haze = false;
+std::atomic<int> g_stage{-1};
+bool skip_haze(const DrawState& d) {
+    if (g_haze || !d.blend) return false;
+    const int st = g_stage.load(std::memory_order_relaxed);
+    if (st == 0) {
+        bool self = false, noise = false;
+        for (int i = 0; i < 4; ++i) {
+            if (!d.tex[i].enabled) continue;
+            if (d.tex[i].base == d.surf.color_base) self = true;
+            else if (d.tex[i].w <= 64 && d.tex[i].h <= 64) noise = true;
+        }
+        if (self && noise) {
+            static bool logged = false;
+            if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: heat haze left out (Haze / blur effect off)\n", ::vc3::log::uptime());
+        }
+        return self && noise;
+    }
+    if (st == 2 && d.dfactor == 1 && d.tex[0].enabled && d.tex[0].w == 256 && d.tex[0].h == 256 &&
+        d.tex[0].base != d.surf.color_base && d.surf.width == 640) {
+        int taps = 0;
+        for (int i = 0; i < 4; ++i) taps += d.tex[i].enabled && d.tex[i].base == d.tex[0].base;
+        if (taps >= 2) {
+            static bool logged = false;
+            if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: blur left out (Haze / blur effect off)\n", ::vc3::log::uptime());
+        }
+        return taps >= 2;
+    }
+    return false;
+}
 
 // The gameplay HUD's textures, by content (hash_bytes of the texture data: game data,
 // the same every run). Only these move: shootable menu items (name entry), banners,
@@ -1490,6 +1539,12 @@ void setup_draw(const DrawState& d, dev::Program prog) {
         const u32 mf = t.min_filter < 7 ? t.min_filter : 2;
         sd.min = (mf == 1 || mf == 3 || mf == 5) ? dev::kNearest : dev::kLinear;
         sd.mip = mf == 3 || mf == 4 ? dev::kMipNearest : mf == 5 || mf == 6 ? dev::kMipLinear : dev::kMipNone;
+        // "Nearest mip level" blended between the two nearest levels instead (trilinear): with one level
+        // per spot, the seams where the level changes slid along surfaces as the camera moved and their
+        // detail popped -- the shimmer on the subway gate's bars at every resolution (issue #3), which no
+        // supersampling or SMAA removes. VC3_TRILINEAR=0: as the game asks.
+        static const bool trilinear = !(std::getenv("VC3_TRILINEAR") && !std::strcmp(std::getenv("VC3_TRILINEAR"), "0"));
+        if (trilinear && sd.mip == dev::kMipNearest && t.levels > 1) sd.mip = dev::kMipLinear;
         sd.mag = t.filter_linear ? dev::kLinear : dev::kNearest;
         sd.lod_bias = t.lod_bias;
         sd.min_lod = t.min_lod;
@@ -1559,6 +1614,41 @@ void setup_draw(const DrawState& d, dev::Program prog) {
     for (int i = 0; i < 4; ++i)
         reads_itself |= tex_wide[i] < 1.0f && d.tex[i].base == d.surf.color_base;
     const bool feedback_sprites = g_cur_wide < 1.0f && reads_itself && d.blend && !d.full_screen_2d;
+    if (static const bool tr = std::getenv("VC3_TRACE_RTT") != nullptr; tr) {  // (testing) draws sampling a recent render target
+        static std::map<u32, u64> targets;  // colour base -> last epoch drawn into
+        targets[d.surf.color_base] = g_epoch;
+        for (int i = 0; i < 4; ++i) {
+            if (!d.tex[i].enabled) continue;
+            auto it = targets.find(d.tex[i].base);
+            if (it == targets.end() || g_epoch - it->second > 2) continue;
+            static std::map<std::string, u64> seen;
+            char k[256];
+            std::snprintf(k, sizeof k, "into %08x %ux%u from t%d %08x %ux%u fmt%02x | blend %d %x/%x fs2d %d count %u size %.0fx%.0f",
+                          d.surf.color_base, d.surf.width, d.surf.height, i, d.tex[i].base, d.tex[i].w, d.tex[i].h, d.tex[i].fmt,
+                          int(d.blend), d.sfactor, d.dfactor, int(d.full_screen_2d), g_dc.count, d.bx1 - d.bx0, d.by1 - d.by0);
+            u64& last = seen[k];
+            if (!last || g_epoch - last > 600) std::fprintf(stderr, "[rtt] epoch %llu: %s\n", (unsigned long long)g_epoch, k);
+            last = g_epoch;
+        }
+    }
+    if (static const bool ts = std::getenv("VC3_TRACE_SELFREAD") != nullptr; ts) {  // (testing) draws reading their own target
+        bool self = false;
+        int ti = -1;
+        for (int i = 0; i < 4; ++i)
+            if (d.tex[i].enabled && d.tex[i].base == d.surf.color_base) self = true, ti = i;
+        if (self) {
+            static std::map<std::string, u64> seen;
+            char k[256];
+            std::snprintf(k, sizeof k, "blend %d %x/%x fs2d %d count %u size %.0fx%.0f t%d tex: %ux%u fmt%02x | other: %08x fmt%02x %ux%u",
+                          int(d.blend), d.sfactor, d.dfactor, int(d.full_screen_2d), g_dc.count, d.bx1 - d.bx0, d.by1 - d.by0, ti,
+                          d.tex[ti].w, d.tex[ti].h, d.tex[ti].fmt, d.tex[ti ^ 1].enabled ? d.tex[ti ^ 1].base : 0u,
+                          d.tex[ti ^ 1].fmt, d.tex[ti ^ 1].w, d.tex[ti ^ 1].h);
+            u64& last = seen[k];
+            const u64 now = g_epoch;
+            if (!last || now - last > 300) std::fprintf(stderr, "[selfread] epoch %llu: %s\n", (unsigned long long)now, k);
+            last = now;
+        }
+    }
     const bool full_read = (stretch && (g_cur_wide < 1.0f || copies_wide)) || screen_effect || feedback_sprites;
     u.wide = full_read ? -1.0f : g_cur_wide;
     const bool hud = g_cur_wide < 1.0f && !stretch && d.surf.width == 640 && d.surf.height == 480 && hud_enabled(d);
@@ -1634,7 +1724,11 @@ void setup_draw(const DrawState& d, dev::Program prog) {
     if (d.poly_offset) {
         // NV2A bias is in units of the surface's depth format; the GPU buffer is always 24-bit.
         rs.poly_offset = true;
-        rs.poly_offset_scale = d.poly_offset_scale;
+        // The slope part counts in pixels: a target rendered N times larger has 1/N the depth change per pixel,
+        // so the same factor pushed a decal 1/N as far -- decals (subway floor lines, ticket-gate signs, the
+        // gate) fought their surfaces at high resolution scales, more the higher (issue #3; none at 1x).
+        const float res_k = d.surf.height > 0 && g_cur_gh > 0 ? std::max(1.0f, float(g_cur_gh) / float(d.surf.height)) : 1.0f;
+        rs.poly_offset_scale = d.poly_offset_scale * res_k;
         rs.poly_offset_units = d.poly_offset_bias * (d.surf.zeta_fmt == 1 ? 256.0f : 1.0f);
     }
     if (d.stencil_test) {  // NV2A stencil enums are the GL ones (KEEP 0x1E00, ZERO 0, ...)
@@ -1704,15 +1798,17 @@ void trace_draw() {
     }
     const DrawState& d = *g_trace_d;
     std::fprintf(log, "%04d %s target %08x %dx%d prim %u count %u blend %d %x/%x eq %x atest %d f%u ref %.2f depth t%d f%u w%d "
-                      "stencil %d mask %x comb %u cull %d face %x ccw %d bounds %.0f,%.0f-%.0f,%.0f",
+                      "stencil %d mask %x comb %u cull %d face %x ccw %d bounds %.0f,%.0f-%.0f,%.0f%s",
                  n, g_trace_path, d.surf.color_base, d.surf.width, d.surf.height, d.gl_prim, g_dc.count, int(d.blend), d.sfactor,
                  d.dfactor, d.equation, int(d.alpha_test), d.alpha_func, d.alpha_ref, int(d.depth_test), d.depth_func,
                  int(d.depth_write), int(d.stencil_test), d.color_mask_bits, d.comb.stages, int(d.cull), d.cull_face, int(d.front_ccw), d.bx0,
-                 d.by0, d.bx1, d.by1);
+                 d.by0, d.bx1, d.by1, d.poly_offset ? " polyoffset" : "");
+    if (d.poly_offset) std::fprintf(log, " (%.2f, %.2f)", d.poly_offset_scale, d.poly_offset_bias);
     for (int i = 0; i < d.tex_used && i < 4; ++i)
         if (d.tex[i].enabled)
-            std::fprintf(log, " t%d[%08x fmt%02x %ux%u mode%u]", i, d.tex[i].base, d.tex[i].fmt, d.tex[i].w, d.tex[i].h,
-                         (d.stage_modes >> (5 * i)) & 0x1F);
+            std::fprintf(log, " t%d[%08x fmt%02x %ux%u mode%u lv%u min%u lod%.2f..%.2f bias%.2f]", i, d.tex[i].base, d.tex[i].fmt,
+                         d.tex[i].w, d.tex[i].h, (d.stage_modes >> (5 * i)) & 0x1F, d.tex[i].levels, d.tex[i].min_filter,
+                         d.tex[i].min_lod, d.tex[i].max_lod, d.tex[i].lod_bias);
     // Widescreen HUD: how many of this draw's vertices moved left / right / stayed clipped.
     if (g_draw_ubo.wide_shift > 0.5f && !g_hud_sides.empty()) {
         int l = 0, r = 0, c = 0;
@@ -1825,7 +1921,7 @@ void smaa_before_overlay(const DrawState& d, ColorSurface*& cs) {
 
 bool samples_wide_target(const Texture& t);
 void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
-    if (tris.empty() || skip_stale_map(d_in, tris)) return;
+    if (tris.empty() || skip_stale_map(d_in, tris) || skip_haze(d_in)) return;
     DrawState d = d_in;
     d.big_mesh = tris.size() >= 96;
     // Small draws (any target), and draws reading a widened target (screen effects).
@@ -1874,6 +1970,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     dev::Slice vs;
     GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
     dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
+    g_sb[3] += tris.size() * sizeof(GpuVertex);
     for (size_t i = 0; i < tris.size(); ++i) {
         const Vertex& v = tris[i];
         GpuVertex& g = vb[i];
@@ -2152,12 +2249,16 @@ dev::Program program_for_ff(const DrawState& d, const FfState& f, u32 cmp_mask) 
 
 }  // namespace
 
+// Byte ranges of the next draw's uniform block that its program reads (set by the draw, used and cleared by
+// draw_gpu): only those are written to streamed memory. Empty: the whole block.
+std::vector<std::pair<u32, u32>> g_ubo_ranges;
+
 // Shared GPU-vertex draw: uploads the arrays (attributes in `used`), sets culling,
 // binds the program from `program` and the uniform block written by `fill_ubo`.
 bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& idx, const int* used, int nused,
               size_t ubo_size, const std::function<dev::Program(u32 cmp_mask)>& program,
               const std::function<void(u8* dst)>& fill_ubo) {
-    if (idx.empty()) return true;
+    if (idx.empty() || skip_haze(d)) return true;
     // Upload sizes first: bail out (CPU path) before touching any GL state.
     struct Group { u32 stride, lo, hi; size_t off; };
     Group groups[16];
@@ -2216,6 +2317,7 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
         const size_t n = gr.hi - gr.lo;
         u8* dst = g_dev->stream(n, 16, g_dc.vbuf[g2]);
         dev::StreamWriteTimer swt(n);
+        g_sb[1] += n;
         std::memcpy(dst, ram(gr.lo), n);
         g_dc.stride[g2] = gr.stride;
     }
@@ -2251,18 +2353,32 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
         // (the vertex-program block, ~3 KB, is mostly the same draw after draw): over half of all
         // streamed bytes, and on some drivers each byte written there is slow. (An earlier slice of the
         // same frame is still valid.)
+        // Only the parts its program reads are written (vertex programs: their constants, not all 192).
         static std::vector<u8> cur, last;
+        static std::vector<std::pair<u32, u32>> ranges, last_ranges;
         static dev::Slice last_slice{};
         static u64 last_epoch = ~0ull;
         cur.assign(ubo_size, 0);
         fill_ubo(cur.data());
-        if (last_epoch == g_epoch && last.size() == ubo_size && last_slice && std::memcmp(cur.data(), last.data(), ubo_size) == 0) {
+        ranges.clear();
+        for (const auto& [lo, hi] : g_ubo_ranges)
+            if (lo < hi && hi <= ubo_size) ranges.push_back({lo, hi});
+        if (ranges.empty() || g_ubo_ranges.empty()) ranges.assign(1, {0u, u32(ubo_size)});
+        g_ubo_ranges.clear();
+        bool same = last_epoch == g_epoch && last.size() == ubo_size && last_slice && ranges == last_ranges;
+        for (size_t i = 0; same && i < ranges.size(); ++i)
+            same = std::memcmp(cur.data() + ranges[i].first, last.data() + ranges[i].first, ranges[i].second - ranges[i].first) == 0;
+        if (same) {
             g_dc.ubo1 = last_slice;
         } else {
             u8* dst = g_dev->stream(ubo_size, g_dev->ubo_align(), g_dc.ubo1);
-            dev::StreamWriteTimer swt(ubo_size);
-            std::memcpy(dst, cur.data(), ubo_size);
+            size_t bytes = 0;
+            for (const auto& r : ranges) bytes += r.second - r.first;
+            dev::StreamWriteTimer swt(bytes);
+            g_sb[0] += bytes;
+            for (const auto& [lo, hi] : ranges) std::memcpy(dst + lo, cur.data() + lo, hi - lo);
             last.swap(cur);
+            last_ranges = ranges;
             last_slice = g_dc.ubo1;
             last_epoch = g_epoch;
         }
@@ -2270,9 +2386,23 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
 
     // Indices
     {
-        u8* dst = g_dev->stream(idx.size() * 4, 4, g_dc.index);
-        dev::StreamWriteTimer swt(idx.size() * 4);
-        std::memcpy(dst, idx.data(), idx.size() * 4);
+        // 16-bit when every index fits (nearly always): half the bytes to stream. (No primitive restart:
+        // 0xFFFF is an ordinary index.)
+        u32 max_index = 0;
+        for (u32 i : idx) max_index = std::max(max_index, i);
+        g_dc.index16 = max_index <= 0xFFFFu && !std::getenv("VC3_INDEX32");
+        const size_t isz = g_dc.index16 ? 2 : 4;
+        u8* dst = g_dev->stream(idx.size() * isz, isz, g_dc.index);
+        dev::StreamWriteTimer swt(idx.size() * isz);
+        g_sb[2] += idx.size() * isz;
+        ++g_sb[4];
+        stream_trace_tick();
+        if (g_dc.index16) {
+            u16* d16 = reinterpret_cast<u16*>(dst);
+            for (size_t i = 0; i < idx.size(); ++i) d16[i] = u16(idx[i]);
+        } else {
+            std::memcpy(dst, idx.data(), idx.size() * 4);
+        }
     }
     g_dc.count = u32(idx.size());
     submit_draw();
@@ -2334,7 +2464,12 @@ namespace {
 inline u32 vfield(const u32* t, int word, int bit, int len) { return (t[word] >> bit) & ((1u << len) - 1); }
 
 // Returns an empty string if the program can't run on the GPU (writes constants).
+// The constants the last translated program reads (for uploading only those): lowest/highest direct
+// read, or any relative (a0-indexed) read, which can reach all of them.
+int g_vp_c_lo = 192, g_vp_c_hi = -1;
+bool g_vp_c_rel = false;
 std::string vp_vertex_source(const u32 (*code)[4], u32 start, u32 cmp_mask, const FfState& f) {
+    g_vp_c_lo = 192, g_vp_c_hi = -1, g_vp_c_rel = false;
     std::string s = "#version 450\n";
     for (int a = 0; a < 16; ++a) {
         const std::string A = std::to_string(a);
@@ -2367,8 +2502,13 @@ void main() {
             case 2: src = "v" + std::to_string(vfield(t, 1, 9, 4)); break;
             case 3: {
                 const int idx = int(vfield(t, 1, 13, 8));
-                if (vfield(t, 3, 1, 1)) src = "C(a0 + " + std::to_string(idx) + ")";
-                else src = idx < 192 ? "c[" + std::to_string(idx) + "]" : "vec4(0.0)";
+                if (vfield(t, 3, 1, 1)) {
+                    src = "C(a0 + " + std::to_string(idx) + ")";
+                    g_vp_c_rel = true;
+                } else {
+                    src = idx < 192 ? "c[" + std::to_string(idx) + "]" : "vec4(0.0)";
+                    if (idx < 192) g_vp_c_lo = std::min(g_vp_c_lo, idx), g_vp_c_hi = std::max(g_vp_c_hi, idx);
+                }
                 break;
             }
             default: src = "vec4(0.0)"; break;
@@ -2487,7 +2627,11 @@ void main() {
     return s;
 }
 
-struct VpShader { std::string src; bool tried = false; };  // empty src: not translatable
+struct VpShader {
+    std::string src;  // empty: not translatable
+    bool tried = false;
+    int c_lo = 0, c_hi = 191;  // constants it reads (all of them with a relative read)
+};
 std::unordered_map<ShaderKey, VpShader, ShaderKeyHash> g_vp_vs;
 
 dev::Program program_for_vp(const DrawState& d, const FfState& f, const VpInfo& vp, u32 cmp_mask) {
@@ -2503,7 +2647,11 @@ dev::Program program_for_vp(const DrawState& d, const FfState& f, const VpInfo& 
     if (!sh.tried) {
         sh.tried = true;
         sh.src = vp_vertex_source(vp.code, vp.start, cmp_mask, f);
+        if (!g_vp_c_rel) sh.c_lo = g_vp_c_lo, sh.c_hi = g_vp_c_hi;  // (hi < lo: reads none)
     }
+    g_ubo_ranges.clear();
+    if (sh.c_hi >= sh.c_lo) g_ubo_ranges.push_back({u32(sh.c_lo) * 16u, u32(sh.c_hi + 1) * 16u});
+    g_ubo_ranges.push_back({192u * 16u, 196u * 16u});  // g[]
     if (sh.src.empty()) return {};
     ShaderKey key = make_key(d);
     key.words.push_back(0xFFFFFFFEu);
@@ -2650,6 +2798,7 @@ void configure() {
         }
     }
     g_wide_hud = !(std::getenv("VC3_WIDE_HUD") && !std::strcmp(std::getenv("VC3_WIDE_HUD"), "0"));
+    g_haze = std::getenv("VC3_HAZE") && !std::strcmp(std::getenv("VC3_HAZE"), "1");
 }
 bool shared() { return g_shared; }
 bool widescreen() { return g_wide_k < 1.0; }
@@ -2718,6 +2867,8 @@ void shader_warmup_progress(int& done, int& total) { done = dev::shader_store::w
 void shader_stats(u64& n, u64& ns) { n = dev::shader_store::compile_n.load(); ns = dev::shader_store::compile_ns.load(); }
 
 void set_wide_hud(bool on) { g_wide_hud = on; }
+void set_haze(bool on) { g_haze = on; }
+void set_stage(int stage) { g_stage = stage; }
 u64 ram_writes() { return g_ram_writes.load(std::memory_order_acquire); }
 std::mutex& ram_write_mutex() { return g_ram_write_m; }
 

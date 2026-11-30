@@ -162,7 +162,8 @@ struct DrawCall {
     Slice ubo0, ubo1, hud;  // uniform blocks at bindings 0 and 1, HUD sides storage (binding 3)
     Tex tex[8];             // bindings 4-11: 2D textures 0-3, cube maps 0-3
     SamplerDesc samp[8];
-    Slice index;            // u32 indices; none: vertices first..first+count
+    Slice index;            // u32 indices (u16 with index16); none: vertices first..first+count
+    bool index16 = false;   // 16-bit indices (all fit: half the data to stream)
     u32 first = 0, count = 0;
 };
 

@@ -151,6 +151,9 @@ bool starving() {
 
 void set_priority_source(const std::atomic<int>* p) { t_priority = p; }
 void anti_starvation(bool on) { g_starve_on = on; }
+std::atomic<bool> g_game_running{false};
+void set_game_running() { g_game_running = true; }
+bool game_running() { return g_game_running.load(std::memory_order_relaxed); }
 
 void priority_changed() {
     std::lock_guard lk(g_m);

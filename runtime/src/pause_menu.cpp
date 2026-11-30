@@ -37,7 +37,7 @@ Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud"};
+const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud", "haze"};
 
 void destroy() {
     if (g_ctx) {
@@ -130,6 +130,7 @@ void apply(const char* key, const std::string& v) {
     else if (!std::strcmp(key, "crosshair") || !std::strcmp(key, "crosshair_size"))
         gpu::set_crosshair(settings::get("crosshair") != "off", float(std::atof(settings::get("crosshair_size").c_str())));
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");
+    else if (!std::strcmp(key, "haze")) gpu::pgraph::glb::set_haze(v == "1");
 }
 
 const settings::Option* find_option(const char* key) {
@@ -167,16 +168,16 @@ ImGuiKey pad_key(Uint8 b) {
 
 void set_saving(bool on) { g_saving = on; }
 void test_open(bool want, bool options) {
-    if (want && !pause::active()) open();
+    if (want && !pause::menu_open()) open();
     if (want && options) g_page = Page::kOptions;
-    if (!want && pause::active()) close();
+    if (!want && pause::menu_open()) close();
 }
 bool exit_requested() { return g_exit; }
-const gpu::dev::OverlayImage* image() { return pause::active() && g_has_img ? &g_img : nullptr; }
+const gpu::dev::OverlayImage* image() { return pause::menu_open() && g_has_img ? &g_img : nullptr; }
 
 bool handle_event(SDL_Window* win, const SDL_Event& e) {
     const bool toggle = io::input::is_pause_event(e);
-    if (!pause::active()) {
+    if (!pause::menu_open()) {
         if (toggle) open();
         return toggle;
     }
@@ -238,7 +239,7 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
 }
 
 void frame(SDL_Window* win) {
-    if (!pause::active()) return;
+    if (!pause::menu_open()) return;
     int ww = 0, wh = 0;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     if (ww <= 0 || wh <= 0) return;
@@ -334,7 +335,7 @@ void frame(SDL_Window* win) {
     SDL_FlushRenderer(g_ren);
     ImGui::SetCurrentContext(prev);
     // To the overlay picture: 0xAARRGGBB, alpha either drawn or not (no blending there).
-    if (!pause::active()) return;  // (Resume was chosen this frame)
+    if (!pause::menu_open()) return;  // (Resume was chosen this frame)
     if (!fitted) {
         g_has_img = g_has_img && g_img.h == ph;  // nothing new to show yet (the next frame is fitted)
         return;

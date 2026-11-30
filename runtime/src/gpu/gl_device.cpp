@@ -4,6 +4,7 @@
 #include "gpu/device.h"
 #include "gpu/gl_device.h"
 #include "gpu/pipe_recipe.h"
+#include "gpu/timed_device.h"
 #include "pause.h"
 
 #ifdef _WIN32
@@ -22,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -457,10 +459,114 @@ public:
             std::fprintf(stderr, "[gl] new shaders compile %s\n", g_async ? "in the background" : "immediately");
         }
         glCreateVertexArrays(1, &vao_);
+        // VC3_GL_UPLOAD=map / copy: that upload method from the start, no measuring (default: map, measured).
+        if (const char* u = std::getenv("VC3_GL_UPLOAD")) {
+            if (!std::strcmp(u, "copy")) upload_choice_ = 2;
+            else if (!std::strcmp(u, "map")) upload_choice_ = 1;
+        }
+        make_ring(upload_choice_ == 2);
+        if (upload_choice_) std::fprintf(stderr, "[gl] streamed data: %s (VC3_GL_UPLOAD)\n", copy_ ? "copied in" : "written into mapped memory");
+    }
+
+    // The streaming ring. Mapped (default): the backend writes straight into GPU-visible memory. Copy: it
+    // writes into ordinary memory and each draw's new bytes go in with glNamedBufferSubData - for drivers
+    // whose mapped memory is very slow to write (see choose_upload()).
+    void make_ring(bool copy) {
+        if (ring_) {
+            upload_pending();
+            glDeleteBuffers(1, &ring_);  // (the driver keeps it until the GPU is done with it)
+            for (GLsync& f : fence_) {
+                if (f) glDeleteSync(f);
+                f = nullptr;
+            }
+            for (VbufState& vb : c_.vbuf) vb = VbufState{};
+            for (RangeState& rs : c_.range) rs = RangeState{};
+            c_.elem = ~0u;
+        }
+        copy_ = copy;
+        wrapped_ = false;
+        win_set_ = false;
+        pos_ = chunk_ = 0;
+        pend_lo_ = pend_hi_ = 0;
         glCreateBuffers(1, &ring_);
-        const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-        glNamedBufferStorage(ring_, GLsizeiptr(kRingBytes), nullptr, flags | client_storage());
-        ring_ptr_ = static_cast<u8*>(glMapNamedBufferRange(ring_, 0, GLsizeiptr(kRingBytes), flags));
+        if (copy) {
+            glNamedBufferStorage(ring_, GLsizeiptr(kRingBytes), nullptr, GL_DYNAMIC_STORAGE_BIT);
+            shadow_.reset(new u8[kRingBytes]);
+            ring_ptr_ = shadow_.get();
+        } else {
+            const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+            glNamedBufferStorage(ring_, GLsizeiptr(kRingBytes), nullptr, flags | client_storage());
+            ring_ptr_ = static_cast<u8*>(glMapNamedBufferRange(ring_, 0, GLsizeiptr(kRingBytes), flags));
+            shadow_.reset();
+        }
+    }
+    // Copy mode: send what was written since the last draw.
+    void upload_pending() {
+        if (!copy_) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t n = 0;
+        if (pend_hi_ > pend_lo_) {
+            glNamedBufferSubData(ring_, GLintptr(pend_lo_), GLsizeiptr(pend_hi_ - pend_lo_), shadow_.get() + pend_lo_);
+            n += pend_hi_ - pend_lo_;
+            pend_lo_ = pend_hi_ = pos_;
+        }
+        for (auto& [b, mem] : big_pending_) {
+            glNamedBufferSubData(b, 0, GLsizeiptr(mem.size()), mem.data());
+            n += mem.size();
+        }
+        big_pending_.clear();
+        if (n) upload_ns_ += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    }
+    // Once per frame: how fast are the backend's writes into the streamed memory? A driver that puts mapped
+    // memory where every CPU write crawls (AMD's legacy Windows GL: the GPU thread's own work 14-19 ms a frame)
+    // gets copy mode; if copying turns out no faster, mapped memory again. Decided once, each measured over
+    // 300+ frames averaging 512+ KB written a frame (64+ MB) once the ring has gone round once, logged.
+    void choose_upload() {
+        // (from the ring's second time round: first writes into fresh memory are slow everywhere)
+        if (upload_choice_ || !wrapped_) return;
+        u64 ns = 0, bytes = 0;
+        dev::stream_write_totals(ns, bytes);
+        if (!win_set_) {
+            win_ns_ = ns, win_bytes_ = bytes, win_upload_ns_ = upload_ns_, win_frames_ = 0, win_set_ = true;
+            return;
+        }
+        ++win_frames_;
+        const u64 db = bytes - win_bytes_;
+        if (win_frames_ < 300) return;
+        // Only play heavy enough to measure: with little written a frame (the attract demo: ~30 KB) the timing's
+        // own overhead dominates (a fast PC read 753 MB/s). Light stretches start the window again.
+        if (db < u64(win_frames_) * (512u << 10)) {
+            win_set_ = false;
+            return;
+        }
+        if (db < (64u << 20)) return;
+        const double ms = double(ns - win_ns_ + (upload_ns_ - win_upload_ns_)) / 1e6;
+        const double mbps = double(db) / 1048576.0 / (ms / 1000.0 + 1e-9);
+        win_set_ = false;
+        if (!copy_) {
+            map_mbps_ = mbps;
+            static const double limit = [] {
+                const char* e = std::getenv("VC3_GL_UPLOAD_MBPS");
+                return e ? std::atof(e) : 300.0;
+            }();
+            if (mbps >= limit) {
+                std::fprintf(stderr, "[gl] streamed data: written into mapped memory at %.0f MB/s\n", mbps);
+                upload_choice_ = 1;
+                return;
+            }
+            std::fprintf(stderr, "[gl] streamed data: mapped memory writes only %.0f MB/s; trying copying instead\n", mbps);
+            make_ring(true);
+            return;
+        }
+        if (mbps > map_mbps_) {
+            std::fprintf(stderr, "[gl] streamed data: copied in at %.0f MB/s (mapped memory: %.0f); keeping copying\n", mbps, map_mbps_);
+            upload_choice_ = 2;
+        } else {
+            std::fprintf(stderr, "[gl] streamed data: copying %.0f MB/s, no faster than mapped memory (%.0f); back to mapped\n",
+                         mbps, map_mbps_);
+            make_ring(false);
+            upload_choice_ = 1;
+        }
     }
 
     const char* name() const override { return "OpenGL"; }
@@ -632,6 +738,13 @@ public:
         if (bytes > kChunk) {  // larger than a ring chunk: a buffer of its own, freed once used
             GLuint b = 0;
             glCreateBuffers(1, &b);
+            if (copy_) {
+                glNamedBufferStorage(b, GLsizeiptr(bytes), nullptr, GL_DYNAMIC_STORAGE_BIT);
+                big_.push_back(b);
+                big_pending_.emplace_back(b, std::vector<u8>(bytes));
+                out = {b, 0, bytes};
+                return big_pending_.back().second.data();
+            }
             glNamedBufferStorage(b, GLsizeiptr(bytes), nullptr,
                                  GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT | client_storage());
             u8* p = static_cast<u8*>(glMapNamedBufferRange(b, 0, GLsizeiptr(bytes),
@@ -644,6 +757,7 @@ public:
         size_t chunk = chunk_;  // (pos_ can sit exactly on the next chunk's start)
         if (pos + bytes > (chunk + 1) * kChunk) {
             // Crossing into the next chunk: fence the one we leave, wait for the one we enter.
+            upload_pending();
             if (fence_[chunk]) glDeleteSync(fence_[chunk]);
             fence_[chunk] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             chunk = (chunk + 1) % kChunks;
@@ -653,7 +767,12 @@ public:
                 glDeleteSync(f);
                 fence_[chunk] = nullptr;
             }
+            if (chunk == 0) wrapped_ = true;
             chunk_ = chunk;
+        }
+        if (copy_) {
+            if (pend_hi_ <= pend_lo_) pend_lo_ = pos;
+            pend_hi_ = pos + bytes;
         }
         pos_ = pos + bytes;
         out = {ring_, pos, bytes};
@@ -661,6 +780,7 @@ public:
     }
 
     bool draw(const DrawCall& dc) override {
+        upload_pending();
         if (!g_shader_wait.wait([&] { return program_ready(dc.prog.id); })) return false;  // still compiling
         // The Vulkan pipeline this draw would need, for the cache (and the shader seed).
         if (auto it = vk_prog_key_.find(dc.prog.id); it != vk_prog_key_.end()) {
@@ -873,7 +993,8 @@ public:
                 glVertexArrayElementBuffer(vao_, dc.index.buf);
                 c_.elem = dc.index.buf;
             }
-            glDrawElements(prim, GLsizei(dc.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(dc.index.off));
+            glDrawElements(prim, GLsizei(dc.count), dc.index16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(dc.index.off));
         } else {
             glDrawArrays(prim, GLint(dc.first), GLsizei(dc.count));
         }
@@ -904,6 +1025,8 @@ public:
     }
     void flush() override {
         g_shader_wait.new_frame();
+        upload_pending();
+        choose_upload();
         // Buffers of oversized draws: free those the GPU has finished with.
         if (!big_.empty()) {
             big_fences_.push_back({glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0), std::move(big_)});
@@ -1050,6 +1173,15 @@ private:
     GLint ubo_align_ = 256;
     GLuint vao_ = 0, ring_ = 0;
     u8* ring_ptr_ = nullptr;
+    bool copy_ = false;                    // copy mode (see make_ring)
+    std::unique_ptr<u8[]> shadow_;         // copy mode: the ring's bytes, written here first
+    size_t pend_lo_ = 0, pend_hi_ = 0;     // copy mode: ring bytes written but not yet sent
+    std::vector<std::pair<GLuint, std::vector<u8>>> big_pending_;
+    int upload_choice_ = 0;                // 0 measuring, 1 mapped (decided), 2 copy (decided)
+    u64 upload_ns_ = 0, win_ns_ = 0, win_bytes_ = 0, win_upload_ns_ = 0;
+    int win_frames_ = 0;
+    bool win_set_ = false, wrapped_ = false;
+    double map_mbps_ = 0;
     size_t pos_ = 0, chunk_ = 0;
     GLsync fence_[kChunks] = {};
     u32 attr_on_ = 0;

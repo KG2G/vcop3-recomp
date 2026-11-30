@@ -11,7 +11,7 @@ enum Cat { kDraw, kUpload, kCopy, kRead, kWait, kTarget, kClear, kProgram, kStre
 const char* const kNames[kCount] = {"draws",  "uploads", "copies",   "readbacks", "GPU waits", "target switches",
                                     "clears", "shaders", "streaming", "submits",  "textures made"};
 std::atomic<unsigned long long> g_ns[kCount], g_n[kCount];
-std::atomic<unsigned long long> g_write_ns{0}, g_write_bytes{0};
+std::atomic<unsigned long long> g_write_ns{0}, g_write_bytes{0}, g_write_ns_all{0}, g_write_bytes_all{0};
 std::atomic<unsigned long long> g_exec_ns{0}, g_exec_max_ns{0}, g_exec_n{0};
 
 struct Timer {
@@ -115,6 +115,12 @@ void note_gpu_exec(u64 ns) {
 void note_stream_write(u64 ns, size_t bytes) {
     g_write_ns.fetch_add(ns, std::memory_order_relaxed);
     g_write_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    g_write_ns_all.fetch_add(ns, std::memory_order_relaxed);
+    g_write_bytes_all.fetch_add(bytes, std::memory_order_relaxed);
+}
+void stream_write_totals(u64& ns, u64& bytes) {
+    ns = g_write_ns_all.load(std::memory_order_relaxed);
+    bytes = g_write_bytes_all.load(std::memory_order_relaxed);
 }
 
 std::string take_timing_report(double frames, double* total_ms) {

@@ -13,6 +13,8 @@ namespace vc3::gpu::dev {
 Device* timed(Device* inner);
 // The backend's copies into streamed memory (vertices, indices, uniforms): reported as "stream writes".
 void note_stream_write(u64 ns, size_t bytes);
+// Running totals of the same since start (never reset): for the GL device's choice of upload method.
+void stream_write_totals(u64& ns, u64& bytes);
 // GPU execution time of one submission (Vulkan timestamps): reported as "GPU rendering".
 void note_gpu_exec(u64 ns);
 struct StreamWriteTimer {

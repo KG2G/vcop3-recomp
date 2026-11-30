@@ -282,7 +282,7 @@ int main(int argc, char** argv) {
     const double quit_after = std::getenv("VC3_QUIT_AFTER") ? std::atof(std::getenv("VC3_QUIT_AFTER")) : 0;
     const Uint64 started = SDL_GetTicks();
     while (running) {
-        if (quit_after > 0 && double(SDL_GetTicks() - started) >= quit_after * 1000) running = false;
+        if (quit_after > 0 && double(SDL_GetTicks() - started) >= quit_after * 1000) running = false, std::fprintf(stderr, "[main] quitting: VC3_QUIT_AFTER\n");
         // VC3_TEST_F11_AT=S1,S2,... (testing): toggle fullscreen at those seconds, as F11 would.
         if (static const char* f11 = std::getenv("VC3_TEST_F11_AT"); f11) {
             static const char* next = f11;
@@ -337,7 +337,7 @@ int main(int argc, char** argv) {
         }
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_EVENT_QUIT) running = false;
+            if (e.type == SDL_EVENT_QUIT) running = false, std::fprintf(stderr, "[main] quitting: window closed\n");
             if (pause_menu::handle_event(win, e)) continue;  // the pause menu (opening it; its input)
             // F11 or Alt+Enter: toggle fullscreen (desktop resolution; picture scaled to fit).
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
@@ -367,7 +367,7 @@ int main(int argc, char** argv) {
         }
         if (!pause::active()) io::input::update();  // (paused: the game gets no input)
         pause_menu::frame(win);
-        if (pause_menu::exit_requested()) running = false;  // "Exit to desktop"
+        if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"
         // Startup shader compilation (new machine or driver): show progress in the title.
         {
             static bool shown = false;

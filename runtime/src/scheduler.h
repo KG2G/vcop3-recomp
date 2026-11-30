@@ -34,6 +34,9 @@ void set_priority_source(const std::atomic<int>* priority);
 // A ready thread that has waited 100 ms for the lock gets one boosted time slice (NT's anti-starvation);
 // switched on once the game runs (the first stage), so boot's thread setup is as before.
 void anti_starvation(bool on);
+// The game has set its first stage (hooks: set-stage).
+void set_game_running();
+bool game_running();
 // A thread of equal or higher priority is waiting (time-slice rotation may hand over).
 bool should_yield();
 // A strictly higher-priority thread is waiting; yield_preempted() hands it the lock and

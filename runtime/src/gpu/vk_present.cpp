@@ -9,6 +9,8 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -62,6 +64,7 @@ Buf g_readback;
 Buf g_overlay[kFrames];  // overlay colour strips
 Buf g_overlay_img[kFrames];  // overlay images (custom crosshairs)
 Buf g_shot;              // VC3_WINDOW_SHOT readback
+Img g_half[4];           // the picture halved (high resolution scales: see present())
 std::string g_shot_path;  // a capture's window shot, waiting for the next present
 bool g_sc_readable = false;
 
@@ -73,8 +76,17 @@ std::mutex g_pw_m;                          // the waiter's use of the swapchain
 VkSwapchainKHR g_pw_sc = VK_NULL_HANDLE;    // (g_pw_m) the swapchain the ids belong to
 std::atomic<u64> g_pw_issued{0};            // last present id handed out on g_pw_sc
 u64 g_pw_next = 1;                          // (g_pw_m) the next id the waiter waits for
-std::atomic<u64> g_pw_shown{0}, g_pw_late{0}, g_pw_close{0}, g_pw_worst_us{0};
+std::atomic<u64> g_pw_shown{0}, g_pw_late{0}, g_pw_close{0}, g_pw_worst_us{0}, g_pw_shown_all{0}, g_pw_hitch_all{0}, g_pw_close_all{0}, g_pw_long_all{0}, g_pw_fast_all{0};
 std::atomic<bool> g_pw_on{false};
+// VC3_TRACE_SCREEN (see the header): per present id (ring), filled before the id is published (g_pw_issued).
+struct ScreenMeta { long long tick = 0, submit = 0, vb = 0; unsigned long long cnt = 0; };
+ScreenMeta g_sm[4096];
+ScreenMeta g_sm_pending;
+std::FILE* g_sm_file = nullptr;
+long long g_sm_lines = 0;
+long long steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 void present_waiter() {
     using Clock = std::chrono::steady_clock;
     Clock::time_point last{};
@@ -84,7 +96,16 @@ void present_waiter() {
             if (g_pw_sc && g_pw_next <= g_pw_issued.load()) {
                 const VkResult r = vkWaitForPresentKHR(g_dev, g_pw_sc, g_pw_next, 20'000'000ull);
                 if (r == VK_TIMEOUT) continue;
-                ++g_pw_next;
+                const u64 id = g_pw_next++;
+                if (g_sm_file && g_sm_lines < 30000 && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
+                    static long long base = 0;
+                    const ScreenMeta& m = g_sm[id % 4096];
+                    const long long shown = steady_ns();
+                    if (!base) base = m.tick ? m.tick : shown;
+                    std::fprintf(g_sm_file, "%llu,%lld,%lld,%lld,%lld,%llu,%d\n", (unsigned long long)id, m.tick ? m.tick - base : 0,
+                                 m.submit - base, shown - base, m.vb ? m.vb - base : 0, m.cnt, pause::active() ? 1 : 0);
+                    if (++g_sm_lines % 600 == 0) std::fflush(g_sm_file);
+                }
                 if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
                     last = {};
                     continue;
@@ -98,8 +119,12 @@ void present_waiter() {
                     const double ms = std::chrono::duration<double, std::milli>(now - last).count();
                     if (ms < 250) {  // (longer: a pause or a load, not a hitch)
                         ++g_pw_shown;
+                        ++g_pw_shown_all;
                         if (ms > 25.0) ++g_pw_late;
-                        if (ms < 8.0) ++g_pw_close;
+                        if (ms > 42.0) ++g_pw_long_all;
+                        else if (ms > 25.0) ++g_pw_hitch_all;
+                        if (ms < 8.0) ++g_pw_close, ++g_pw_close_all;
+                        else if (ms > 9.0 && ms < 15.2) ++g_pw_fast_all;
                         const u64 us = u64(ms * 1000);
                         if (us > g_pw_worst_us.load()) g_pw_worst_us = us;
                     }
@@ -339,6 +364,10 @@ bool init(SDL_Window* window) {
     g_ram = make_img(640, 480);
     g_show_ram = true;
     if (c.present_wait) {
+        if (screen_trace_on() && !g_sm_file) {
+            g_sm_file = std::fopen("vc3.screen.csv", "w");
+            if (g_sm_file) std::fprintf(g_sm_file, "id,tick_ns,submit_ns,shown_ns,dwm_vblank_ns,dwm_count,paused\n");
+        }
         g_pw_on = true;
         std::thread(present_waiter).detach();
     }
@@ -349,6 +378,24 @@ bool init(SDL_Window* window) {
 
 bool active() { return g_active; }
 
+bool screen_trace_on() {
+    static const bool on = std::getenv("VC3_TRACE_SCREEN") != nullptr;
+    return on;
+}
+void note_screen_meta(long long tick_ns, long long vblank_ns, unsigned long long refresh_count) {
+    g_sm_pending.tick = tick_ns;
+    g_sm_pending.vb = vblank_ns;
+    g_sm_pending.cnt = refresh_count;
+}
+bool display_totals(DisplayTotals& t) {
+    if (!g_pw_on) return false;
+    t.shown = g_pw_shown_all.load();
+    t.hitch = g_pw_hitch_all.load();
+    t.close = g_pw_close_all.load();
+    t.long_gap = g_pw_long_all.load();
+    t.fast = g_pw_fast_all.load();
+    return true;
+}
 bool take_display_stats(unsigned long long& shown, unsigned long long& late, unsigned long long& close, double& worst_ms) {
     if (!g_pw_on) return false;
     shown = g_pw_shown.exchange(0);
@@ -546,8 +593,31 @@ void present(float x, float y, float pw, float ph, const std::vector<dev::Overla
     black.float32[3] = 1.0f;
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cb, sc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    const Img& src = g_show_ram ? g_ram : g_pic;
-    if (src.img) {
+    const Img* srcp = g_show_ram ? &g_ram : &g_pic;
+    if (srcp->img) {
+        // A picture over twice the window's size (a high resolution scale): halved first, each step a 2:1
+        // linear blit = the average of every 2x2 block, until under twice the size. A single linear blit
+        // from far larger read only ~4 of the pixels under each window pixel, so thin bars and fine
+        // texture detail shimmered as the camera moved -- more the higher the scale (issue #3 at 8x).
+        // VC3_NO_HALVING=1: the single blit (testing).
+        static const bool no_halving = std::getenv("VC3_NO_HALVING") != nullptr;
+        for (int i = 0; !no_halving && i < 4 && srcp->w >= 2 * int(pw) && srcp->h >= 2 * int(ph) && srcp->w >= 4 && srcp->h >= 4; ++i) {
+            Img& half = g_half[i];
+            if (!half.img || half.w != srcp->w / 2 || half.h != srcp->h / 2) {
+                queue_idle();
+                destroy_img(half);
+                half = make_img(srcp->w / 2, srcp->h / 2);
+            }
+            global_barrier(cb);
+            barrier(cb, half.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            VkImageBlit hb{};
+            hb.srcSubresource = hb.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            hb.srcOffsets[1] = {half.w * 2, half.h * 2, 1};
+            hb.dstOffsets[1] = {half.w, half.h, 1};
+            vkCmdBlitImage(cb, srcp->img, VK_IMAGE_LAYOUT_GENERAL, half.img, VK_IMAGE_LAYOUT_GENERAL, 1, &hb, VK_FILTER_LINEAR);
+            srcp = &half;
+        }
+        const Img& src = *srcp;
         global_barrier(cb);
         VkImageBlit b{};
         b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -699,7 +769,14 @@ void present(float x, float y, float pw, float ph, const std::vector<dev::Overla
         r = vkQueuePresentKHR(c.queue, &pi);
     }
     dev::vk::presenter_submitted(value);
-    if (present_id && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) g_pw_issued = present_id;
+    if (present_id && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
+        if (g_sm_file) {
+            ScreenMeta m = g_sm_pending;
+            m.submit = steady_ns();
+            g_sm[present_id % 4096] = m;
+        }
+        g_pw_issued = present_id;
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g_need_rebuild = true;
     g_frame = (g_frame + 1) % kFrames;
     if (shot) {
@@ -770,6 +847,7 @@ void shutdown() {
     destroy_swapchain();
     destroy_img(g_pic);
     destroy_img(g_ram);
+    for (Img& h : g_half) destroy_img(h);
     for (auto& b : g_staging) destroy_buf(b);
     destroy_buf(g_readback);
     for (auto& b : g_overlay) destroy_buf(b);

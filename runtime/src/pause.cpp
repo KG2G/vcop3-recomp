@@ -10,6 +10,7 @@
 #include "kernel/ke.h"
 #include "kernel/ps.h"
 #include "log.h"
+#include "scheduler.h"
 
 namespace vc3::pause {
 
@@ -20,6 +21,8 @@ bool g_menu = false, g_hold = false;  // (g_m) the two reasons to stand still: t
 }
 
 bool active() { return g_active.load(std::memory_order_relaxed); }
+std::atomic<bool> g_menu_open{false};
+bool menu_open() { return g_menu_open.load(std::memory_order_relaxed); }
 
 std::atomic<unsigned> g_resumes{0};
 unsigned resumes() { return g_resumes.load(); }
@@ -47,6 +50,7 @@ void apply(bool paused, const char* why) {  // (g_m held)
 void set(bool paused) {
     std::lock_guard lk(g_m);
     g_menu = paused;
+    g_menu_open = paused;
     apply(g_menu || g_hold, g_hold && !paused ? " (still held)" : "");
 }
 
@@ -56,6 +60,12 @@ void hold(bool on) {
     std::lock_guard lk(g_m);
     g_hold = on;
     apply(g_menu || g_hold, on ? " (held while shaders build)" : "");
+    // The start-up hold is over: the game's threads get NT's anti-starvation boost from here on rather than from
+    // the first stage (~5 s later). After a long hold (a first launch's shader build) some game threads waited
+    // 5.4-5.9 s for a turn until then (every such Windows log), and the crash seen only on those launches --
+    // the USB driver's transfers timing out (0.45 s without the driver re-queueing any after the hold), its
+    // clean-up then walking a freed descriptor (fn_001ac5a4, "unmapped guest memory 7ffffff8") -- fits that.
+    if (!on) sched::anti_starvation(true);
 }
 
 }  // namespace vc3::pause

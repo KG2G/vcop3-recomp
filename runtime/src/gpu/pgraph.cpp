@@ -1166,6 +1166,11 @@ DrawState make_draw_state() {
     d.blend = k(0x304) & 1;
     d.depth_test = (k(0x30C) & 1) && d.surf.zeta_fmt;
     d.depth_write = (k(0x35C) & 1) && d.surf.zeta_fmt;
+    if (static const bool tz = std::getenv("VC3_TRACE_ZMODE") != nullptr; tz && d.depth_test) {  // (testing)
+        static std::set<std::tuple<u32, u32, u32, u32>> seen;
+        if (seen.insert({k(0x290), d.surf.zeta_fmt, k(0x1D78), k(0x354)}).second)
+            std::fprintf(stderr, "[zmode] control0 %08x zeta_fmt %u zminmax %08x depth_func %x\n", k(0x290), d.surf.zeta_fmt, k(0x1D78), k(0x354));
+    }
     d.alpha_func = k(0x33C) & 0xF;
     d.alpha_ref = float(k(0x340) & 0xFF) / 255.0f;
     d.depth_func = k(0x354) & 0xF;
@@ -1704,6 +1709,28 @@ bool try_draw_ff_gpu() {
             y0 = std::min(y0, vx.y); y1 = std::max(y1, vx.y);
         }
         if (x0 <= x1) { d.bx0 = x0; d.bx1 = x1; d.by0 = y0; d.by1 = y1; }
+    }
+    // VC3_DUMP_TEX=hex (testing, with VC3_DRAW_TRACE): the transformed triangles of draws using that texture
+    // (any stage) -> work/drawtrace/verts_N.txt: per vertex x y z w, diffuse, specular, tex0 uv, tex1 uv.
+    if (static const char* dt = std::getenv("VC3_DUMP_TEX"); dt && glb::tracing_now() && hi - lo < 65536) {
+        const u32 want = u32(std::strtoul(dt, nullptr, 16));
+        bool hit = false;
+        for (int i = 0; i < 4; ++i) hit |= d.tex[i].enabled && d.tex[i].base == want;
+        static int n = 0;
+        if (hit) {
+            char name[96];
+            std::snprintf(name, sizeof name, "work/drawtrace/verts_%02d.txt", n++);
+            if (std::FILE* f = std::fopen(name, "w")) {
+                std::fprintf(f, "# prim %u tris %zu tex0 %08x tex1 %08x\n", d.gl_prim, idx.size() / 3, d.tex[0].base, d.tex[1].base);
+                for (size_t t = 0; t < idx.size(); ++t) {
+                    const Vertex v = fetch_array_vertex(idx[t]);
+                    std::fprintf(f, "%u %.4f %.4f %.2f %.6f  %.3f %.3f %.3f %.3f  %.3f %.3f %.3f %.3f  %.5f %.5f  %.5f %.5f\n", idx[t], v.x, v.y,
+                                 v.z, v.w, v.d0[0], v.d0[1], v.d0[2], v.d0[3], v.d1[0], v.d1[1], v.d1[2], v.d1[3], v.t[0][0], v.t[0][1],
+                                 v.t[1][0], v.t[1][1]);
+                }
+                std::fclose(f);
+            }
+        }
     }
     if (d.samples_own_target() && hi - lo < 8192) {
         static std::vector<Vertex> own;

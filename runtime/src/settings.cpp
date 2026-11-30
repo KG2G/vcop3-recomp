@@ -46,6 +46,10 @@ const std::vector<Option> kOptions = {
      "Smooths jagged edges of the finished picture. Higher presets find more edges and cost a "
      "little more GPU time.",
      {{"off", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}}, "off"},
+    {"haze", "VC3_HAZE", "Graphics", "Haze / blur effect",
+     "The heat haze in section 2 of the normal mission and the blur in section 2 of the hard mission. "
+     "On is arcade accurate.",
+     {{"0", "Off"}, {"1", "On"}}, "0"},
     {"shader_cache", "VC3_SHADER_CACHE", "Graphics", "Shader cache",
      "On: shaders the game has used are kept on disk (about 50 MB in work/shadercache) and built at "
      "startup, so play is smooth. Off: nothing is kept; every shader is built the first time it is "
