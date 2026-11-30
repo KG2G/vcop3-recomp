@@ -150,6 +150,9 @@ int main(int argc, char** argv) {
     // SDL would turn SIGINT/SIGTERM into a quit event, which nobody polls in headless
     // mode; let them end the process directly (shutdown is an exit anyway).
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    // Mouse sensitivity (relative mouse mode, other than 100%): movement at the system's pointer speed and acceleration,
+    // so 100% is the cursor's own feel and 200% twice it -- not the mouse's raw counts.
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1");
     profiler::init();
 #ifndef _WIN32
     // The GL renderer shares an EGL context with the window: before SDL's video starts.
@@ -336,6 +339,21 @@ int main(int argc, char** argv) {
             capture();
         }
         SDL_Event e;
+        // VC3_TEST_MOUSE_SWEEP=S (testing): from S seconds, 120 frames of mouse motion 3 window pixels to the right each.
+        if (static const char* ms = std::getenv("VC3_TEST_MOUSE_SWEEP"); ms) {
+            static int sent = 0;
+            if (sent < 120 && double(SDL_GetTicks() - started) >= std::atof(ms) * 1000) {
+                SDL_Event m{};
+                m.type = SDL_EVENT_MOUSE_MOTION;
+                m.motion.windowID = SDL_GetWindowID(win);
+                m.motion.x = 300.0f + 3.0f * float(sent);
+                m.motion.y = 200.0f;
+                m.motion.xrel = 3.0f;
+                m.motion.yrel = 0.0f;
+                SDL_PushEvent(&m);
+                ++sent;
+            }
+        }
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false, std::fprintf(stderr, "[main] quitting: window closed\n");
             if (pause_menu::handle_event(win, e)) continue;  // the pause menu (opening it; its input)
@@ -365,6 +383,7 @@ int main(int argc, char** argv) {
             gpu::to_screen_coords(e);
             io::input::handle_event(e);
         }
+        io::input::update_mouse_mode();
         if (!pause::active()) io::input::update();  // (paused: the game gets no input)
         pause_menu::frame(win);
         if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"

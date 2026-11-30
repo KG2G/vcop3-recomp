@@ -910,19 +910,35 @@ void apply_rumble() {
 }
 }  // namespace
 
-void update() {
-    apply_rumble();
-    // Mouse sensitivity per player: separate mice scale their movement; the system mouse at other than 100% is
-    // read in relative mode (not while the pause menu is open: its cursor).
+// Mouse sensitivity per player: separate mice scale their movement; the system mouse at other than 100% is read in
+// relative mode -- not while the pause menu is open (its cursor). Every main-loop pass, paused too: update() isn't
+// called while paused, and the menu came up without a cursor.
+void update_mouse_mode() {
     bool want_rel = false;
     for (int i = 0; i < 2; ++i) {
         const float v = float(std::atof(setting(i, "mouse_sensitivity").c_str()));
         g_mouse_sens[i] = v > 0.05f ? v : 1.0f;
         if (g_p[i].raw) g_p[i].raw->sens.store(g_mouse_sens[i]);
+#ifdef _WIN32
+        // Windows: relative mouse mode takes the process's Raw Input registration, which the separate mice / light
+        // guns' reader needs -- with one of those in use, a system mouse stays at 100% (follows the cursor).
+        if (g_win_uses_raw && takes_system_mouse(i) && !g_p[i].raw && g_mouse_sens[i] != 1.0f) {
+            static bool logged = false;
+            if (!logged) logged = true, std::fprintf(stderr, "[input] mouse sensitivity: 100%% for the system mouse while a separate mouse / light gun is in use\n");
+            g_mouse_sens[i] = 1.0f;
+        }
+#endif
         if (takes_system_mouse(i) && !g_p[i].raw && g_mouse_sens[i] != 1.0f) want_rel = true;
     }
     if (pause::menu_open()) want_rel = false;
-    if (SDL_Window* w = SDL_GetKeyboardFocus(); w && SDL_GetWindowRelativeMouseMode(w) != want_rel) SDL_SetWindowRelativeMouseMode(w, want_rel);
+    if (SDL_Window* w = SDL_GetKeyboardFocus(); w && SDL_GetWindowRelativeMouseMode(w) != want_rel) {
+        const bool ok = SDL_SetWindowRelativeMouseMode(w, want_rel);
+        std::fprintf(stderr, "[input] relative mouse mode %s%s%s\n", want_rel ? "on" : "off", ok ? "" : " failed: ", ok ? "" : SDL_GetError());
+    }
+}
+
+void update() {
+    apply_rumble();
     if (io::scripted()) return;  // scripted test input drives the cabinet
     const Uint64 now = SDL_GetTicksNS();
     g_loop_gap_max_ns = std::max(g_loop_gap_max_ns, now - g_last_tick);  // (for the log)
