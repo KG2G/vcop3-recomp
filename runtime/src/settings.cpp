@@ -152,6 +152,17 @@ const std::vector<Option> kOptions = {
     VC3_PAD_OPTIONS("p1")
     VC3_PAD_OPTIONS("p2")
 #undef VC3_PAD_OPTIONS
+    // Per player, shown while aiming with a mouse (the system mouse or a separate one).
+#define VC3_MOUSE_OPTION(P)                                                                                              \
+    {P "_mouse_sensitivity", nullptr, "Controls", "Mouse sensitivity",                                                  \
+     "How fast the mouse moves the crosshair. System mouse at 100%: the crosshair follows the cursor, as "             \
+     "before; other values read the mouse's movement directly. Light guns and Wiimotes point directly and "           \
+     "aren't affected.",                                                                                                \
+     {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, \
+      {"3", "300%"}, {"4", "400%"}}, "1"},
+    VC3_MOUSE_OPTION("p1")
+    VC3_MOUSE_OPTION("p2")
+#undef VC3_MOUSE_OPTION
     {"rumble", "VC3_RUMBLE", "Controls", "Rumble",
      "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit, on each player's "
      "gamepad.",
@@ -263,6 +274,10 @@ void load() {
             if (v == c.value) g_values[k] = v;
     }
     f.close();
+    // "Aim with: None" is no longer offered: such a player gets the default aim back (mouse / gamepad).
+    for (const char* k : {"p1_aim", "p2_aim"})
+        if (g_values[k] == "none")
+            if (const Option* o = find(k)) g_values[k] = o->def;
     // The shared gamepad aim speed of before: to each player who hasn't one of their own.
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})

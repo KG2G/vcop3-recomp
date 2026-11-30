@@ -31,6 +31,7 @@ extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE,
 #include "gpu/nv2a.h"
 #include "io/jvs.h"
 #include "settings.h"
+#include "pause.h"
 
 namespace vc3::io::input {
 
@@ -79,6 +80,7 @@ struct RawState {
     std::atomic<float> x{320}, y{240};  // game pixels
     std::atomic<unsigned> buttons{0};   // bit 0 left, 1 right, 2 middle, 3 x1, 4 x2
     std::atomic<int> presses[16] = {};  // per button: presses since update() last took them
+    std::atomic<float> sens{1.0f};      // mouse sensitivity of the player aiming with it (update())
 };
 std::mutex g_raw_m;
 std::map<std::string, RawState*> g_raw;  // by name ("Name" or "Name #2")
@@ -164,7 +166,7 @@ void run_evdev(EvDev dev, RawState* st) {
                 constexpr float kScale = 0.4f;  // game pixels per count (a mouse sweep ~1600 counts)
                 auto& c = e.code == REL_X ? st->x : st->y;
                 const float lim = e.code == REL_X ? 640.0f : 480.0f, side = e.code == REL_X ? io::aim_extent() : 0.0f;
-                c = std::clamp(c.load() + float(e.value) * kScale, -32.0f - side, lim + 32.0f + side);
+                c = std::clamp(c.load() + float(e.value) * kScale * st->sens.load(), -32.0f - side, lim + 32.0f + side);
             } else if (e.type == EV_ABS && (e.code == ABS_X || e.code == ABS_Y)) {
                 const input_absinfo& a = e.code == ABS_X ? ax : ay;
                 const float v = a.maximum > a.minimum ? float(e.value - a.minimum) / float(a.maximum - a.minimum) : 0.5f;
@@ -415,8 +417,9 @@ void win_mouse(HANDLE h, const RAWMOUSE& m) {
         st->y = gy;
     } else if (m.lLastX || m.lLastY) {  // mice: a crosshair of their own
         constexpr float kScale = 0.4f;  // game pixels per count, as on Linux
-        st->x = std::clamp(st->x.load() + float(m.lLastX) * kScale, -32.0f - io::aim_extent(), 640.0f + 32.0f + io::aim_extent());
-        st->y = std::clamp(st->y.load() + float(m.lLastY) * kScale, -32.0f, 480.0f + 32.0f);
+        const float sens = st->sens.load();
+        st->x = std::clamp(st->x.load() + float(m.lLastX) * kScale * sens, -32.0f - io::aim_extent(), 640.0f + 32.0f + io::aim_extent());
+        st->y = std::clamp(st->y.load() + float(m.lLastY) * kScale * sens, -32.0f, 480.0f + 32.0f);
     }
     static constexpr USHORT kDown[5] = {RI_MOUSE_BUTTON_1_DOWN, RI_MOUSE_BUTTON_2_DOWN, RI_MOUSE_BUTTON_3_DOWN,
                                         RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_5_DOWN};
@@ -640,6 +643,7 @@ struct Player {
     float aim_held_s = 0;                // how long the aim bindings have been moving it (speeds up)
 };
 Player g_p[2];
+float g_mouse_sens[2] = {1.0f, 1.0f};  // mouse sensitivity (main thread: update() sets, handle_event() reads)
 std::vector<SDL_Gamepad*> g_pads;  // connection order
 std::vector<SDL_Keycode> g_keys_down;
 std::vector<Input> g_test_bind, g_service_bind, g_ff_bind;  // cabinet buttons (keys; gamepad 1)
@@ -797,8 +801,13 @@ void handle_event(const SDL_Event& e) {
         case SDL_EVENT_MOUSE_MOTION:  // already in game coordinates (gpu::to_screen_coords)
             for (int i = 0; i < 2; ++i)
                 if (takes_system_mouse(i)) {
-                    g_p[i].x = std::clamp(e.motion.x, -io::aim_extent(), 640.0f + io::aim_extent());  // (widescreen sides)
-                    g_p[i].y = std::clamp(e.motion.y, 0.0f, 480.0f);
+                    // Mouse sensitivity 100%: the crosshair follows the cursor. Otherwise (relative mouse mode,
+                    // update()) the movement, scaled.
+                    const float s = g_mouse_sens[i];
+                    const float nx = s == 1.0f ? e.motion.x : g_p[i].x + e.motion.xrel * s;
+                    const float ny = s == 1.0f ? e.motion.y : g_p[i].y + e.motion.yrel * s;
+                    g_p[i].x = std::clamp(nx, -io::aim_extent(), 640.0f + io::aim_extent());  // (widescreen sides)
+                    g_p[i].y = std::clamp(ny, 0.0f, 480.0f);
                 }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -903,6 +912,17 @@ void apply_rumble() {
 
 void update() {
     apply_rumble();
+    // Mouse sensitivity per player: separate mice scale their movement; the system mouse at other than 100% is
+    // read in relative mode (not while the pause menu is open: its cursor).
+    bool want_rel = false;
+    for (int i = 0; i < 2; ++i) {
+        const float v = float(std::atof(setting(i, "mouse_sensitivity").c_str()));
+        g_mouse_sens[i] = v > 0.05f ? v : 1.0f;
+        if (g_p[i].raw) g_p[i].raw->sens.store(g_mouse_sens[i]);
+        if (takes_system_mouse(i) && !g_p[i].raw && g_mouse_sens[i] != 1.0f) want_rel = true;
+    }
+    if (pause::menu_open()) want_rel = false;
+    if (SDL_Window* w = SDL_GetKeyboardFocus(); w && SDL_GetWindowRelativeMouseMode(w) != want_rel) SDL_SetWindowRelativeMouseMode(w, want_rel);
     if (io::scripted()) return;  // scripted test input drives the cabinet
     const Uint64 now = SDL_GetTicksNS();
     g_loop_gap_max_ns = std::max(g_loop_gap_max_ns, now - g_last_tick);  // (for the log)
@@ -1048,8 +1068,7 @@ bool crosshair(int p, float& x, float& y) {
 
 std::vector<Device> aim_devices() {
     std::vector<Device> d = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"},
-                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
-                             {"none", "None"}};
+                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
 #ifdef __linux__
     for (const WiiDev& w : scan_wii()) d.push_back({"raw:" + w.name, w.name + " (IR pointer, sensor bar)"});

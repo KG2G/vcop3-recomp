@@ -39,7 +39,8 @@ float g_content_h[2] = {0, 0};  // each page's height as last laid out (the pane
 // The live settings (key, as in settings.cpp).
 const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud", "haze", "rumble",
                                     "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve",
-                                    "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve"};
+                                    "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve",
+                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity"};
 
 void destroy() {
     if (g_ctx) {
@@ -293,7 +294,9 @@ void frame(SDL_Window* win) {
             if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
                 const bool stick = aim == "pad" || aim == "pad_left";
-                if (!stick && !(aim == "keys" && std::strstr(key, "_pad_sensitivity"))) continue;
+                if (std::strstr(key, "_mouse_sensitivity")) {
+                    if (aim != "mouse" && aim.rfind("raw:", 0) != 0) continue;  // (a mouse: the system one or a separate one)
+                } else if (!stick && !(aim == "keys" && std::strstr(key, "_pad_sensitivity"))) continue;
                 label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
             }
             std::string cur = settings::get(key);

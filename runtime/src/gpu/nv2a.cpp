@@ -988,7 +988,11 @@ void to_screen_coords(SDL_Event& e) {
         x = (x - gx) * 640.0f / gw;
         y = (y - y0) * 480.0f / ph;
     };
-    if (e.type == SDL_EVENT_MOUSE_MOTION) map(e.motion.x, e.motion.y);
+    if (e.type == SDL_EVENT_MOUSE_MOTION) {
+        map(e.motion.x, e.motion.y);
+        e.motion.xrel *= 640.0f / gw;  // (movement too: relative mouse aim)
+        e.motion.yrel *= 480.0f / ph;
+    }
     else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) map(e.button.x, e.button.y);
 }
 

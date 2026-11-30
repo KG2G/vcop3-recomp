@@ -193,10 +193,15 @@ void controls_page(float label_w) {
                     settings::set(key_of(p, "pad").c_str(), std::to_string(s));
             ImGui::EndCombo();
         }
-        // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys).
+        // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys); the mouse
+        // sensitivity only while they aim with a mouse (the system one or a separate one, not a light gun / Wiimote).
         const bool stick = aim == "pad" || aim == "pad_left";
-        for (const char* what : {"pad_sensitivity", "pad_deadzone", "pad_curve"}) {
-            if (!stick && !(aim == "keys" && !std::strcmp(what, "pad_sensitivity"))) continue;
+        const bool mouse = aim == "mouse" || (aim.rfind("raw:", 0) == 0 && aim_label.size() >= 5 &&
+                                              aim_label.compare(aim_label.size() - 5, 5, "(raw)") == 0);
+        for (const char* what : {"mouse_sensitivity", "pad_sensitivity", "pad_deadzone", "pad_curve"}) {
+            if (!std::strcmp(what, "mouse_sensitivity")) {
+                if (!mouse) continue;
+            } else if (!stick && !(aim == "keys" && !std::strcmp(what, "pad_sensitivity"))) continue;
             const std::string k = key_of(p, what);
             const settings::Option* o = nullptr;
             for (const auto& opt : settings::options())

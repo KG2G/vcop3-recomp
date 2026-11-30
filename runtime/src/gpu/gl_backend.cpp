@@ -1385,7 +1385,9 @@ bool hud_enabled(const DrawState& d) {
         // ...and its later animation frames stay sparks after the aim has moved on.
         const float cx = (tb.x0 + tb.x1) / 2, cy = (tb.y0 + tb.y1) / 2;
         bool near_spark = false;  // (a spark's later frames: not a new spark itself)
-        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round)
+        // (a panel sliding in while explosion sparks are around it -- it overlaps its HUD area at about its size --
+        // isn't a spark's later frame: it showed at its 4:3 place for a frame or two, then jumped to the edge)
+        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !in_hud_area(tb))
             for (const auto& sp : g_recent_sparks)
                 if (sp.epoch + 30 >= g_epoch && std::fabs(cx - sp.x) <= 48 && std::fabs(cy - sp.y) <= 48) { near_spark = true; break; }
         const bool spark = at_aim || near_spark || (atlas_draw && spark_part(tb));  // the bullet sprite spark is caught at the aim
