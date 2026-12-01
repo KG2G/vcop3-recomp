@@ -229,9 +229,10 @@ void note_frame_light() {
             wait0 = wait;
             double dev_ms = 0;
             const std::string dev = gpu::dev::take_timing_report(frames, &dev_ms);
+            const std::string dec = pgraph::glb::take_decode_report(frames);
             std::fprintf(stderr, "[perf] GPU thread per frame: working %.2f ms (graphics API %.2f ms, decoding the game's commands %.2f ms), "
-                                 "waiting %.2f ms; API: %s\n",
-                         busy_ms - wait_ms, dev_ms, std::max(0.0, busy_ms - wait_ms - dev_ms), wait_ms, dev.c_str());
+                                 "waiting %.2f ms; API: %s; decoding: %s\n",
+                         busy_ms - wait_ms, dev_ms, std::max(0.0, busy_ms - wait_ms - dev_ms), wait_ms, dev.c_str(), dec.c_str());
         }
         minute_busy0 = busy;
         slow_n = slow_shaders = 0;

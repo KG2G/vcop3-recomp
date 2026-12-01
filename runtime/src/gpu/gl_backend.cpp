@@ -41,7 +41,12 @@ bool g_shared = false;
 
 // ================================================================ helpers
 // Time spent per backend activity (VC3_FPS report from flush()).
-struct Prof { const char* name; std::chrono::nanoseconds t{}; u64 n = 0; };
+struct Prof {
+    const char* name;
+    std::chrono::nanoseconds t{};
+    u64 n = 0;
+    std::atomic<u64> minute_ns{0}, minute_n{0};  // since the log's last minute line (take_decode_report)
+};
 // Surface transfer counts by reason (VC3_FPS report).
 u64 g_n_fb_copy = 0, g_fb_copy_px = 0, g_n_dl_flip = 0, g_n_dl_sync = 0, g_n_dl_reshape = 0, g_n_up_new = 0, g_n_up_changed = 0;
 Prof g_prof_prog{"program"}, g_prof_texbind{"tex-bind"}, g_prof_state{"uniforms+state"}, g_prof_vbo{"vbo+draw"};
@@ -51,7 +56,13 @@ struct ProfScope {
     Prof& p;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
     explicit ProfScope(Prof& pr) : p(pr) {}
-    ~ProfScope() { p.t += std::chrono::steady_clock::now() - t0; ++p.n; }
+    ~ProfScope() {
+        const auto d = std::chrono::steady_clock::now() - t0;
+        p.t += d;
+        ++p.n;
+        p.minute_ns.fetch_add(u64(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count()), std::memory_order_relaxed);
+        p.minute_n.fetch_add(1, std::memory_order_relaxed);
+    }
 };
 
 u64 hash_bytes(const u8* p, size_t n) {
@@ -1922,6 +1933,22 @@ bool toggle_no_cull() { return g_no_cull = !g_no_cull; }
 bool tracing_now() {
     trace_take_request();
     return g_epoch == g_trace_epoch || env_trace_epoch(long(g_epoch));
+}
+
+// For the log's minute line: where the GPU thread's decoding went, per guest frame, since the last call.
+std::string take_decode_report(double frames) {
+    if (frames < 1) frames = 1;
+    std::string r;
+    for (Prof* p : {&g_prof_draw, &g_prof_prog, &g_prof_texbind, &g_prof_state, &g_prof_vbo, &g_prof_tex_hash, &g_prof_tex_upload,
+                    &g_prof_rt_hash, &g_prof_surf_up, &g_prof_surf_down}) {
+        const u64 ns = p->minute_ns.exchange(0), n = p->minute_n.exchange(0);
+        const double ms = double(ns) / 1e6 / frames;
+        if (ms < 0.05) continue;
+        char b[96];
+        std::snprintf(b, sizeof b, "%s%s %.2f ms (%.0f)", r.empty() ? "" : ", ", p->name, ms, double(n) / frames);
+        r += b;
+    }
+    return r.empty() ? "-" : r;
 }
 
 void request_draw_trace(const std::string& dir) {

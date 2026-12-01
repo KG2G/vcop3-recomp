@@ -28,6 +28,37 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
+
+namespace {
+// A mapped GPU buffer's bytes into ordinary memory, read in order with SSE4.1 streaming loads where the CPU has them
+// (fast from the uncached / write-combined memory some drivers map buffers into; plain loads crawl there).
+#if defined(__x86_64__) || defined(__i386__)
+__attribute__((target("sse4.1"))) void copy_stream_sse41(void* dst, const void* src, size_t n) {
+    auto* s = static_cast<__m128i*>(const_cast<void*>(src));
+    auto* d = static_cast<__m128i*>(dst);
+    size_t i = 0;
+    for (; i + 4 <= n / 16; i += 4) {
+        const __m128i a = _mm_stream_load_si128(s + i), b = _mm_stream_load_si128(s + i + 1), c = _mm_stream_load_si128(s + i + 2),
+                      e = _mm_stream_load_si128(s + i + 3);
+        _mm_storeu_si128(d + i, a);
+        _mm_storeu_si128(d + i + 1, b);
+        _mm_storeu_si128(d + i + 2, c);
+        _mm_storeu_si128(d + i + 3, e);
+    }
+    std::memcpy(static_cast<char*>(dst) + i * 16, static_cast<const char*>(src) + i * 16, n - i * 16);
+}
+#endif
+void copy_from_mapped(void* dst, const void* src, size_t n) {
+#if defined(__x86_64__) || defined(__i386__)
+    static const bool sse41 = __builtin_cpu_supports("sse4.1");
+    if (sse41 && (reinterpret_cast<uintptr_t>(src) & 15) == 0) return copy_stream_sse41(dst, src, n);
+#endif
+    std::memcpy(dst, src, n);
+}
+}  // namespace
 
 namespace vc3::gpu::dev {
 
@@ -673,13 +704,27 @@ public:
             if (s == GL_TIMEOUT_EXPIRED || s == GL_WAIT_FAILED) return nullptr;
             glDeleteSync(r.fence);
             r.fence = nullptr;
-            r.map = glMapNamedBufferRange(r.pbo, 0, GLsizeiptr(r.size), GL_MAP_READ_BIT);
+            // The pixels copied once, in order, into ordinary (cached) memory, and the buffer unmapped at once: the
+            // caller reads them in the game's swizzled order, and AMD's legacy Windows driver maps read-back buffers
+            // into memory that is very slow to read that way -- converting one 640x480 picture took ~15 ms a frame
+            // there (~0.3 ms elsewhere; the game ran at ~50 fps, issue #20). VC3_GL_READ_MAPPED=1: the old way.
+            static const bool mapped = std::getenv("VC3_GL_READ_MAPPED") != nullptr;
+            void* m = glMapNamedBufferRange(r.pbo, 0, GLsizeiptr(r.size), GL_MAP_READ_BIT);
+            if (!m) return nullptr;
+            if (mapped) {
+                r.map = m;
+            } else {
+                r.cpu.resize(r.size);
+                copy_from_mapped(r.cpu.data(), m, r.size);
+                glUnmapNamedBuffer(r.pbo);
+                r.map = r.cpu.data();
+            }
         }
         return r.map;
     }
     void read_release(u32 id) override {
         Read& r = reads_[id - 1];
-        if (r.map) glUnmapNamedBuffer(r.pbo);
+        if (r.map && r.map != static_cast<void*>(r.cpu.data())) glUnmapNamedBuffer(r.pbo);
         if (r.fence) glDeleteSync(r.fence);
         r.map = nullptr;
         r.fence = nullptr;
@@ -1058,7 +1103,7 @@ private:
     }
 
     struct Info { Fmt fmt = Fmt::BGRA8; bool cube = false; };
-    struct Read { GLuint pbo = 0; GLsync fence = nullptr; size_t size = 0; void* map = nullptr; bool busy = false; };
+    struct Read { GLuint pbo = 0; GLsync fence = nullptr; size_t size = 0; void* map = nullptr; bool busy = false; std::vector<u8> cpu; };
     static constexpr size_t kRingBytes = 128u << 20, kChunks = 4, kChunk = kRingBytes / kChunks;
 
     // ---- GL state as last set on this context (only this device changes the GPU thread's context):

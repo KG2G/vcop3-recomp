@@ -103,6 +103,8 @@ void set_haze(bool on);
 void set_stage(int stage);
 // The draw's position array (physical address), for the draw trace (draws.txt "vb").
 void set_trace_vb(uint32_t base);
+// Where the GPU thread's decoding went per guest frame since the last call (the log's minute line).
+std::string take_decode_report(double frames);
 bool debug_no_depth();
 bool debug_no_alpha();
 // Complete finished asynchronous write-backs (GPU thread, when otherwise idle).
