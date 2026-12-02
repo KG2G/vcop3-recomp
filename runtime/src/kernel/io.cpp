@@ -80,6 +80,89 @@ std::string lower(std::string s) {
 constexpr u64 kPartitionSize[] = {0x1DD1B0000ull /*0*/, 0x1312D6000ull, 0x1F400000ull, 0x2EE00000ull, 0x2EE00000ull,
                                   0x2EE00000ull, 0x2EE00000ull};
 
+// A hard-disk partition stored as 1 MiB block files (work/hdd/partitionN.blocks/XXXXXXXX.bin): only blocks
+// that ever held data exist; the rest read as zeros. The game writes a megabyte or two across ~16 GB of
+// partitions, and full-size images only took little space where the file system keeps sparse files (ext4,
+// btrfs, NTFS on Windows -- where Explorer still showed 16 GB): on exFAT/FAT32 (USB drives, SD cards) and
+// NTFS through Linux's ntfs3 they took the whole 16 GB (issue #28). Older installs' partitionN.img files
+// are converted once (blocks with data copied out, the image deleted).
+struct BlockStore {
+    static constexpr u64 kBlock = 1u << 20;
+    fs::path dir;
+    u64 size = 0;
+    std::mutex m;
+    std::map<u64, int> fds;  // open block files
+    fs::path block_path(u64 b) const {
+        char n[24];
+        std::snprintf(n, sizeof n, "%08llx.bin", (unsigned long long)b);
+        return dir / n;
+    }
+    int open_block(u64 b, bool create) {
+        if (auto it = fds.find(b); it != fds.end()) return it->second;
+        const fs::path f = block_path(b);
+        std::error_code ec;
+        if (!create && !fs::exists(f, ec)) return -1;
+        const int fd = ::open(f.string().c_str(), O_RDWR | VC3_OBIN | (create ? O_CREAT : 0), 0644);
+        if (fd < 0) return -1;
+        if (create && fs::file_size(f, ec) < kBlock) {  // new: a whole block of zeros
+            static const std::vector<u8> zeros(kBlock, 0);
+            if (pwrite(fd, zeros.data(), kBlock, 0) != ssize_t(kBlock)) { ::close(fd); return -1; }
+        }
+        fds[b] = fd;
+        return fd;
+    }
+    long read(u64 off, u8* buf, u32 len) {
+        if (off >= size) return 0;
+        len = u32(std::min<u64>(len, size - off));
+        std::lock_guard lk(m);
+        for (u32 done = 0; done < len;) {
+            const u64 b = (off + done) / kBlock, in = (off + done) % kBlock;
+            const u32 n = u32(std::min<u64>(len - done, kBlock - in));
+            const int fd = open_block(b, false);
+            if (fd < 0) std::memset(buf + done, 0, n);
+            else if (pread(fd, buf + done, n, (long long)in) != ssize_t(n)) return -1;
+            done += n;
+        }
+        return long(len);
+    }
+    long write(u64 off, const u8* buf, u32 len) {
+        if (off >= size) return 0;
+        len = u32(std::min<u64>(len, size - off));
+        std::lock_guard lk(m);
+        for (u32 done = 0; done < len;) {
+            const u64 b = (off + done) / kBlock, in = (off + done) % kBlock;
+            const u32 n = u32(std::min<u64>(len - done, kBlock - in));
+            int fd = open_block(b, false);
+            if (fd < 0 && std::any_of(buf + done, buf + done + n, [](u8 c) { return c != 0; })) fd = open_block(b, true);
+            if (fd >= 0 && pwrite(fd, buf + done, n, (long long)in) != ssize_t(n)) return -1;
+            done += n;  // (zeros into a block that doesn't exist: nothing to store)
+        }
+        return long(len);
+    }
+    // An old full-size image: its blocks with data into block files, then the image removed.
+    void convert(const fs::path& img) {
+        const int fd = ::open(img.string().c_str(), O_RDONLY | VC3_OBIN);
+        if (fd < 0) return;
+        std::fprintf(stderr, "[io] converting %s to block files (once)\n", img.filename().string().c_str());
+        std::vector<u8> buf(kBlock);
+        u64 kept = 0;
+        bool ok = true;
+        for (u64 b = 0; b * kBlock < size; ++b) {
+            const ssize_t n = pread(fd, buf.data(), kBlock, (long long)(b * kBlock));
+            if (n <= 0) break;
+            if (std::any_of(buf.begin(), buf.begin() + n, [](u8 c) { return c != 0; })) {
+                if (write(b * kBlock, buf.data(), u32(n)) != n) { ok = false; break; }
+                ++kept;
+            }
+        }
+        ::close(fd);
+        std::error_code ec;
+        if (ok) fs::remove(img, ec);
+        std::fprintf(stderr, "[io] %s: %llu MiB kept%s\n", img.filename().string().c_str(), (unsigned long long)kept,
+                     ok ? ", image removed" : " -- write failed, image kept");
+    }
+};
+
 void init_namespace() {
     // Set up for the current data folder, and again if that changed since (the launcher can
     // switch to another install folder after this first ran at startup: the hard-disk images
@@ -109,10 +192,15 @@ void init_namespace() {
             d.dir = hdd / ("partition" + std::to_string(p));
             fs::create_directories(d.dir);
         }
-        if (!fs::exists(d.raw) || fs::file_size(d.raw) != d.size) {
-            // Sparse image of the full partition size: unwritten sectors read as zeros.
-            const int fd = ::open(d.raw.string().c_str(), O_CREAT | O_RDWR | VC3_OBIN, 0644);
-            if (fd >= 0) { if (ftruncate(fd, int64_t(d.size))) {} ::close(fd); }
+        {
+            auto bs = std::make_shared<BlockStore>();
+            bs->dir = hdd / ("partition" + std::to_string(p) + ".blocks");
+            bs->size = d.size;
+            fs::create_directories(bs->dir);
+            std::error_code ec;
+            if (fs::exists(d.raw, ec)) bs->convert(d.raw);
+            d.rd = [bs](u64 off, u8* buf, u32 len) { return bs->read(off, buf, len); };
+            d.wr = [bs](u64 off, u8* buf, u32 len) { return bs->write(off, buf, len); };
         }
         g_devices["\\device\\harddisk0\\partition" + std::to_string(p)] = d;
     }
@@ -371,6 +459,7 @@ KEXPORT(NtQueryInformationFile) {
     if (!f) return STATUS_INVALID_HANDLE;
     struct stat st{};
     if (f->fd >= 0) ::fstat(f->fd, &st); else ::stat(f->host.string().c_str(), &st);
+    if (f->raw_device && f->raw_device->rd) st.st_size = decltype(st.st_size)(f->raw_device->size);  // (no file behind it)
     const u32 out = a[2];
     u32 len = 0;
     switch (a[4]) {
