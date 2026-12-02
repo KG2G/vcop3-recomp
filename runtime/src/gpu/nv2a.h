@@ -27,6 +27,8 @@ bool init(SDL_Window* window);
 bool present();
 // Save the window as the next present shows it (PPM; the F9 capture).
 void request_window_shot(const std::string& path);
+// Crosshair color for player 0/1 as "rrggbb" (setting crosshair_color_p1/_p2).
+void set_crosshair_color(int player, const std::string& rrggbb);
 // Map window coordinates in a mouse event to the 640x480 picture (letterboxed).
 void to_screen_coords(SDL_Event& e);
 // A point given as a fraction of the window (0..1 each way: where a lightgun points) ->

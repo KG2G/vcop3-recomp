@@ -37,7 +37,7 @@ Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_size", "wide_hud", "haze", "rumble",
+const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble",
                                     "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve",
                                     "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve",
                                     "p1_mouse_sensitivity", "p2_mouse_sensitivity"};
@@ -132,6 +132,8 @@ void apply(const char* key, const std::string& v) {
     } else if (!std::strcmp(key, "vsync")) gpu::set_vsync(v != "0");
     else if (!std::strcmp(key, "crosshair") || !std::strcmp(key, "crosshair_size"))
         gpu::set_crosshair(settings::get("crosshair") != "off", float(std::atof(settings::get("crosshair_size").c_str())));
+    else if (!std::strcmp(key, "crosshair_color_p1")) gpu::set_crosshair_color(0, v);
+    else if (!std::strcmp(key, "crosshair_color_p2")) gpu::set_crosshair_color(1, v);
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");
     else if (!std::strcmp(key, "haze")) gpu::pgraph::glb::set_haze(v == "1");
 }

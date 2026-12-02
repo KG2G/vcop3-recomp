@@ -826,6 +826,8 @@ bool g_vsync = true;
 // VC3_CROSSHAIR=on|off and VC3_CROSSHAIR_SIZE (1 = 100%) at start; set_crosshair while playing.
 std::atomic<int> g_crosshair_on{-1};  // -1: from the environment
 std::atomic<float> g_crosshair_size{-1.0f};
+// Crosshair colors (0xRRGGBB) per player: VC3_CROSSHAIR_COLOR_P1/_P2 at start, set_crosshair_color while playing.
+std::atomic<uint32_t> g_crosshair_rgb[2] = {0xFF2828u, 0x288CFFu};
 double g_refresh = 0;  // Hz
 int g_vs_k = 0;        // refreshes per guest vblank if lockable, else 0
 bool g_present_blocks = false;  // presents wait for vsync
@@ -1112,6 +1114,12 @@ void set_fast_forward(bool on) {
     static int logged = 0;
     if (logged < 20 && ++logged) std::fprintf(stderr, "[main] %.1f s: fast-forward %s\n", log::uptime(), on ? "on" : "off");
 }
+void set_crosshair_color(int player, const std::string& rrggbb) {
+    if (player < 0 || player > 1 || rrggbb.size() != 6) return;
+    char* end = nullptr;
+    const unsigned long v = std::strtoul(rrggbb.c_str(), &end, 16);
+    if (end && !*end) g_crosshair_rgb[player] = uint32_t(v);
+}
 void set_crosshair(bool on, float size) {
     g_crosshair_on = on;
     g_crosshair_size = std::clamp(size > 0 ? size : 1.0f, 0.25f, 4.0f);
@@ -1205,6 +1213,8 @@ std::vector<OverlayRect> crosshair_rects(int wh, float x, float y, float pw, flo
         const char* e = std::getenv("VC3_CROSSHAIR_SIZE");
         const float v = e ? float(std::atof(e)) : 1.0f;
         g_crosshair_size = std::clamp(v > 0 ? v : 1.0f, 0.25f, 4.0f);
+        for (int p = 0; p < 2; ++p)
+            if (const char* c = std::getenv(p == 0 ? "VC3_CROSSHAIR_COLOR_P1" : "VC3_CROSSHAIR_COLOR_P2")) set_crosshair_color(p, c);
     }
     if (!g_crosshair_on || pause::active()) return out;  // (none over the pause menu)
     const float gw = std::min(pw, ph * 4.0f / 3.0f), gx0 = x + (pw - gw) / 2;
@@ -1223,7 +1233,8 @@ std::vector<OverlayRect> crosshair_rects(int wh, float x, float y, float pw, flo
             images.push_back({cx - img->w / 2, cy - img->h / 2, img->w, img->h, img->px.data(), p, img->version});
             continue;
         }
-        const uint8_t r = p == 0 ? 255 : 40, g = p == 0 ? 40 : 140, b = p == 0 ? 40 : 255;  // P1 red, P2 blue
+        const uint32_t rgb = g_crosshair_rgb[p].load();  // default P1 red, P2 blue
+        const uint8_t r = uint8_t(rgb >> 16), g = uint8_t(rgb >> 8), b = uint8_t(rgb);
         const int arms[4][4] = {{cx - gap - arm, cy - th / 2, arm, th}, {cx + gap, cy - th / 2, arm, th},
                                 {cx - th / 2, cy - gap - arm, th, arm}, {cx - th / 2, cy + gap, th, arm}};
         for (const auto& a : arms) out.push_back({a[0] - 1, a[1] - 1, a[2] + 2, a[3] + 2, 0, 0, 0});  // outline

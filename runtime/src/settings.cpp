@@ -69,9 +69,17 @@ const std::vector<Option> kOptions = {
       {"1600x900", "1600x900"}, {"1920x1080", "1920x1080"}, {"2560x1440", "2560x1440"}, {"3840x2160", "3840x2160"}},
      "1280x720"},
     {"crosshair", "VC3_CROSSHAIR", "Display", "Crosshair",
-     "A crosshair at each player's aim point (red player 1, blue player 2), shown while that player is "
+     "A crosshair at each player's aim point (colors below), shown while that player is "
      "in a game (from pressing start until game over; either side can play alone).",
      {{"on", "On"}, {"off", "Off"}}, "on"},
+    {"crosshair_color_p1", "VC3_CROSSHAIR_COLOR_P1", "Display", "P1 crosshair color",
+     "Player 1's crosshair. (In the game itself player 1's shots and sparks are blue, player 2's red.) "
+     "A custom crosshair image is shown in its own colors.",
+     {{"ff2828", "Red"}, {"288cff", "Blue"}, {"28dc3c", "Green"}, {"ffdc28", "Yellow"}, {"ff8c1e", "Orange"}, {"b450ff", "Purple"}, {"ff64c8", "Pink"}, {"28e6e6", "Cyan"}, {"ffffff", "White"}}, "ff2828"},
+    {"crosshair_color_p2", "VC3_CROSSHAIR_COLOR_P2", "Display", "P2 crosshair color",
+     "Player 2's crosshair. (In the game itself player 1's shots and sparks are blue, player 2's red.) "
+     "A custom crosshair image is shown in its own colors.",
+     {{"ff2828", "Red"}, {"288cff", "Blue"}, {"28dc3c", "Green"}, {"ffdc28", "Yellow"}, {"ff8c1e", "Orange"}, {"b450ff", "Purple"}, {"ff64c8", "Pink"}, {"28e6e6", "Cyan"}, {"ffffff", "White"}}, "288cff"},
     {"crosshair_size", "VC3_CROSSHAIR_SIZE", "Display", "Crosshair size",
      "Relative to the window's height (the screen's when fullscreen); 100% is 5% of it across.",
      {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, {"2.5", "250%"},
