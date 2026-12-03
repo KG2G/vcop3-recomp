@@ -1296,12 +1296,18 @@ void trace_picture_step(const pgraph::glb::DisplayFrame* f) {
 // A flip to a buffer whose newest published frame is older than the picture already shown: the guest switched
 // to it while the GPU thread was still finishing its frame (the publish waits for the previous frame's
 // write-back), and taking it would show a picture three frames old -- the camera jumped back and forth at the
-// start of missions (Linux 60 Hz, the Deck: judder on camera moves). Wait up to half a 60 Hz frame for it (it
-// came 2.5-7 ms after the tick at mission starts); if it is
-// still not there, keep the current picture. VC3_STALE_WAIT_US: how long (0: off).
+// start of missions (Linux 60 Hz: judder on camera moves). Linux waits up to half a 60 Hz frame for it (it came
+// 2.5-7 ms after the tick at mission starts); Windows doesn't wait (presents there block on the compositor, and
+// presents up to 8 ms after the tick doubled the skipped pictures on an NVIDIA desktop). Still not there: keep
+// the current picture. VC3_STALE_WAIT_US: how long to wait (default Linux 8000, Windows 0; -1: off).
 bool stale_frame(u32 start) {
-    static const int wait_us = std::getenv("VC3_STALE_WAIT_US") ? std::atoi(std::getenv("VC3_STALE_WAIT_US")) : 8000;
-    if (wait_us <= 0 || !g_last_pic_seq || start == g_last_pic_start) return false;
+#ifdef _WIN32
+    constexpr int kDefaultWait = 0;
+#else
+    constexpr int kDefaultWait = 8000;
+#endif
+    static const int wait_us = std::getenv("VC3_STALE_WAIT_US") ? std::atoi(std::getenv("VC3_STALE_WAIT_US")) : kDefaultWait;
+    if (wait_us < 0 || !g_last_pic_seq || start == g_last_pic_start) return false;
     const auto w0 = Clock::now();
     const u64 s = pgraph::glb::wait_published(start, g_last_pic_seq, wait_us);
     if (static const bool tr = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; tr) {
