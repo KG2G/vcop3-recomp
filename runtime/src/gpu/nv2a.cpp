@@ -1121,6 +1121,10 @@ void set_fast_forward(bool on) {
     static int logged = 0;
     if (logged < 20 && ++logged) std::fprintf(stderr, "[main] %.1f s: fast-forward %s\n", log::uptime(), on ? "on" : "off");
 }
+double ms_since_tick() {
+    const s64 t = g_tick_ns.load(std::memory_order_relaxed);
+    return t ? double(to_ns(Clock::now()) - t) / 1e6 : 1e9;
+}
 void set_crosshair_color(int player, const std::string& rrggbb) {
     if (player < 0 || player > 1 || rrggbb.size() != 6) return;
     char* end = nullptr;

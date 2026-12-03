@@ -354,6 +354,18 @@ int main(int argc, char** argv) {
                 ++sent;
             }
         }
+        // Controllers are read here, not inside SDL's event pump: on a Steam Deck under Windows reading its own
+        // controller (HID) took ~8 ms now and then, and a read just before a game frame was due held that frame's
+        // present back (judder). Read only in the first 8 ms after each tick -- 3-4 reads a frame, so the newest
+        // state is always a few ms old -- or after 20 ms without one (paused, loading). VC3_PAD_PUMP=1: inside the
+        // event pump as before.
+        static const bool own_pad_reads = [] {
+            const char* e = std::getenv("VC3_PAD_PUMP");
+            const bool own = !(e && !std::strcmp(e, "1"));
+            if (own) SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
+            return own;
+        }();
+        static auto last_pad_read = std::chrono::steady_clock::now();
         // VC3_TRACE_LOOP=1 (testing): a step of this loop that took over 2 ms (it delays the next present).
         static const bool trace_loop = std::getenv("VC3_TRACE_LOOP") != nullptr;
         auto t_mark = std::chrono::steady_clock::now();
@@ -368,6 +380,14 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "[loop] %.1f s: %s took %.1f ms\n", vc3::log::uptime(), what, ms);
             }
         };
+        if (own_pad_reads) {
+            const auto now_pad = std::chrono::steady_clock::now();
+            if (gpu::ms_since_tick() < 8.0 || now_pad - last_pad_read > std::chrono::milliseconds(20)) {
+                SDL_UpdateJoysticks();
+                last_pad_read = now_pad;
+                lap("controllers");
+            }
+        }
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false, std::fprintf(stderr, "[main] quitting: window closed\n");
             if (pause_menu::handle_event(win, e)) continue;  // the pause menu (opening it; its input)
