@@ -87,6 +87,10 @@ long long g_sm_lines = 0;
 long long steady_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+// The latest picture's on-screen time (steady clock, ns) and a running count: a clock of the display's real
+// refreshes where presents follow every refresh (shown_clock).
+std::atomic<long long> g_shown_ns{0};
+std::atomic<unsigned long long> g_shown_count{0};
 void present_waiter() {
     using Clock = std::chrono::steady_clock;
     Clock::time_point last{};
@@ -111,6 +115,8 @@ void present_waiter() {
                     continue;
                 }
                 const auto now = Clock::now();
+                g_shown_ns.store(steady_ns(), std::memory_order_relaxed);
+                g_shown_count.fetch_add(1, std::memory_order_release);
                 if (pause::active()) {  // (the game stands still: the same picture stays up by design)
                     last = {};
                     continue;
@@ -377,6 +383,11 @@ bool init(SDL_Window* window) {
 }
 
 bool active() { return g_active; }
+bool shown_clock(long long& ns, unsigned long long& count) {
+    count = g_shown_count.load(std::memory_order_acquire);
+    ns = g_shown_ns.load(std::memory_order_relaxed);
+    return g_pw_on && count > 0;
+}
 
 bool screen_trace_on() {
     static const bool on = std::getenv("VC3_TRACE_SCREEN") != nullptr;

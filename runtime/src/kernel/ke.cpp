@@ -176,14 +176,22 @@ void raise_interrupt(u32 vector) {
 
 // ================================================================ exports
 // --- time
-KEXPORT(KeQuerySystemTime) { wr<s64>(a[0], system_time_100ns()); return 0; }
+// VC3_TRACE_CLOCKS=1 (testing): who reads which clock, every 5 s (calls per guest frame, by caller; clock_trace.cpp).
+void note_clock_read(const char* which, u32 caller);
+KEXPORT(KeQuerySystemTime) {
+    note_clock_read("KeQuerySystemTime", rd<u32>(c.esp));
+    wr<s64>(a[0], system_time_100ns());
+    return 0;
+}
 KEXPORT(KeQueryInterruptTime) {
+    note_clock_read("KeQueryInterruptTime", rd<u32>(c.esp));
     const u64 t = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(guest_now() - g_boot).count() / 100);
     c.edx = u32(t >> 32);
     return u32(t);
 }
 constexpr u64 kAcpiFrequency = 3375000;  // Xbox ACPI timer
 KEXPORT(KeQueryPerformanceCounter) {
+    note_clock_read("KeQueryPerformanceCounter", rd<u32>(c.esp));
     const u64 ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(guest_now() - g_boot).count());
     const u64 t = u64((unsigned __int128)ns * kAcpiFrequency / 1000000000u);
     c.edx = u32(t >> 32);

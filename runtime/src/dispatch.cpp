@@ -10,6 +10,8 @@
 #include "vc3/helpers.h"
 #include "vc3/recomp.h"
 
+namespace vc3::kernel::ke { void note_clock_read(const char* which, uint32_t caller); }
+
 namespace vc3 {
 
 GuestFunc lookup_function(uint32_t addr) {
@@ -82,6 +84,7 @@ void debug_service(Cpu& c) {
 }
 
 void rdtsc(Cpu& c) {
+    kernel::ke::note_clock_read("rdtsc", rd<u32>(c.esp));  // (VC3_TRACE_CLOCKS: the caller of the rdtsc helper)
     // Chihiro's Pentium III runs at 733 MHz. The host TSC rate is unrelated, so
     // derive a 733 MHz counter from the monotonic clock.
     timespec ts;

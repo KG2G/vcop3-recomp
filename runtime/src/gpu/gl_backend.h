@@ -48,9 +48,14 @@ struct DisplayFrame {
     dev::Sync fence = 0;       // wait for it before reading (GL: a GLsync)
     u32 bytes = 0;             // guest bytes of the surface (for ram_matches)
     u64 ram_sparse = 0;        // sparse hash of guest RAM once the write-back landed (0: not yet)
+    u64 seq = 0;               // running count of published frames (VC3_TRACE_GAMESTEP)
+    u64 flip = 0;              // guest flips counted when it was published (VC3_TRACE_GAMESTEP)
 };
 // Latest frame published for scan-out address `base` (window thread).
 bool display_frame(u32 base, DisplayFrame& out);
+// The running count (DisplayFrame::seq) of the latest frame published for `base`, after waiting up to `max_us`
+// for one newer than `newer_than` (0: none published).
+u64 wait_published(u32 base, u64 newer_than, int max_us);
 // The window thread finished copying slot `slot`; `fence` marks that point.
 void display_done(int slot, dev::Sync fence);
 // Same sparse hash the backend records (to see whether the CPU overwrote a frame).

@@ -426,8 +426,23 @@ KEXPORT(NtReadFile) {
         if (o >= 0) off = u64(o);  // -2 (FILE_USE_FILE_POINTER_POSITION) keeps the current position
     }
     const auto t0 = std::chrono::steady_clock::now();
-    const ssize_t n = (f->raw_device && f->raw_device->rd) ? f->raw_device->rd(off, host_ptr(a[5]), a[6])
-                                                           : pread(f->fd, host_ptr(a[5]), a[6], int64_t(off));
+    // A big read lets the other guest threads run meanwhile (as a thread waiting on the disk does on the Xbox):
+    // read with the guest lock held, the game's streaming thread kept its main thread waiting through every
+    // read -- on slower storage (a Steam Deck under Windows) the mission start stuttered, frames of 33-117 ms
+    // with as many ms of file reads. (The File stays open: `f` holds it; descriptors close with the File.)
+    // VC3_IO_UNLOCK=0: always with the lock held.
+    static const bool unlock = !(std::getenv("VC3_IO_UNLOCK") && !std::strcmp(std::getenv("VC3_IO_UNLOCK"), "0"));
+    ssize_t n;
+    auto do_read = [&] {
+        return (f->raw_device && f->raw_device->rd) ? ssize_t(f->raw_device->rd(off, host_ptr(a[5]), a[6]))
+                                                    : pread(f->fd, host_ptr(a[5]), a[6], int64_t(off));
+    };
+    if (unlock && a[6] >= 32768) {
+        sched::Unlocked unlocked;
+        n = do_read();
+    } else {
+        n = do_read();
+    }
     sched::g_io_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     const u32 status = n < 0 ? STATUS_UNSUCCESSFUL : (n == 0 && a[6] ? STATUS_END_OF_FILE : STATUS_SUCCESS);
     if (n > 0) f->pos = off + u64(n);

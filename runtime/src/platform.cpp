@@ -1,6 +1,8 @@
 #include "platform.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <cstdlib>
 
 #include <cstdio>
@@ -136,6 +138,96 @@ bool dwm_timing(long long& vblank_ns, long long& period_ns, unsigned long long& 
     period_ns = (long long)(double(info.qpcRefreshPeriod) * ns_per_tick);
     count = info.cRefresh;
     return true;
+}
+bool dwm_counters(DwmCounters& c) {
+    using Fn = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
+    static const Fn fn = [] {
+        HMODULE m = LoadLibraryW(L"dwmapi.dll");
+        return m ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, "DwmGetCompositionTimingInfo"))) : Fn(nullptr);
+    }();
+    if (!fn) return false;
+    DWM_TIMING_INFO info{};
+    info.cbSize = sizeof info;
+    if (FAILED(fn(nullptr, &info))) return false;
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    const long long steady =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    c.vblank_ns = steady - (long long)(double(now.QuadPart - (long long)info.qpcVBlank) * (1e9 / double(freq.QuadPart)));
+    c.refresh = info.cRefresh;
+    c.composed = info.cFrame;
+    c.late = info.cFramesLate;
+    c.dropped = info.cFramesDropped;
+    c.missed = info.cFramesMissed;
+    c.displayed = info.cFramesDisplayed;
+    return true;
+}
+namespace {
+struct KmtOpenAdapterGdi {  // D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME
+    WCHAR DeviceName[32];
+    UINT hAdapter;
+    LUID AdapterLuid;
+    UINT VidPnSourceId;
+};
+struct KmtWaitVblank {  // D3DKMT_WAITFORVERTICALBLANKEVENT
+    UINT hAdapter;
+    UINT hDevice;
+    UINT VidPnSourceId;
+};
+std::atomic<long long> g_kmt_vb{0};
+std::atomic<unsigned long long> g_kmt_count{0};
+std::atomic<bool> g_kmt_alive{false};
+}  // namespace
+bool kmt_vblank_start(void* hwnd) {
+    using OpenFn = LONG(WINAPI*)(KmtOpenAdapterGdi*);
+    using WaitFn = LONG(WINAPI*)(const KmtWaitVblank*);
+    HMODULE gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi || !hwnd) return false;
+    const auto open = reinterpret_cast<OpenFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromGdiDisplayName")));
+    const auto wait = reinterpret_cast<WaitFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTWaitForVerticalBlankEvent")));
+    if (!open || !wait) return false;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    KmtOpenAdapterGdi oa{};
+    std::memcpy(oa.DeviceName, mi.szDevice, sizeof oa.DeviceName);
+    if (open(&oa) != 0) return false;
+    KmtWaitVblank w{oa.hAdapter, 0, oa.VidPnSourceId};
+    g_kmt_alive = true;
+    std::thread([wait, w] {
+        set_thread_priority(Priority::kTimeCritical);
+        int fails = 0;
+        while (fails < 20) {
+            if (wait(&w) != 0) {
+                ++fails;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            fails = 0;
+            g_kmt_vb.store(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                           std::memory_order_relaxed);
+            g_kmt_count.fetch_add(1, std::memory_order_release);
+        }
+        g_kmt_alive = false;
+    }).detach();
+    return true;
+}
+bool kmt_vblank_latest(long long& vblank_ns, unsigned long long& count) {
+    count = g_kmt_count.load(std::memory_order_acquire);
+    vblank_ns = g_kmt_vb.load(std::memory_order_relaxed);
+    return g_kmt_alive.load() && count > 0;
+}
+std::string display_mode_text() {
+    DEVMODEW dm{};
+    dm.dmSize = sizeof dm;
+    if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm)) return {};
+    static const char* const rot[] = {"not rotated", "rotated 90 degrees", "rotated 180 degrees", "rotated 270 degrees"};
+    char b[128];
+    std::snprintf(b, sizeof b, "%lux%lu @ %lu Hz, %s", (unsigned long)dm.dmPelsWidth, (unsigned long)dm.dmPelsHeight,
+                  (unsigned long)dm.dmDisplayFrequency, (dm.dmFields & DM_DISPLAYORIENTATION) && dm.dmDisplayOrientation < 4
+                                                           ? rot[dm.dmDisplayOrientation] : "rotation unknown");
+    return b;
 }
 #endif
 

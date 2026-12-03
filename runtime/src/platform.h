@@ -54,6 +54,20 @@ void set_thread_priority(Priority p);
 // The desktop compositor's (DWM) timing, read without waiting: the time of its latest refresh
 // (steady clock, ns), its refresh period (ns) and refresh count. False if there is no compositor.
 bool dwm_timing(long long& vblank_ns, long long& period_ns, unsigned long long& count);
+// The compositor's frame counters (whole desktop; fields Windows doesn't fill stay 0), for diagnostics.
+struct DwmCounters {
+    long long vblank_ns = 0;
+    unsigned long long refresh = 0, composed = 0, late = 0, dropped = 0, missed = 0, displayed = 0;
+};
+bool dwm_counters(DwmCounters& c);
+// The real vblanks of the display a window is on, from the graphics kernel (D3DKMTWaitForVerticalBlankEvent on
+// a thread of its own): independent of the desktop compositor, whose clock stops when a window goes to the display
+// directly. kmt_vblank_start: false if unavailable. kmt_vblank_latest: the latest vblank (steady clock, ns) and a
+// running count; false once the thread has given up.
+bool kmt_vblank_start(void* hwnd);
+bool kmt_vblank_latest(long long& vblank_ns, unsigned long long& count);
+// The primary display's mode as Windows reports it: "1280x720 @ 60 Hz, rotated 90 degrees" (empty: unknown).
+std::string display_mode_text();
 #endif
 // setenv(name, value, overwrite=1) / unsetenv (Windows: _putenv_s).
 void set_env(const char* name, const char* value);

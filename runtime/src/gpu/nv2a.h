@@ -29,6 +29,10 @@ bool present();
 void request_window_shot(const std::string& path);
 // Crosshair color for player 0/1 as "rrggbb" (setting crosshair_color_p1/_p2).
 void set_crosshair_color(int player, const std::string& rrggbb);
+// Milliseconds since the game's latest vblank tick (a large value before the first one or while paused).
+double ms_since_tick();
+// Waits until the game's next vblank tick, at most max_ms.
+void wait_tick(int max_ms);
 // Map window coordinates in a mouse event to the 640x480 picture (letterboxed).
 void to_screen_coords(SDL_Event& e);
 // A point given as a fraction of the window (0..1 each way: where a lightgun points) ->

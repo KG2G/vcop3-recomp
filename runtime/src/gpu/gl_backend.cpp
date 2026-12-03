@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -165,6 +166,7 @@ constexpr int kSlots = 4;
 Slot g_slots[kSlots];
 int g_slot_next = 0;
 std::mutex g_display_m;  // guards g_published, read fences
+std::condition_variable g_publish_cv;  // a frame was published (wait_published)
 std::map<u32, DisplayFrame> g_published;
 
 u64 g_epoch = 0;
@@ -2784,6 +2786,7 @@ namespace {
 }  // namespace
 
 // Copy a displayed surface into the next display slot and publish it for the window.
+u64 gpu_guest_flips();
 void publish(const ColorSurface& cs) {
     Slot& sl = g_slots[g_slot_next];
     const int slot = g_slot_next;
@@ -2823,7 +2826,9 @@ void publish(const ColorSurface& cs) {
     std::lock_guard lk(g_display_m);
     DisplayFrame& f = g_published[cs.desc.color_base & (mem::kRamSize - 1)];
     g_dev->release(f.fence);  // superseded before the window used it
-    f = DisplayFrame{sl.tex, w, h, cs.desc.width, cs.desc.height, slot, fence, cs.bytes(), 0};
+    static u64 published = 0;
+    f = DisplayFrame{sl.tex, w, h, cs.desc.width, cs.desc.height, slot, fence, cs.bytes(), 0, ++published, gpu_guest_flips()};
+    g_publish_cv.notify_all();
 }
 
 void flush() {
@@ -2852,8 +2857,15 @@ void flush() {
                 // The previous frame's write-back must land before this frame is published:
                 // the record's RAM fingerprint is taken from the next write-back, and a late
                 // one from the previous frame would look like the CPU overwriting this one.
+                const auto t0 = std::chrono::steady_clock::now();
                 finish_readback(cs, true);
+                const auto t1 = std::chrono::steady_clock::now();
                 publish(cs);
+                if (static const bool tr = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; tr) {
+                    const auto t2 = std::chrono::steady_clock::now();
+                    const double a = std::chrono::duration<double, std::milli>(t1 - t0).count(), b = std::chrono::duration<double, std::milli>(t2 - t1).count();
+                    if (a + b > 1.0) std::fprintf(stderr, "[gamestep] publish %08x: read-back wait %.2f ms, publish %.2f ms\n", cs.desc.color_base, a, b);
+                }
             }
     for (auto& cs : g_color)
         if (cs.gl_dirty && (g_full_sync || displayed(cs.desc.color_base & (mem::kRamSize - 1)))) {
@@ -2942,6 +2954,17 @@ void set_hud_triangles(const std::vector<std::array<float, 8>>& bounds, const st
     g_draw_corners = corners;
     g_draw_vertices = vertices;
     g_hud_base = 0;
+}
+
+u64 wait_published(u32 base, u64 newer_than, int max_us) {
+    std::unique_lock lk(g_display_m);
+    const u32 b = base & (mem::kRamSize - 1);
+    const auto seq = [b] {
+        const auto it = g_published.find(b);
+        return it == g_published.end() ? u64(0) : it->second.seq;
+    };
+    g_publish_cv.wait_for(lk, std::chrono::microseconds(max_us), [&] { return seq() > newer_than; });
+    return seq();
 }
 
 bool display_frame(u32 base, DisplayFrame& out) {
