@@ -359,9 +359,15 @@ int main(int argc, char** argv) {
         // present back (judder). Read only in the first 8 ms after each tick -- 3-4 reads a frame, so the newest
         // state is always a few ms old -- or after 20 ms without one (paused, loading). VC3_PAD_PUMP=1: inside the
         // event pump as before.
+        // (Windows only: on Linux SDL's own reads were fine, and with a controller attached the new timing played
+        // badly at 60 Hz.)
         static const bool own_pad_reads = [] {
             const char* e = std::getenv("VC3_PAD_PUMP");
+#ifdef _WIN32
             const bool own = !(e && !std::strcmp(e, "1"));
+#else
+            const bool own = e && !std::strcmp(e, "0");
+#endif
             if (own) SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
             return own;
         }();
