@@ -1,0 +1,64 @@
+name: Bug report
+description: Something doesn't work or looks wrong (graphics, sound, stutter, crash, controls).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **A log file is required**: without it most problems can't be looked into.
+
+        **Where to find the log:** in the launcher, press **Open log folder** (bottom left) and take `vc3.log`.
+        If the game crashed or closed unexpectedly, also take `vc3.crash.log` (and `vc3.prev.log` if it's there).
+        Logs contain no names, paths or clock times.
+
+        Default log folders, if the launcher won't open:
+        - Windows: `%APPDATA%\vcop3-recomp\vcop3-recomp\` (or your own install folder, if you chose one)
+        - Linux / Steam Deck: `~/.local/share/vcop3-recomp/vcop3-recomp/` (or your own install folder)
+
+        Please play until the problem has happened, then quit the game normally before taking the log.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In the first lines of vc3.log ("vcop3-recomp 0.1.x"), or the release you downloaded.
+      placeholder: e.g. 0.1.19
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - Steam Deck (SteamOS)
+        - Steam Deck (Windows)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      description: Launcher, Settings, Graphics, Renderer.
+      options:
+        - Vulkan
+        - OpenGL
+        - Don't know
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, where in the game (mission, section), and what you expected instead. Screenshots or a short video help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file (required)
+      description: Drag and drop `vc3.log` (and `vc3.crash.log` if the game crashed) into this box to attach it.
+      placeholder: Drop vc3.log here
+    validations:
+      required: true
