@@ -1453,29 +1453,31 @@ void report_dwm_timing() {
     // between them), not its reported period: on some setups (an AMD card with CRT EmuDriver) that
     // estimate jumped to 17.7 ms and crept back over many seconds while the display ran steadily at
     // 60 Hz, so the lock kept dropping. Until there are 60 refreshes to measure, the reported one.
-    // Refreshes are counted by the compositor's count and by the time between its vblanks, whichever is more:
-    // on a Steam Deck under Windows (AMD, Vulkan, borderless) the count missed ~2 refreshes in 120 (refreshes
-    // it didn't compose), so the display measured 16.85-16.95 ms instead of 16.67, the lock (1%) dropped and
-    // came back every ~30-60 s, and meanwhile the game's timer drifted against the display (jitter).
-    static std::deque<std::pair<unsigned long long, long long>> hist;  // (refreshes counted, vblank ns)
-    static unsigned long long counted = 0;
+    // The refresh period: the median, over the last 120 readings, of each step's time per refresh (time between
+    // the compositor's vblanks / refreshes it counted between them). Now and then the count and the time read
+    // back belong to different refreshes: on a Steam Deck under Windows (AMD, Vulkan, borderless) that made a
+    // measurement over a span (time / count between its ends) 16.85-16.95 ms instead of 16.67 -- and counting by
+    // time instead, 16.39 -- so the lock (1%) dropped every ~30-60 s and the game's timer drifted against the
+    // display meanwhile (jitter). One such step is an outlier the median ignores; a display really running at
+    // another rate (the CRT case below) moves every step.
+    static std::deque<double> steps;  // ns per refresh
+    static long long last_vb = 0;
     // A refresh count that went back, jumped (more than 8 refreshes since the last reading: we read it every
-    // present) or a vblank time that didn't move on: measure afresh from here.
-    if (!hist.empty() && (jump > 8 || vb <= hist.back().second)) hist.clear();  // (a count that went back: a huge jump)
-    if (hist.empty()) {
-        counted = 0;
-    } else {
-        const double by_time = double(vb - hist.back().second) / double(per);
-        counted += std::max<unsigned long long>(jump, (unsigned long long)std::llround(by_time));
-    }
-    hist.emplace_back(counted, vb);
-    while (hist.size() > 2 && hist.front().first + 120 < counted) hist.pop_front();
-    const unsigned long long span = counted - hist.front().first;
+    // present) or a vblank time that didn't move on: no step from it.
+    if (last_vb && jump >= 1 && jump <= 8 && vb > last_vb) steps.push_back(double(vb - last_vb) / double(jump));
+    last_vb = vb;
+    while (steps.size() > 120) steps.pop_front();
     // Only a measurement close to the compositor's own estimate counts (within 20%): with VK_KHR_present_wait
     // in use, the counter / times read back on one Windows PC gave "0.02 ms" and the lock flipped 1300 times a
     // minute. Otherwise the reported period.
     const double reported_ms = double(per) / 1e6;
-    const double measured_ms = span >= 60 ? double(vb - hist.front().second) / double(span) / 1e6 : reported_ms;
+    double measured_ms = reported_ms;
+    if (steps.size() >= 60) {
+        static std::vector<double> sorted;
+        sorted.assign(steps.begin(), steps.end());
+        std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+        measured_ms = sorted[sorted.size() / 2] / 1e6;
+    }
     const double per_ms = std::fabs(measured_ms - reported_ms) <= 0.2 * reported_ms ? measured_ms : reported_ms;
     const double expected = 1000.0 / g_refresh;
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
