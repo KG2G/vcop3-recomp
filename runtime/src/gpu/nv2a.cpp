@@ -566,6 +566,15 @@ std::atomic<int> g_vs_per_vblank{1};    // display refreshes per guest vblank wh
 // Like the CRTC, the picture shown during a refresh is latched at vblank: the
 // window presents the buffer that was being scanned out at the last guest vblank.
 std::atomic<u64> g_display_seq{0};
+std::mutex g_tick_m;  // wait_tick: woken at every guest vblank
+std::condition_variable g_tick_cv;
+// Where between two display refreshes the locked tick falls (fraction of a refresh after one; VC3_VS_PHASE).
+// Halfway by default; early (0.2) with the display's own vblanks as the clock (Windows, start_kmt).
+std::atomic<double> g_vs_phase{[] {
+    const char* e = std::getenv("VC3_VS_PHASE");
+    const double v = e ? std::atof(e) : 0.5;
+    return v > 0.0 && v < 1.0 ? v : 0.5;
+}()};
 u32 g_display_start = 0;             // under g.m
 
 s64 to_ns(Clock::time_point t) { return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count(); }
@@ -587,13 +596,8 @@ void vblank_thread() {
             const u64 r = g_vs_reports.load(std::memory_order_acquire);
             if (r != seen_reports) {
                 seen_reports = r;
-                // VC3_VS_PHASE=f (testing): where between two refreshes the tick falls, as a fraction of a
-                // refresh after the reported one (default 0.5: halfway).
-                static const double phase = [] {
-                    const char* e = std::getenv("VC3_VS_PHASE");
-                    const double v = e ? std::atof(e) : 0.5;
-                    return v > 0.0 && v < 1.0 ? v : 0.5;
-                }();
+                // Where between two refreshes the tick falls (g_vs_phase).
+                const double phase = g_vs_phase.load(std::memory_order_relaxed);
                 const double target = double(g_vs_report_ns.load(std::memory_order_relaxed)) +
                                       period / double(g_vs_per_vblank.load(std::memory_order_relaxed)) * phase;
                 double err = std::fmod(target - double(to_ns(next)), period);  // where the next tick should move
@@ -632,6 +636,7 @@ void vblank_thread() {
         ++g.frames;
         g_display_start = g.pcrtc_start;
         g_display_seq.fetch_add(1, std::memory_order_release);
+        g_tick_cv.notify_all();
         {
             // VC3_TRACE_HITCH: the picture changed this vblank if the game switched
             // display buffers or a frame was written into one (copy-swap scenes).
@@ -1024,7 +1029,29 @@ bool surface_resets() {
 }
 
 bool g_borderless_fs = false;  // the borderless "fullscreen" window is up (Windows)
-bool g_kmt = false;  // VC3_KMT_VBLANK: the lock is on the display's real vblanks (report_kmt_timing)
+bool g_kmt = false;  // the lock is on the display's real vblanks (report_kmt_timing; Windows)
+// Windows: the game's timer locks to the display's real vblanks from the graphics kernel (a thread waiting on
+// D3DKMTWaitForVerticalBlankEvent) instead of the desktop compositor's clock, which stops whenever a window goes to
+// the display directly. With it: the borderless window exactly screen-sized (no extra row, no scaling step), presents
+// vsync'd into 3 images, the tick early in each refresh (0.2). On a Steam Deck to a TV this took camera moves from
+// constant judder to smooth (the compositor clock dropped its lock, then stopped). VC3_KMT_VBLANK=0: the compositor
+// clock as before; VC3_BORDERLESS_EXACT=0/1, VC3_VK_IMAGES, VC3_VS_PHASE override the parts.
+void start_kmt() {
+#ifdef _WIN32
+    static bool tried = false;
+    if (tried || !g_window) return;
+    tried = true;
+    const char* off = std::getenv("VC3_KMT_VBLANK");
+    if (off && !std::strcmp(off, "0")) return;
+    void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    g_kmt = platform::kmt_vblank_start(hwnd);
+    std::fprintf(stderr, "[present] display vblank clock (graphics kernel): %s\n", g_kmt ? "on" : "not available");
+    if (!g_kmt) return;
+    if (!std::getenv("VC3_VK_IMAGES")) platform::set_env("VC3_VK_IMAGES", "3");
+    if (!std::getenv("VC3_VS_PHASE")) g_vs_phase.store(0.2);
+    g_pacing = -1;  // (choose again: vsync'd presents)
+#endif
+}
 
 void toggle_fullscreen() {
     if (!g_window) return;
@@ -1083,9 +1110,11 @@ void toggle_fullscreen() {
         g_borderless_fs = true;
         SDL_SetWindowBordered(g_window, false);
         SDL_SetWindowPosition(g_window, b.x, b.y);
-        // VC3_BORDERLESS_EXACT=1 (testing): exactly the screen's size (a Steam Deck to a TV judders; the extra row
-        // might cost a scaling step in its driver).
-        static const bool exact = std::getenv("VC3_BORDERLESS_EXACT") != nullptr;
+        // Exactly the screen's size with the display's own vblanks as the clock (start_kmt); else one row taller (the
+        // compositor keeps showing it, and its clock keeps running). VC3_BORDERLESS_EXACT=0/1 overrides.
+        start_kmt();
+        const char* ex = std::getenv("VC3_BORDERLESS_EXACT");
+        const bool exact = ex ? std::strcmp(ex, "0") != 0 : g_kmt;
         SDL_SetWindowSize(g_window, b.w, b.h + (exact ? 0 : 1));
         std::fprintf(stderr, "[present] fullscreen: borderless window %dx%d (%s; shown by the desktop compositor)\n", b.w, b.h,
                      g_vulkan ? "Vulkan" : "OpenGL");
@@ -1120,6 +1149,11 @@ void set_fast_forward(bool on) {
     if (!cheat || g_fast_hold.exchange(on) == on) return;
     static int logged = 0;
     if (logged < 20 && ++logged) std::fprintf(stderr, "[main] %.1f s: fast-forward %s\n", log::uptime(), on ? "on" : "off");
+}
+void wait_tick(int max_ms) {
+    const u64 s = g_display_seq.load(std::memory_order_acquire);
+    std::unique_lock lk(g_tick_m);
+    g_tick_cv.wait_for(lk, std::chrono::milliseconds(max_ms), [s] { return g_display_seq.load(std::memory_order_acquire) != s; });
 }
 double ms_since_tick() {
     const s64 t = g_tick_ns.load(std::memory_order_relaxed);
@@ -1882,13 +1916,7 @@ bool present() {
             if (++n % 600 == 0) std::fflush(f);
         }
     }
-    if (static bool tried = false; !tried && std::getenv("VC3_KMT_VBLANK")) {
-        tried = true;
-        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-        g_kmt = platform::kmt_vblank_start(hwnd);
-        std::fprintf(stderr, "[present] display vblank clock (graphics kernel): %s\n", g_kmt ? "on" : "not available");
-        if (g_kmt) g_pacing = -1;  // (choose again: vsync'd presents)
-    }
+    start_kmt();
     if (g_kmt) report_kmt_timing();
     else if (g_dwm_lock) report_dwm_timing();
 #ifdef VC3_HAVE_VULKAN

@@ -453,8 +453,10 @@ int main(int argc, char** argv) {
         const bool presented = gpu::present();
         lap("present");
         if (!presented) {
-            SDL_Delay(1);
-            lap("sleep 1 ms");
+            // Until the next tick (a new picture), at most 2 ms: woken the moment it ticks. (A 1 ms sleep overslept
+            // on Windows, up to 8 ms, and the picture went out that much later.)
+            gpu::wait_tick(2);
+            lap("wait for the tick");
         }
     }
     // Exit without tearing the renderer down: guest threads (the GPU thread included) are
