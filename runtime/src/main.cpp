@@ -457,6 +457,9 @@ int main(int argc, char** argv) {
             // on Windows, up to 8 ms, and the picture went out that much later.)
             gpu::wait_tick(2);
             lap("wait for the tick");
+            // The new picture goes out at once -- before the controllers and events of the next pass (a controller
+            // read there took ~8 ms now and then on a Steam Deck, and the picture waited for it).
+            if (gpu::present()) lap("present");
         }
     }
     // Exit without tearing the renderer down: guest threads (the GPU thread included) are
