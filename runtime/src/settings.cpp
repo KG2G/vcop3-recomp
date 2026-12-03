@@ -62,6 +62,12 @@ const std::vector<Option> kOptions = {
     // VC3_ASYNC_SHADERS=0 turn those off for testing.)
     {"fullscreen", "VC3_FULLSCREEN", "Display", "Display mode",
      "Fullscreen or in a window. F11 or Alt+Enter switches while playing.", {{"1", "Fullscreen"}, {"0", "Windowed"}}, "1"},
+#ifdef _WIN32
+    {"fullscreen_mode", "VC3_FULLSCREEN_MODE", "Display", "Fullscreen type",
+     "Borderless: a window covering the screen, shown by Windows' compositor (switches instantly, never tears). "
+     "Exclusive: the game takes over the screen, which can be smoother on some setups. Applies at the next start.",
+     {{"borderless", "Borderless"}, {"exclusive", "Exclusive"}}, "borderless"},
+#endif
     {"window_size", "VC3_WINDOW_SIZE", "Display", "Window size (windowed)",
      "Size of the game window when not fullscreen (it can also be resized by dragging). A size larger "
      "than the screen is scaled down to fit it.",
