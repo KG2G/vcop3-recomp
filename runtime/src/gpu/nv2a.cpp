@@ -1453,13 +1453,24 @@ void report_dwm_timing() {
     // between them), not its reported period: on some setups (an AMD card with CRT EmuDriver) that
     // estimate jumped to 17.7 ms and crept back over many seconds while the display ran steadily at
     // 60 Hz, so the lock kept dropping. Until there are 60 refreshes to measure, the reported one.
-    static std::deque<std::pair<unsigned long long, long long>> hist;  // (refresh count, vblank ns)
+    // Refreshes are counted by the compositor's count and by the time between its vblanks, whichever is more:
+    // on a Steam Deck under Windows (AMD, Vulkan, borderless) the count missed ~2 refreshes in 120 (refreshes
+    // it didn't compose), so the display measured 16.85-16.95 ms instead of 16.67, the lock (1%) dropped and
+    // came back every ~30-60 s, and meanwhile the game's timer drifted against the display (jitter).
+    static std::deque<std::pair<unsigned long long, long long>> hist;  // (refreshes counted, vblank ns)
+    static unsigned long long counted = 0;
     // A refresh count that went back, jumped (more than 8 refreshes since the last reading: we read it every
     // present) or a vblank time that didn't move on: measure afresh from here.
-    if (!hist.empty() && (cnt < hist.back().first || jump > 8 || vb <= hist.back().second)) hist.clear();
-    hist.emplace_back(cnt, vb);
-    while (hist.size() > 2 && hist.front().first + 120 < cnt) hist.pop_front();
-    const unsigned long long span = cnt - hist.front().first;
+    if (!hist.empty() && (jump > 8 || vb <= hist.back().second)) hist.clear();  // (a count that went back: a huge jump)
+    if (hist.empty()) {
+        counted = 0;
+    } else {
+        const double by_time = double(vb - hist.back().second) / double(per);
+        counted += std::max<unsigned long long>(jump, (unsigned long long)std::llround(by_time));
+    }
+    hist.emplace_back(counted, vb);
+    while (hist.size() > 2 && hist.front().first + 120 < counted) hist.pop_front();
+    const unsigned long long span = counted - hist.front().first;
     // Only a measurement close to the compositor's own estimate counts (within 20%): with VK_KHR_present_wait
     // in use, the counter / times read back on one Windows PC gave "0.02 ms" and the lock flipped 1300 times a
     // minute. Otherwise the reported period.
