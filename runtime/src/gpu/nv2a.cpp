@@ -1024,15 +1024,6 @@ bool surface_resets() {
 }
 
 bool g_borderless_fs = false;  // the borderless "fullscreen" window is up (Windows)
-// Setting fullscreen_mode=exclusive (VC3_FULLSCREEN_MODE, or VC3_GL_FULLSCREEN=exclusive): real fullscreen.
-bool exclusive_fs_requested() {
-    static const bool on = [] {
-        const char* a = std::getenv("VC3_FULLSCREEN_MODE");
-        const char* b = std::getenv("VC3_GL_FULLSCREEN");
-        return (a && !std::strcmp(a, "exclusive")) || (b && !std::strcmp(b, "exclusive"));
-    }();
-    return on;
-}
 
 void toggle_fullscreen() {
     if (!g_window) return;
@@ -1078,7 +1069,11 @@ void toggle_fullscreen() {
         return k >= 1 && k <= 4 && std::fabs(double(r) / double(k) - 60.0) < 1.0;
     };
 #ifdef _WIN32
-    const bool exclusive = exclusive_fs_requested();
+    static const bool exclusive = [] {
+        const char* a = std::getenv("VC3_FULLSCREEN_MODE");
+        const char* b = std::getenv("VC3_GL_FULLSCREEN");
+        return (a && !std::strcmp(a, "exclusive")) || (b && !std::strcmp(b, "exclusive"));
+    }();
     SDL_Rect b{};
     if (!exclusive && desk && lockable(desk->refresh_rate) && SDL_GetDisplayBounds(d, &b)) {
         SDL_GetWindowPosition(g_window, &saved.x, &saved.y);
@@ -1394,10 +1389,7 @@ void choose_pacing() {
     const bool fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
     int mode = 0;
     if (g_present_blocks && !g_dwm_failed) {
-        // Exclusive fullscreen (the setting): the picture goes to the display without the compositor, whose refresh
-        // times then stop -- on a Steam Deck to a TV the timer fell back to its own clock and drifted against the
-        // display (pictures repeated and skipped). There the vsync'd presents themselves are the display's clock.
-        if (fullscreen) mode = fs_repeat || exclusive_fs_requested() || (!g_vulkan && gl_swap) ? 0 : 2;
+        if (fullscreen) mode = fs_repeat || (!g_vulkan && gl_swap) ? 0 : 2;
         else if (g_vulkan ? !vk_fifo : !gl_swap) mode = 1;
     }
     if (mode == g_pacing) return;
