@@ -1030,12 +1030,12 @@ bool surface_resets() {
 
 bool g_borderless_fs = false;  // the borderless "fullscreen" window is up (Windows)
 bool g_kmt = false;  // the lock is on the display's real vblanks (report_kmt_timing; Windows)
-// Windows: the game's timer locks to the display's real vblanks from the graphics kernel (a thread waiting on
-// D3DKMTWaitForVerticalBlankEvent) instead of the desktop compositor's clock, which stops whenever a window goes to
-// the display directly. With it: the borderless window exactly screen-sized (no extra row, no scaling step), presents
-// vsync'd into 3 images, the tick early in each refresh (0.2). On a Steam Deck to a TV this took camera moves from
-// constant judder to smooth (the compositor clock dropped its lock, then stopped). VC3_KMT_VBLANK=0: the compositor
-// clock as before; VC3_BORDERLESS_EXACT=0/1, VC3_VK_IMAGES, VC3_VS_PHASE override the parts.
+// Windows: the game's timer can lock to the display's real vblanks from the graphics kernel (a thread waiting on
+// D3DKMTWaitForVerticalBlankEvent) instead of the desktop compositor's clock. Used where the compositor's clock is
+// unreliable (switch_to_kmt): then the borderless window exactly screen-sized, presents vsync'd into 3 images, the
+// tick early in each refresh (0.2). On a Steam Deck to a TV this took camera moves from constant judder to smooth;
+// on a desktop (NVIDIA, 59.95 Hz) the compositor path stays smoother, so it isn't used everywhere.
+// VC3_KMT_VBLANK=1: from the start; =0: never. VC3_BORDERLESS_EXACT=0/1, VC3_VK_IMAGES, VC3_VS_PHASE override parts.
 void start_kmt() {
 #ifdef _WIN32
     static bool tried = false;
@@ -1050,6 +1050,28 @@ void start_kmt() {
     if (!std::getenv("VC3_VK_IMAGES")) platform::set_env("VC3_VK_IMAGES", "3");
     if (!std::getenv("VC3_VS_PHASE")) g_vs_phase.store(0.2);
     g_pacing = -1;  // (choose again: vsync'd presents)
+#endif
+}
+// Once: the display's own vblanks as the clock from here on (start_kmt), the borderless window made exactly
+// screen-sized. Called when the compositor's clock proves unreliable (report_dwm_timing): its refresh count running
+// at another rate than its reported period (a Steam Deck to a TV: two counts per refresh). (Not when its clock just
+// stops for a while: that happened at startup on a desktop too, where the compositor path is the smoother one.)
+void switch_to_kmt(const char* why) {
+#ifdef _WIN32
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const char* e = std::getenv("VC3_KMT_VBLANK");
+    if (e && !std::strcmp(e, "0")) return;
+    std::fprintf(stderr, "[present] %s: switching to the display's own vblanks\n", why);
+    start_kmt();
+    const char* ex = std::getenv("VC3_BORDERLESS_EXACT");
+    SDL_Rect b{};
+    if (g_kmt && g_borderless_fs && !(ex && !std::strcmp(ex, "0")) &&
+        SDL_GetDisplayBounds(SDL_GetDisplayForWindow(g_window), &b))
+        SDL_SetWindowSize(g_window, b.w, b.h);
+#else
+    (void)why;
 #endif
 }
 
@@ -1110,9 +1132,8 @@ void toggle_fullscreen() {
         g_borderless_fs = true;
         SDL_SetWindowBordered(g_window, false);
         SDL_SetWindowPosition(g_window, b.x, b.y);
-        // Exactly the screen's size with the display's own vblanks as the clock (start_kmt); else one row taller (the
-        // compositor keeps showing it, and its clock keeps running). VC3_BORDERLESS_EXACT=0/1 overrides.
-        start_kmt();
+        // Exactly the screen's size with the display's own vblanks as the clock (switch_to_kmt); else one row taller
+        // (the compositor keeps showing it, and its clock keeps running). VC3_BORDERLESS_EXACT=0/1 overrides.
         const char* ex = std::getenv("VC3_BORDERLESS_EXACT");
         const bool exact = ex ? std::strcmp(ex, "0") != 0 : g_kmt;
         SDL_SetWindowSize(g_window, b.w, b.h + (exact ? 0 : 1));
@@ -1565,6 +1586,8 @@ void report_dwm_timing() {
         std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
         measured_ms = sorted[sorted.size() / 2] / 1e6;
     }
+    if (steps.size() >= 60 && std::fabs(measured_ms - reported_ms) > 0.2 * reported_ms)
+        switch_to_kmt("the compositor counts refreshes at another rate than it reports");
     const double per_ms = std::fabs(measured_ms - reported_ms) <= 0.2 * reported_ms ? measured_ms : reported_ms;
     const double expected = 1000.0 / g_refresh;
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
@@ -1916,7 +1939,8 @@ bool present() {
             if (++n % 600 == 0) std::fflush(f);
         }
     }
-    start_kmt();
+    if (static const bool force = std::getenv("VC3_KMT_VBLANK") && !std::strcmp(std::getenv("VC3_KMT_VBLANK"), "1"); force)
+        switch_to_kmt("VC3_KMT_VBLANK=1");
     if (g_kmt) report_kmt_timing();
     else if (g_dwm_lock) report_dwm_timing();
 #ifdef VC3_HAVE_VULKAN
