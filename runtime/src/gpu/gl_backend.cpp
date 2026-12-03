@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -165,6 +166,7 @@ constexpr int kSlots = 4;
 Slot g_slots[kSlots];
 int g_slot_next = 0;
 std::mutex g_display_m;  // guards g_published, read fences
+std::condition_variable g_publish_cv;  // a frame was published (wait_published)
 std::map<u32, DisplayFrame> g_published;
 
 u64 g_epoch = 0;
@@ -2784,6 +2786,7 @@ namespace {
 }  // namespace
 
 // Copy a displayed surface into the next display slot and publish it for the window.
+u64 gpu_guest_flips();
 void publish(const ColorSurface& cs) {
     Slot& sl = g_slots[g_slot_next];
     const int slot = g_slot_next;
@@ -2823,7 +2826,9 @@ void publish(const ColorSurface& cs) {
     std::lock_guard lk(g_display_m);
     DisplayFrame& f = g_published[cs.desc.color_base & (mem::kRamSize - 1)];
     g_dev->release(f.fence);  // superseded before the window used it
-    f = DisplayFrame{sl.tex, w, h, cs.desc.width, cs.desc.height, slot, fence, cs.bytes(), 0};
+    static u64 published = 0;
+    f = DisplayFrame{sl.tex, w, h, cs.desc.width, cs.desc.height, slot, fence, cs.bytes(), 0, ++published, gpu_guest_flips()};
+    g_publish_cv.notify_all();
 }
 
 void flush() {
@@ -2942,6 +2947,17 @@ void set_hud_triangles(const std::vector<std::array<float, 8>>& bounds, const st
     g_draw_corners = corners;
     g_draw_vertices = vertices;
     g_hud_base = 0;
+}
+
+u64 wait_published(u32 base, u64 newer_than, int max_us) {
+    std::unique_lock lk(g_display_m);
+    const u32 b = base & (mem::kRamSize - 1);
+    const auto seq = [b] {
+        const auto it = g_published.find(b);
+        return it == g_published.end() ? u64(0) : it->second.seq;
+    };
+    g_publish_cv.wait_for(lk, std::chrono::microseconds(max_us), [&] { return seq() > newer_than; });
+    return seq();
 }
 
 bool display_frame(u32 base, DisplayFrame& out) {

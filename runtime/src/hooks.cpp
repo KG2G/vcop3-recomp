@@ -273,6 +273,21 @@ void per_vblank() {
     }();
     (void)watchdog;
     g_vblanks.fetch_add(1, std::memory_order_relaxed);
+    // VC3_TRACE_GAMESTEP=1 (testing): how far the game's stage frame counter moved per vblank, every 5 s (a camera
+    // panning unevenly while every picture arrives on time: updates per vblank other than 1).
+    if (static const bool gs = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; gs) {
+        static int32_t last = 0;
+        static unsigned long n[4] = {}, total = 0;
+        const int32_t f = rd<int32_t>(0x003DDC60);
+        const int32_t d = f - last;
+        last = f;
+        if (d >= 0 && d < 3) ++n[d];
+        else ++n[3];
+        if (++total % 300 == 0) {
+            std::fprintf(stderr, "[gamestep] last 300 vblanks: +0 %lu, +1 %lu, +2 %lu, other %lu (stage frame %d)\n", n[0], n[1], n[2], n[3], f);
+            n[0] = n[1] = n[2] = n[3] = 0;
+        }
+    }
     game_outputs();
     cheats();
     remember_outputs();

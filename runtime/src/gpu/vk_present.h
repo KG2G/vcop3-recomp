@@ -12,6 +12,8 @@ namespace vc3::gpu::vkp {
 
 bool init(SDL_Window* window);  // vk::init(window) first; false: use OpenGL instead
 bool active();
+// When the latest picture reached the screen (steady clock, ns) and a running count; false without present-wait.
+bool shown_clock(long long& ns, unsigned long long& count);
 // When pictures reached the screen, since the last call (VK_KHR_present_wait; false where unsupported):
 // pictures shown, gaps over 25 ms (an older picture stayed up: a hitch), pairs within 8 ms (one barely seen).
 bool take_display_stats(unsigned long long& shown, unsigned long long& late, unsigned long long& close, double& worst_ms);
