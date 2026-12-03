@@ -354,6 +354,20 @@ int main(int argc, char** argv) {
                 ++sent;
             }
         }
+        // VC3_TRACE_LOOP=1 (testing): a step of this loop that took over 2 ms (it delays the next present).
+        static const bool trace_loop = std::getenv("VC3_TRACE_LOOP") != nullptr;
+        auto t_mark = std::chrono::steady_clock::now();
+        auto lap = [&](const char* what) {
+            if (!trace_loop) return;
+            const auto t = std::chrono::steady_clock::now();
+            const double ms = std::chrono::duration<double, std::milli>(t - t_mark).count();
+            t_mark = t;
+            static int logged = 0;
+            if (ms > 2.0 && logged < 400) {
+                ++logged;
+                std::fprintf(stderr, "[loop] %.1f s: %s took %.1f ms\n", vc3::log::uptime(), what, ms);
+            }
+        };
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false, std::fprintf(stderr, "[main] quitting: window closed\n");
             if (pause_menu::handle_event(win, e)) continue;  // the pause menu (opening it; its input)
@@ -383,9 +397,12 @@ int main(int argc, char** argv) {
             gpu::to_screen_coords(e);
             io::input::handle_event(e);
         }
+        lap("window events");
         io::input::update_mouse_mode();
         if (!pause::active()) io::input::update();  // (paused: the game gets no input)
+        lap("input update");
         pause_menu::frame(win);
+        lap("pause menu");
         if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"
         // Startup shader compilation (new machine or driver): show progress in the title.
         {
@@ -411,8 +428,14 @@ int main(int argc, char** argv) {
                 SDL_SetWindowTitle(win, t.c_str());
             }
         }
+        lap("title / updater");
         // A present blocks for the display refresh (vsync); with no new frame, poll again shortly.
-        if (!gpu::present()) SDL_Delay(1);
+        const bool presented = gpu::present();
+        lap("present");
+        if (!presented) {
+            SDL_Delay(1);
+            lap("sleep 1 ms");
+        }
     }
     // Exit without tearing the renderer down: guest threads (the GPU thread included) are
     // detached and keep running until the process ends, so destroying the Vulkan device or
