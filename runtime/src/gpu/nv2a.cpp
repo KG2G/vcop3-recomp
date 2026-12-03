@@ -1082,7 +1082,10 @@ void toggle_fullscreen() {
         g_borderless_fs = true;
         SDL_SetWindowBordered(g_window, false);
         SDL_SetWindowPosition(g_window, b.x, b.y);
-        SDL_SetWindowSize(g_window, b.w, b.h + 1);
+        // VC3_BORDERLESS_EXACT=1 (testing): exactly the screen's size (a Steam Deck to a TV judders; the extra row
+        // might cost a scaling step in its driver).
+        static const bool exact = std::getenv("VC3_BORDERLESS_EXACT") != nullptr;
+        SDL_SetWindowSize(g_window, b.w, b.h + (exact ? 0 : 1));
         std::fprintf(stderr, "[present] fullscreen: borderless window %dx%d (%s; shown by the desktop compositor)\n", b.w, b.h,
                      g_vulkan ? "Vulkan" : "OpenGL");
         return;
