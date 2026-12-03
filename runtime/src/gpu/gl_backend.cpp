@@ -2857,8 +2857,15 @@ void flush() {
                 // The previous frame's write-back must land before this frame is published:
                 // the record's RAM fingerprint is taken from the next write-back, and a late
                 // one from the previous frame would look like the CPU overwriting this one.
+                const auto t0 = std::chrono::steady_clock::now();
                 finish_readback(cs, true);
+                const auto t1 = std::chrono::steady_clock::now();
                 publish(cs);
+                if (static const bool tr = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; tr) {
+                    const auto t2 = std::chrono::steady_clock::now();
+                    const double a = std::chrono::duration<double, std::milli>(t1 - t0).count(), b = std::chrono::duration<double, std::milli>(t2 - t1).count();
+                    if (a + b > 1.0) std::fprintf(stderr, "[gamestep] publish %08x: read-back wait %.2f ms, publish %.2f ms\n", cs.desc.color_base, a, b);
+                }
             }
     for (auto& cs : g_color)
         if (cs.gl_dirty && (g_full_sync || displayed(cs.desc.color_base & (mem::kRamSize - 1)))) {

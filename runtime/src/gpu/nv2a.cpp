@@ -294,6 +294,8 @@ void note_frame() {
 
 // ------------------------------------------------------------------ methods
 // VC3_FLIP_STALL=0: old behaviour (never stall on a full flip queue).
+std::atomic<s64> g_flip_write_ns{0};  // when the latest FLIP_INCREMENT_WRITE was processed (VC3_TRACE_GAMESTEP)
+s64 to_ns(Clock::time_point t);
 const bool g_flip_stall = !(std::getenv("VC3_FLIP_STALL") && !std::strcmp(std::getenv("VC3_FLIP_STALL"), "0"));
 void kelvin_method(u32 method, u32 data) {
     g.kelvin[method / 4] = data;
@@ -309,6 +311,7 @@ void kelvin_method(u32 method, u32 data) {
         case 0x0124: { std::lock_guard lk(g.m); g.flip_write = data; break; }
         case 0x0128: { std::lock_guard lk(g.m); g.flip_modulo = data; break; }
         case 0x012C: {  // FLIP_INCREMENT_WRITE
+            g_flip_write_ns.store(to_ns(Clock::now()), std::memory_order_relaxed);
             std::lock_guard lk(g.m);
             if (g.flip_modulo) g.flip_write = (g.flip_write + 1) % g.flip_modulo;
             break;
@@ -1293,12 +1296,20 @@ void trace_picture_step(const pgraph::glb::DisplayFrame* f) {
 // A flip to a buffer whose newest published frame is older than the picture already shown: the guest switched
 // to it while the GPU thread was still finishing its frame (the publish waits for the previous frame's
 // write-back), and taking it would show a picture three frames old -- the camera jumped back and forth at the
-// start of missions (Linux 60 Hz, the Deck: judder on camera moves). Wait a few ms for the frame; if it is
+// start of missions (Linux 60 Hz, the Deck: judder on camera moves). Wait up to half a 60 Hz frame for it (it
+// came 2.5-7 ms after the tick at mission starts); if it is
 // still not there, keep the current picture. VC3_STALE_WAIT_US: how long (0: off).
 bool stale_frame(u32 start) {
-    static const int wait_us = std::getenv("VC3_STALE_WAIT_US") ? std::atoi(std::getenv("VC3_STALE_WAIT_US")) : 4000;
+    static const int wait_us = std::getenv("VC3_STALE_WAIT_US") ? std::atoi(std::getenv("VC3_STALE_WAIT_US")) : 8000;
     if (wait_us <= 0 || !g_last_pic_seq || start == g_last_pic_start) return false;
+    const auto w0 = Clock::now();
     const u64 s = pgraph::glb::wait_published(start, g_last_pic_seq, wait_us);
+    if (static const bool tr = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; tr) {
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
+        if (ms > 0.05) std::fprintf(stderr, "[gamestep] flip %llu: waited %.2f ms for the frame (%s); tick %.2f ms ago, last flip-write %.2f ms ago\n",
+                                    (unsigned long long)g.flips.load(), ms, s > g_last_pic_seq ? "arrived" : "not ready",
+                                    (to_ns(Clock::now()) - g_tick_ns.load()) / 1e6, (to_ns(Clock::now()) - g_flip_write_ns.load()) / 1e6);
+    }
     if (!s || s > g_last_pic_seq) return false;
     ++g_pics_stale;
     return true;
