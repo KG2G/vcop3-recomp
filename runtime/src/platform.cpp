@@ -1,6 +1,8 @@
 #include "platform.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <cstdlib>
 
 #include <cstdio>
@@ -160,6 +162,61 @@ bool dwm_counters(DwmCounters& c) {
     c.missed = info.cFramesMissed;
     c.displayed = info.cFramesDisplayed;
     return true;
+}
+namespace {
+struct KmtOpenAdapterGdi {  // D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME
+    WCHAR DeviceName[32];
+    UINT hAdapter;
+    LUID AdapterLuid;
+    UINT VidPnSourceId;
+};
+struct KmtWaitVblank {  // D3DKMT_WAITFORVERTICALBLANKEVENT
+    UINT hAdapter;
+    UINT hDevice;
+    UINT VidPnSourceId;
+};
+std::atomic<long long> g_kmt_vb{0};
+std::atomic<unsigned long long> g_kmt_count{0};
+std::atomic<bool> g_kmt_alive{false};
+}  // namespace
+bool kmt_vblank_start(void* hwnd) {
+    using OpenFn = LONG(WINAPI*)(KmtOpenAdapterGdi*);
+    using WaitFn = LONG(WINAPI*)(const KmtWaitVblank*);
+    HMODULE gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi || !hwnd) return false;
+    const auto open = reinterpret_cast<OpenFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromGdiDisplayName")));
+    const auto wait = reinterpret_cast<WaitFn>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTWaitForVerticalBlankEvent")));
+    if (!open || !wait) return false;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    KmtOpenAdapterGdi oa{};
+    std::memcpy(oa.DeviceName, mi.szDevice, sizeof oa.DeviceName);
+    if (open(&oa) != 0) return false;
+    KmtWaitVblank w{oa.hAdapter, 0, oa.VidPnSourceId};
+    g_kmt_alive = true;
+    std::thread([wait, w] {
+        set_thread_priority(Priority::kTimeCritical);
+        int fails = 0;
+        while (fails < 20) {
+            if (wait(&w) != 0) {
+                ++fails;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            fails = 0;
+            g_kmt_vb.store(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                           std::memory_order_relaxed);
+            g_kmt_count.fetch_add(1, std::memory_order_release);
+        }
+        g_kmt_alive = false;
+    }).detach();
+    return true;
+}
+bool kmt_vblank_latest(long long& vblank_ns, unsigned long long& count) {
+    count = g_kmt_count.load(std::memory_order_acquire);
+    vblank_ns = g_kmt_vb.load(std::memory_order_relaxed);
+    return g_kmt_alive.load() && count > 0;
 }
 std::string display_mode_text() {
     DEVMODEW dm{};

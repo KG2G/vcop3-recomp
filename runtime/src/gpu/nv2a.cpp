@@ -1024,6 +1024,7 @@ bool surface_resets() {
 }
 
 bool g_borderless_fs = false;  // the borderless "fullscreen" window is up (Windows)
+bool g_kmt = false;  // VC3_KMT_VBLANK: the lock is on the display's real vblanks (report_kmt_timing)
 
 void toggle_fullscreen() {
     if (!g_window) return;
@@ -1393,6 +1394,7 @@ void choose_pacing() {
     int mode = 0;
     if (g_present_blocks && !g_dwm_failed) {
         if (fullscreen) mode = fs_repeat || (!g_vulkan && gl_swap) ? 0 : 2;
+        else if (g_kmt) mode = 2;  // (the display's own vblanks as the clock; presents vsync'd)
         else if (g_vulkan ? !vk_fifo : !gl_swap) mode = 1;
     }
     if (mode == g_pacing) return;
@@ -1415,6 +1417,47 @@ void choose_pacing() {
 
 #ifdef _WIN32
 // Report the compositor's latest refresh to the vblank timer's lock (modes 1 and 2).
+// VC3_KMT_VBLANK=1 (testing): the lock on the display's real vblanks (platform::kmt_vblank_*) instead of the
+// compositor's clock. Each step's time per vblank, median of the last 120 (as for the compositor).
+void report_kmt_timing() {
+    long long vb = 0;
+    unsigned long long cnt = 0;
+    if (!platform::kmt_vblank_latest(vb, cnt)) {
+        if (g_vs_locked) {
+            g_vs_locked = false;
+            std::fprintf(stderr, "[present] display vblank clock stopped: game's own timer\n");
+        }
+        return;
+    }
+    static unsigned long long last_cnt = 0;
+    static long long last_vb = 0;
+    if (cnt == last_cnt) return;
+    const unsigned long long jump = cnt - last_cnt;
+    last_cnt = cnt;
+    static std::deque<double> steps;
+    if (last_vb && jump >= 1 && jump <= 8 && vb > last_vb) steps.push_back(double(vb - last_vb) / double(jump));
+    last_vb = vb;
+    while (steps.size() > 120) steps.pop_front();
+    if (steps.size() < 30 || g_refresh <= 0) return;
+    static std::vector<double> sorted;
+    sorted.assign(steps.begin(), steps.end());
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const double per_ms = sorted[sorted.size() / 2] / 1e6, expected = 1000.0 / g_refresh;
+    const bool ok = !g_lock_off && std::fabs(per_ms - expected) < (g_vs_locked ? 0.01 : 0.005) * expected;
+    if (ok && !g_vs_locked) {
+        g_vs_locked = true;
+        static int logged = 0;
+        if (logged++ < 30) std::fprintf(stderr, "[present] phase-locked to the display's vblanks (%.3f ms refresh)\n", per_ms);
+    } else if (!ok && g_vs_locked) {
+        g_vs_locked = false;
+        static int logged = 0;
+        if (logged++ < 30) std::fprintf(stderr, "[present] display vblank lock released (%.3f ms refresh)\n", per_ms);
+    }
+    if (ok && cnt % u64(std::max(1, g_vs_k)) == 0) {
+        g_vs_report_ns.store(vb, std::memory_order_relaxed);
+        g_vs_reports.fetch_add(1, std::memory_order_release);
+    }
+}
 void report_dwm_timing() {
     long long vb = 0, per = 0;
     unsigned long long cnt = 0;
@@ -1835,7 +1878,15 @@ bool present() {
             if (++n % 600 == 0) std::fflush(f);
         }
     }
-    if (g_dwm_lock) report_dwm_timing();
+    if (static bool tried = false; !tried && std::getenv("VC3_KMT_VBLANK")) {
+        tried = true;
+        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        g_kmt = platform::kmt_vblank_start(hwnd);
+        std::fprintf(stderr, "[present] display vblank clock (graphics kernel): %s\n", g_kmt ? "on" : "not available");
+        if (g_kmt) g_pacing = -1;  // (choose again: vsync'd presents)
+    }
+    if (g_kmt) report_kmt_timing();
+    else if (g_dwm_lock) report_dwm_timing();
 #ifdef VC3_HAVE_VULKAN
     if (g_vulkan) auto_lock_check(now);
 #endif
