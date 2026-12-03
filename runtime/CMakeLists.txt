@@ -33,6 +33,7 @@ add_library(vc3_runtime STATIC
   src/kernel/ps.cpp
   src/kernel/mm.cpp
   src/kernel/ke.cpp
+  src/kernel/clock_trace.cpp
   src/kernel/rtl.cpp
   src/kernel/misc.cpp
   src/kernel/io.cpp
