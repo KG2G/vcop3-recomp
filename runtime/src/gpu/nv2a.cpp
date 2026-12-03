@@ -1586,8 +1586,15 @@ void report_dwm_timing() {
         std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
         measured_ms = sorted[sorted.size() / 2] / 1e6;
     }
-    if (steps.size() >= 60 && std::fabs(measured_ms - reported_ms) > 0.2 * reported_ms)
-        switch_to_kmt("the compositor counts refreshes at another rate than it reports");
+    // A Steam Deck to a TV: its compositor counted two refreshes per real one, steadily (8.33 ms a count, 16.67 ms
+    // reported). That exact signature for ~5 s in a row: its clock is unreliable there (switch_to_kmt). (A desktop's
+    // measurement wandered past 20% now and then: not a reason to switch.)
+    {
+        static int halves = 0;
+        const double ratio = steps.size() >= 60 && reported_ms > 0 ? measured_ms / reported_ms : 1.0;
+        halves = ratio > 0.45 && ratio < 0.55 ? halves + 1 : 0;
+        if (halves >= 300) switch_to_kmt("the compositor counts two refreshes per display refresh");
+    }
     const double per_ms = std::fabs(measured_ms - reported_ms) <= 0.2 * reported_ms ? measured_ms : reported_ms;
     const double expected = 1000.0 / g_refresh;
     // Lock only to a compositor running at the display's rate (0.5%), and report every k-th refresh
