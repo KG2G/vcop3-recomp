@@ -137,6 +137,41 @@ bool dwm_timing(long long& vblank_ns, long long& period_ns, unsigned long long& 
     count = info.cRefresh;
     return true;
 }
+bool dwm_counters(DwmCounters& c) {
+    using Fn = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
+    static const Fn fn = [] {
+        HMODULE m = LoadLibraryW(L"dwmapi.dll");
+        return m ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, "DwmGetCompositionTimingInfo"))) : Fn(nullptr);
+    }();
+    if (!fn) return false;
+    DWM_TIMING_INFO info{};
+    info.cbSize = sizeof info;
+    if (FAILED(fn(nullptr, &info))) return false;
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    const long long steady =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    c.vblank_ns = steady - (long long)(double(now.QuadPart - (long long)info.qpcVBlank) * (1e9 / double(freq.QuadPart)));
+    c.refresh = info.cRefresh;
+    c.composed = info.cFrame;
+    c.late = info.cFramesLate;
+    c.dropped = info.cFramesDropped;
+    c.missed = info.cFramesMissed;
+    c.displayed = info.cFramesDisplayed;
+    return true;
+}
+std::string display_mode_text() {
+    DEVMODEW dm{};
+    dm.dmSize = sizeof dm;
+    if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm)) return {};
+    static const char* const rot[] = {"not rotated", "rotated 90 degrees", "rotated 180 degrees", "rotated 270 degrees"};
+    char b[128];
+    std::snprintf(b, sizeof b, "%lux%lu @ %lu Hz, %s", (unsigned long)dm.dmPelsWidth, (unsigned long)dm.dmPelsHeight,
+                  (unsigned long)dm.dmDisplayFrequency, (dm.dmFields & DM_DISPLAYORIENTATION) && dm.dmDisplayOrientation < 4
+                                                           ? rot[dm.dmDisplayOrientation] : "rotation unknown");
+    return b;
+}
 #endif
 
 double memory_mb() {

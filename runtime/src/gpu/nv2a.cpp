@@ -871,6 +871,9 @@ void update_display_mode() {
     std::fprintf(stderr, "[present] display %dx%d @ %.2f Hz: %s, %s presents\n", m ? m->w : 0, m ? m->h : 0, r,
                  g_vs_k ? "game timer phase-locked to vsync when presents keep pace" : "game on its own 60 Hz timer",
                  block ? "vsync-paced" : "non-blocking");
+#ifdef _WIN32
+    if (const std::string dm = platform::display_mode_text(); !dm.empty()) std::fprintf(stderr, "[present] Windows display mode: %s\n", dm.c_str());
+#endif
     if (!g_vs_k) g_vs_locked = false;
 }
 
@@ -1656,6 +1659,21 @@ bool present() {
                                      "worst %.1f ms; two within 8 ms (one barely seen) %llu times\n",
                              shown, late, worst, close);
 #endif
+#ifdef _WIN32
+            // What the desktop compositor counted meanwhile (refreshes, frames it composed, late/dropped/missed).
+            static platform::DwmCounters c0;
+            static bool have0 = false;
+            platform::DwmCounters c1;
+            if (platform::dwm_counters(c1)) {
+                if (have0)
+                    std::fprintf(stderr, "[present] compositor last minute: %llu refreshes, %llu frames composed, %llu late, "
+                                         "%llu dropped, %llu missed, %llu displayed\n",
+                                 c1.refresh - c0.refresh, c1.composed - c0.composed, c1.late - c0.late, c1.dropped - c0.dropped,
+                                 c1.missed - c0.missed, c1.displayed - c0.displayed);
+                c0 = c1;
+                have0 = true;
+            }
+#endif
             m_presents = m_new = m_skipped = m_missed = 0;
             m_worst_work = m_worst_gap = 0;
             m_t0 = now;
@@ -1794,6 +1812,26 @@ bool present() {
     last_upload_ms = std::chrono::duration<double, std::milli>(t_pr - t_up).count();
     last_present_ms = std::chrono::duration<double, std::milli>(last_done - t_pr).count();
 #ifdef _WIN32
+    // VC3_TRACE_FRAMES=1 (Windows, testing): every present to vc3.frames.csv beside the log -- when the game ticked,
+    // the present's start and return, and the compositor's counters at that moment (where the display side is
+    // otherwise invisible: AMD's Vulkan driver on Windows has no present-wait).
+    if (static const bool tf = std::getenv("VC3_TRACE_FRAMES") != nullptr; tf) {
+        static std::FILE* f = [] {
+            std::FILE* o = std::fopen("vc3.frames.csv", "w");
+            if (o) std::fprintf(o, "vblank,new_picture,tick_ns,present_start_ns,present_end_ns,dwm_vblank_ns,dwm_refresh,"
+                                   "dwm_composed,dwm_late,dwm_dropped,dwm_missed,dwm_displayed,locked\n");
+            return o;
+        }();
+        platform::DwmCounters c;
+        platform::dwm_counters(c);
+        if (f) {
+            std::fprintf(f, "%llu,%d,%lld,%lld,%lld,%lld,%llu,%llu,%llu,%llu,%llu,%llu,%d\n", (unsigned long long)seq, int(fresh),
+                         (long long)g_tick_ns.load(std::memory_order_relaxed), (long long)to_ns(t_pr), (long long)to_ns(last_done),
+                         c.vblank_ns, c.refresh, c.composed, c.late, c.dropped, c.missed, c.displayed, int(g_vs_locked.load()));
+            static int n = 0;
+            if (++n % 600 == 0) std::fflush(f);
+        }
+    }
     if (g_dwm_lock) report_dwm_timing();
 #ifdef VC3_HAVE_VULKAN
     if (g_vulkan) auto_lock_check(now);
