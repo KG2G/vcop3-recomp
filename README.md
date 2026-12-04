@@ -4,7 +4,7 @@ A static recompilation of **Virtua Cop 3** (Sega Chihiro arcade, 2003) to native
 with a small runtime that stands in for the Chihiro hardware: the Xbox kernel, the NV2A GPU
 (rendered with OpenGL 4.5 or Vulkan 1.3), the APU, the JVS I/O board and the media board.
 
-**No game data is included.** You need your own dump of the game, as a MAME set:
+**No game data is included.** Use a dump of the game you legally own, as a MAME set:
 
 | File | What it is | SHA-1 checked |
 |---|---|---|
