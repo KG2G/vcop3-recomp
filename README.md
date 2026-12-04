@@ -23,15 +23,12 @@ recompiled from.
 | **CPU** | x86-64 with SSE4.2 (Intel Core 2009+, AMD FX / Ryzen), 4 threads | 4 cores / 8 threads or better |
 | **GPU** | OpenGL 4.5 (e.g. NVIDIA GTX 600, AMD HD 7000, Intel HD 500 series or newer) | Vulkan 1.3 (e.g. NVIDIA GTX 900, AMD RX 400, Intel UHD 600 series or newer) |
 | **RAM** | 4 GB | 8 GB |
-| **Disk** | about 600 MB free, on NTFS, ext4, btrfs or similar | an SSD |
+| **Disk** | about 600 MB free, on any drive (exFAT / FAT32 USB drives and SD cards work too) | an SSD |
 
-- The Steam Deck runs it at full speed.
+- The Steam Deck runs it at full speed, on SteamOS and on Windows (also on a TV).
 - Higher **Resolution** settings (up to 8x) and **SMAA** need a faster graphics card; on older cards keep
   *Match display* (or 1x-2x) and SMAA off. Older cards whose drivers lack Vulkan 1.3 use OpenGL
   automatically; some (e.g. older AMD Radeons on Windows) may not reach a steady 60 fps.
-- The game's hard-disk images are stored as sparse files (16 GB in size, almost no space used):
-  exFAT and FAT32 drives can't do that, and FAT32 can't hold them at all, so install to an NTFS
-  (Windows) or ext4/btrfs (Linux) drive.
 - Input: mouse, keyboard and gamepads; lightguns that act as a mouse (e.g. Sinden, GUN4IR) and
   Wiimotes (with a sensor bar) can aim for each player separately.
 
@@ -54,15 +51,22 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 ### Launcher
 
 - **Settings**: renderer (OpenGL / Vulkan), 3D resolution (Match display or 1x-8x), aspect
-  ratio (4:3, 16:9, 16:10, 21:9) with the HUD at the screen edges and aiming / shooting across the
-  whole picture, anisotropic filtering, SMAA, shader cache (on, or off to keep nothing on disk at the cost of stutter),
-  display mode (fullscreen / windowed), window size, crosshair, its size and a custom crosshair image per player, Sinden lightgun border, vsync,
-  sound, free play, cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo fire, fast-forward while a key is held (Tab by default), a
-  starting weapon or all of them).
+  ratio (4:3, 16:9, 16:10, 21:9) with aiming / shooting across the whole picture and the HUD at the
+  screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, shader
+  cache (on, or off to keep nothing on disk at the cost of stutter), display mode (fullscreen / windowed),
+  window size, crosshair (on / off, size, a colour and an optional custom image per player), Sinden
+  lightgun border, vsync, sound and volume, free play, cheats (infinite ammo / lives / E.S. slow motion,
+  start at the final stage, turbo fire, fast-forward while a key is held (Tab by default), a starting
+  weapon or all of them).
+- **Weapon cheat**: with one weapon chosen, every player starts each mission with it (the handgun is the
+  second weapon; Change weapon switches) and gets it back whenever only the handgun is left. If you pick up
+  a different weapon in the game, Change weapon replaces it with your cheat weapon, full. With *All
+  weapons*, Change weapon steps through every weapon.
 - **Controls**: per player, the aim device (system mouse, a gamepad stick, keyboard / buttons, one
   specific mouse or lightgun read on its own, a Wiimote's IR pointer) and the inputs for trigger,
   reload, pedal, change weapon, start, coin and aim up / down / left / right (arrow keys and D-pad
-  by default; they also work alongside a gamepad stick); test / service; gamepad aim speed; controller API; recoil / lamp
+  by default; they also work alongside a gamepad stick); test / service; gamepad aim speed, stick dead zone and
+  response, mouse sensitivity; rumble; controller API; recoil / lamp
   outputs for MAMEHooker, QMamehook and similar tools (as MAME sends them, game name `vcop3`; see
   [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on
@@ -79,8 +83,8 @@ Default controls (player 1): mouse aims, left button fires, right button reloads
 or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` inserts a coin
 (player 2: `2` and `6`); F2 / F3 test / service; F11 or Alt+Enter toggles fullscreen.
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
-(volume, display mode, VSync, crosshair, widescreen aim and HUD -- changed live and saved) and Exit to
-desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
+(volume, display mode, VSync, crosshair and its size and colours, HUD in widescreen, haze effect, gamepad
+aim and rumble -- changed live and saved) and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
 TEST (F2) during play restarts into the game's test menu, as on the cabinet (SERVICE moves, TEST
 selects; EXIT restarts the game). Its settings (difficulty, lives, gun adjustment, bookkeeping) are
 kept like the cabinet's battery-backed memory, in `work/hdd` of the install folder.
