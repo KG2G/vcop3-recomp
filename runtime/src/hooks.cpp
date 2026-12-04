@@ -57,7 +57,7 @@ int cheat_setting(const char* env) {
     return e ? std::atoi(e) : 0;
 }
 
-// The weapon cheat (VC3_CHEAT_WEAPON = weapon type + 1: 2 G36C, 3 MP7, 4 M4 shotgun,
+// The weapon cheat (VC3_CHEAT_WEAPON = weapon type + 1; types: 2 G36C, 3 MP7, 4 M4 shotgun,
 // 5 M629 magnum, 9 SAM-92A missile launcher, 10 LMG249 (6: a 99-round handgun, not offered); 7 is
 // the handgun, 0, 1 and 8 unused; 99 = all weapons). Runs in the player's update (hook at
 // fn_0007ed30, the game's thread). Once the player has had only the handgun for a moment
@@ -70,6 +70,11 @@ int cheat_setting(const char* env) {
 // hand, full, through the game's queued weapon switch (+0x90 type, +0x91 magazine, +0x92
 // reserve, -1 = the weapon's own; flag 0x1000000; applied by the update at 0x7EEB5 with the
 // HUD's weapon change), nothing held besides. A hit takes it away; it comes back as above.
+// One weapon: a weapon picked up in the game goes in hand, the cheat's one onto the held stack
+// (+0x84 = 2) and Change weapon then swaps the pickup and the handgun (+0x8C, the other one).
+// While a pickup is held, Change weapon is ours instead: it gives the cheat's weapon back in
+// place of the pickup -- first the handgun alone (queued switch, nothing held), then the cheat's
+// weapon handed over as a pickup again (no wait), so the player ends as at the mission's start.
 constexpr int kWeaponDelay = 30;  // frames with only the handgun first
 constexpr int8_t kCycle[] = {kHandgun, 2, 3, 4, 5, 10, 9};
 void weapon_cheat(Cpu& c) {
@@ -79,6 +84,24 @@ void weapon_cheat(Cpu& c) {
     if (w < kWeaponBlock || (w - kWeaponBlock) % kWeaponStride || (w - kWeaponBlock) / kWeaponStride > 1) return;
     const int p = int((w - kWeaponBlock) / kWeaponStride);
     const uint32_t flags = rd<uint32_t>(w + 0x04);
+    static const bool trace = std::getenv("VC3_TRACE_WEAPON") != nullptr;
+    if (trace) {  // dev: the weapon slots whenever they change; VC3_DEV_PICKUP=type hands P1 that pickup
+        static std::string last[2];
+        char b[256];
+        std::snprintf(b, sizeof b, "cur %d/%d/%d other %d/%d/%d held %d (%d/%d/%d) pend %d/%d/%d pick %d flags %08x chg %d",
+                      rd<int8_t>(w + 0x58), rd<uint8_t>(w + 0x5A), rd<uint16_t>(w + 0x5C), rd<int8_t>(w + 0x8C),
+                      rd<uint8_t>(w + 0x8D), rd<uint16_t>(w + 0x8E), rd<int32_t>(w + 0x84), rd<int8_t>(w + 0x64),
+                      rd<uint8_t>(w + 0x65), rd<uint16_t>(w + 0x66), rd<int8_t>(w + 0x90), rd<int8_t>(w + 0x91),
+                      rd<int16_t>(w + 0x92), rd<int8_t>(w + 0x94), flags, int(io::state().gun[p].change));
+        if (last[p] != b) last[p] = b, std::fprintf(stderr, "[weapon] %.2f P%d %s\n", log::uptime(), p + 1, b);
+        static int n = 0;
+        static const int dev_pick = cheat_setting("VC3_DEV_PICKUP");
+        if (p == 0 && dev_pick && rd<int8_t>(w + 0x58) == int8_t(weapon - 1) && ++n == 600) {
+            wr<int8_t>(w + 0x94, int8_t(dev_pick));
+            wr<uint32_t>(w + 0x04, flags | 0x4000000u);
+            std::fprintf(stderr, "[weapon] dev pickup %d\n", dev_pick);
+        }
+    }
     auto switch_to = [&](int8_t type) {
         wr<int32_t>(w + 0x84, 0);  // nothing held besides
         wr<int8_t>(w + 0x90, type);
@@ -87,15 +110,31 @@ void weapon_cheat(Cpu& c) {
         wr<uint32_t>(w + 0x04, rd<uint32_t>(w + 0x04) | 0x1000000u);
     };
     static int sel[2] = {1, 1};  // all weapons: index in kCycle of the chosen one (G36C first)
-    static bool was_down[2] = {false, false};
+    static bool was_down[2] = {false, false}, taken[2] = {false, false}, restore[2] = {false, false};
+    const bool down = io::state().gun[p].change, pressed = down && !was_down[p];
+    was_down[p] = down;
+    const bool in_game = player_in_game(p);
     if (weapon == 99) {
-        const bool down = io::state().gun[p].change;
-        if (down && !was_down[p] && player_in_game(p) && !(flags & 0x1000000u)) {
+        io::set_change_taken(p, true);
+        if (pressed && in_game && !(flags & 0x1000000u)) {
             sel[p] = (sel[p] + 1) % int(sizeof kCycle);
             switch_to(kCycle[sel[p]]);
         }
-        was_down[p] = down;
-        if (!player_in_game(p)) sel[p] = 1;
+        if (!in_game) sel[p] = 1;
+    } else {
+        const int8_t mine = int8_t(weapon - 1);
+        const auto picked = [&](int8_t t) { return t != kHandgun && t != mine && t >= 0 && t <= 10; };
+        // (the other one counts only while something is held: a hit leaves it stale)
+        const bool pickup = in_game && (picked(rd<int8_t>(w + 0x58)) ||
+                                        (rd<int32_t>(w + 0x84) > 0 && picked(rd<int8_t>(w + 0x8C))));
+        if (pickup && pressed && !restore[p] && !(flags & 0x5000000u)) {
+            restore[p] = true;
+            switch_to(kHandgun);
+        }
+        if (!in_game) restore[p] = false;
+        // Taken while a pickup is held or the swap runs, and until the button is let go.
+        taken[p] = in_game && (pickup || restore[p] || (taken[p] && down));
+        io::set_change_taken(p, taken[p]);
     }
     static int handgun_only[2] = {0, 0};
     // Only the handgun: it's the current weapon, none is held (+0x84 counts those; a hit's
@@ -103,8 +142,9 @@ void weapon_cheat(Cpu& c) {
     const bool alone = player_in_game(p) && rd<int8_t>(w + 0x58) == kHandgun && rd<int32_t>(w + 0x84) == 0 &&
                        !(flags & 0x5000000u);
     handgun_only[p] = alone ? handgun_only[p] + 1 : 0;
-    if (handgun_only[p] < kWeaponDelay) return;
+    if (handgun_only[p] < (restore[p] ? 1 : kWeaponDelay)) return;
     handgun_only[p] = 0;
+    restore[p] = false;
     if (weapon == 99) {
         if (kCycle[sel[p]] != kHandgun) switch_to(kCycle[sel[p]]);  // the chosen one back
         return;

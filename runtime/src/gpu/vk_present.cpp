@@ -304,6 +304,14 @@ bool build_swapchain() {
             for (VkPresentModeKHR m : modes)
                 if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) g_mode = m;
     }
+    // VC3_VK_MODE=fifo|mailbox|immediate (testing): this present mode for the non-waiting pacing, if the driver has it.
+    if (const char* e = std::getenv("VC3_VK_MODE"); e && !g_block) {
+        const VkPresentModeKHR want = !std::strcmp(e, "fifo")      ? VK_PRESENT_MODE_FIFO_KHR
+                                      : !std::strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
+                                                                   : VK_PRESENT_MODE_IMMEDIATE_KHR;
+        for (VkPresentModeKHR m : modes)
+            if (m == want) g_mode = m;
+    }
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = c.surface;
     ci.minImageCount = std::max(caps.minImageCount, 3u);
@@ -316,7 +324,9 @@ bool build_swapchain() {
     // four, so a moment of heavy GPU work (8x + SMAA in a cutscene) doesn't use up every image -- a present
     // then blocked for two refreshes (33-38 ms) and a picture was skipped: a visible hitch (issue #21).
     // Mailbox replaces queued pictures by newer ones, so the extra image adds no delay.
-    if (g_mode == VK_PRESENT_MODE_MAILBOX_KHR) ci.minImageCount = std::max(caps.minImageCount, 4u);
+    // Six: with four, presents on some NVIDIA systems still blocked 26-46 ms now and then (a skipped picture each);
+    // six was the smoothest in testing (3, 4 and 6 images compared; immediate tears, FIFO skipped far more).
+    if (g_mode == VK_PRESENT_MODE_MAILBOX_KHR) ci.minImageCount = std::max(caps.minImageCount, 6u);
 #endif
     // VC3_VK_IMAGES=N (testing): this many swapchain images instead.
     if (const char* e = std::getenv("VC3_VK_IMAGES"); e && std::atoi(e) >= 2) ci.minImageCount = std::max(caps.minImageCount, uint32_t(std::atoi(e)));

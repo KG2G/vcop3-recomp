@@ -3,6 +3,7 @@
 #include "io/input.h"
 #ifdef VC3_HAVE_VULKAN
 #include "gpu/vk_present.h"
+#include "gpu/gl_device.h"
 #endif
 #include "nv2a.h"
 
@@ -1389,7 +1390,7 @@ void select_picture(u32 start) {
     }
     if (start && start + 640 * 480 * 4 <= mem::kRamSize) {
         std::lock_guard lk(pgraph::glb::ram_write_mutex());
-        glTextureSubImage2D(g_ram_tex, 0, 0, 0, 640, 480, GL_BGRA, GL_UNSIGNED_BYTE, host_ptr(start));
+        dev::gl::tex_sub_image_bgra(g_ram_tex, 0, 0, 0, 0, 640, 480, 0, host_ptr(start));
     }
     ++g_pics_ram;
     g_src_tex = g_ram_tex;
@@ -1526,7 +1527,7 @@ void draw_picture() {
             tex_version[sl] = 0;
         }
         if (tex_version[sl] != im.version) {
-            glTextureSubImage2D(tex[sl], 0, 0, 0, im.w, im.h, GL_BGRA, GL_UNSIGNED_BYTE, im.px);  // 0xAARRGGBB in memory = B,G,R,A
+            dev::gl::tex_sub_image_bgra(tex[sl], 0, 0, 0, 0, im.w, im.h, 0, im.px);  // 0xAARRGGBB in memory = B,G,R,A
             tex_version[sl] = im.version;
         }
         glNamedFramebufferTexture(g_read_fbo, GL_COLOR_ATTACHMENT0, tex[sl], 0);

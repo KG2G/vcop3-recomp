@@ -4,6 +4,10 @@
 *.zip
 *.7z
 *.xbe
+*.iso
+*.gdi
+*.cue
+*.img
 /work/
 
 # Build / generated output
@@ -17,3 +21,5 @@ __pycache__/
 vc3.log
 vc3.prev.log
 vc3.crash.log
+vc3.pictures.csv
+vc3.frames.csv

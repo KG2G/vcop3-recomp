@@ -54,16 +54,18 @@ struct Waiter {
     int64_t granted_at = 0;  // steady-clock ns (handoff timing for the log)
     int64_t queued_at = std::chrono::steady_clock::now().time_since_epoch().count();  // (anti-starvation)
     bool boost = false;      // granted because it starved: runs at kBoostPriority for one slice
+    int floor = INT_MIN;     // still within such a slice (handed the lock to a higher thread meanwhile): at least this
 #ifdef _WIN32
     void* wake = t_wake;
 #else
     std::condition_variable* wake = &t_wake;
 #endif
-    int priority() const { return source ? source->load(std::memory_order_relaxed) : fixed; }
+    int priority() const { return std::max(source ? source->load(std::memory_order_relaxed) : fixed, floor); }
 };
 
 std::mutex g_m;
 bool g_owned = false;
+bool g_owner_boosted = false;  // the owner runs on an anti-starvation boost (g_m)
 int g_owner_priority = 0;
 int64_t g_seq = 0, g_front_seq = 0;
 std::vector<Waiter*> g_waiters;
@@ -167,6 +169,7 @@ static void acquire_raw(bool front = false) {
     std::unique_lock lk(g_m);
     if (!g_owned && g_waiters.empty()) {
         g_owned = true;
+        g_owner_boosted = false;
         g_owner_priority = prio;
         t_acquired = std::chrono::steady_clock::now();
         g_owner_since.store(t_acquired.time_since_epoch().count(), std::memory_order_relaxed);
@@ -176,11 +179,17 @@ static void acquire_raw(bool front = false) {
     // back to the front of its priority's queue; one whose time slice ran out (or
     // that just became ready) goes to the back.
     Waiter w{g_fifo ? nullptr : t_priority, prio, front ? --g_front_seq : g_seq++};
+    // A boosted thread that gave way (to an interrupt or a priority-15 thread) keeps its boost while it waits:
+    // otherwise every interrupt ended its slice and a starved thread (the Sofdec movie decoder at mission
+    // select) never got enough turns.
+    if (!g_fifo && t_boost_until && now_ns() < t_boost_until) w.floor = kBoostPriority;
     g_waiters.push_back(&w);
     update_best();
     // A higher-priority thread became ready: ask the running one to yield at its next
     // back-edge instead of waiting for the time slice to end.
-    if (g_owned && prio > g_owner_priority) g_yield_request.store(true, std::memory_order_relaxed);
+    // (A boosted owner also gives way to a real priority-15 thread: the boost doesn't outrank those.)
+    if (g_owned && (prio > g_owner_priority || (g_owner_boosted && prio >= kBoostPriority)))
+        g_yield_request.store(true, std::memory_order_relaxed);
 #ifdef _WIN32
     lk.unlock();
     // A handoff that comes within a few microseconds needs no OS wake-up at all.
@@ -194,8 +203,8 @@ static void acquire_raw(bool front = false) {
         t_boost_until = now_ns() + kBoostNs;
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 20)
-            std::fprintf(stderr, "[sched] a thread (priority %d) waited %.0f ms for its turn: given one (anti-starvation)\n", prio,
-                         double(w.granted_at - w.queued_at) / 1e6);
+            std::fprintf(stderr, "[sched] a thread (priority %d) waited %.0f ms for its turn: given one (anti-starvation)\n",
+                         w.priority(), double(w.granted_at - w.queued_at) / 1e6);
     }
     {
         const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -255,9 +264,13 @@ void gil_release() {
                 const int pa = g_fifo ? 0 : a->priority(), pb = g_fifo ? 0 : b->priority();
                 if (pa > pb || (pa == pb && a->seq < b->seq)) best = i;
             }
-            // Anti-starvation: the longest waiter, once it has waited kStarveNs, goes first (boosted).
+            // Anti-starvation: the longest waiter, once it has waited kStarveNs, goes first (boosted) -- but never
+            // ahead of a thread at the boost priority or above (the XDK USB driver's threads, 15): NT's boost
+            // doesn't outrank them either. After the start-up shader hold every thread is ready at once, and
+            // oldest-first turns of 20 ms each kept the USB threads waiting 100-190 ms; the driver's transfers
+            // then timed out and its clean-up walked a freed descriptor (Windows boot crash in fn_001ac5a4).
             bool boost = false;
-            if (starving()) {
+            if (starving() && (g_fifo ? 0 : g_waiters[best]->priority()) < kBoostPriority) {
                 size_t oldest = 0;
                 for (size_t i = 1; i < g_waiters.size(); ++i)
                     if (g_waiters[i]->queued_at < g_waiters[oldest]->queued_at) oldest = i;
@@ -273,6 +286,7 @@ void gil_release() {
             const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
             g_owner_since.store(now, std::memory_order_relaxed);
             g_owned = true;
+            g_owner_boosted = boost;
             g_owner_priority = g_fifo ? 0 : boost ? std::max(w->priority(), kBoostPriority) : w->priority();
             w->granted_at = now;
 #ifdef _WIN32

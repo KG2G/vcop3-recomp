@@ -110,6 +110,9 @@ static const bool g_aim_init = [] {
 static unsigned g_turbo_polls[2] = {0, 0};
 static std::atomic<bool> g_single_shot[2] = {false, false};
 void set_single_shot_weapon(int p, bool single) { g_single_shot[p & 1] = single; }
+static std::atomic<bool> g_change_taken[2] = {false, false};
+void set_change_taken(int p, bool taken) { g_change_taken[p & 1] = taken; }
+bool change_taken(int p) { return g_change_taken[p & 1]; }
 static bool turbo_on() {
     static const bool on = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) != 0;
     return on;

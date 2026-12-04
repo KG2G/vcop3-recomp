@@ -128,7 +128,8 @@ const std::vector<Option> kOptions = {
      {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}}, "0"},
     {"cheat_weapon", "VC3_CHEAT_WEAPON", "Cheats", "Weapon",
      "Every player starts each mission with this weapon (the handgun stays as the second one; "
-     "Change weapon switches). Given again whenever the player is back to the handgun alone. All "
+     "Change weapon switches). Given again whenever the player is back to the handgun alone; after "
+     "picking up a different weapon, Change weapon gives this one back in its place. All "
      "weapons: Change weapon steps through every weapon (handgun, G36C, MP7, M4, M629, LMG249, SAM-92A).",
      // value = the game's weapon type + 1 (hooks.cpp)
      {{"0", "Off"}, {"3", "G36C assault rifle"}, {"4", "MP7 machine gun"}, {"5", "M4 shotgun"},

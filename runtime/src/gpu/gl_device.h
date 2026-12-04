@@ -16,6 +16,15 @@ void set_share(void* egl_display, void* egl_config, void* egl_context);
 bool shared();
 // Creates an EGL context current on the calling thread (shared with the window's if set).
 bool create_context();
+// BGRA pixel transfers (issue #29: on AMD's legacy Windows driver red and blue came out swapped). The first call
+// (needs a current context) uploads and reads back a few known pixels, BGRA against RGBA; where the driver gets
+// BGRA wrong, these convert on the CPU and use RGBA instead. VC3_GL_BGRA_SWAP=up,read forces it (testing).
+// Upload BGRA8 pixels (rows of exactly w) into an RGBA8 texture; depth > 0: a 3D/cube/array sub-image at z.
+void tex_sub_image_bgra(unsigned tex, int level, int x, int y, int z, int w, int h, int depth, const void* px);
+// Read level 0 as BGRA8 into dst, or into the bound pixel-pack buffer at offset 0 when dst is null.
+void get_tex_image_bgra(unsigned tex, int bytes, void* dst);
+bool bgra_read_swapped();  // a pack-buffer read (dst null) then needs swap_rb on the CPU copy
+void swap_rb(void* px, size_t bytes);
 }  // namespace gl
 
 // Every generated program's GLSL is kept (work/shadercache/v4/sources/, any driver and

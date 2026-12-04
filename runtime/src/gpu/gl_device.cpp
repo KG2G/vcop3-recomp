@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -59,6 +60,89 @@ void copy_from_mapped(void* dst, const void* src, size_t n) {
     std::memcpy(dst, src, n);
 }
 }  // namespace
+
+namespace vc3::gpu::dev::gl {
+namespace {
+struct BgraCheck { bool up = false, read = false; };
+const BgraCheck& bgra_check() {
+    static BgraCheck r;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // Four pixels with distinct channels. RGBA transfers are the reference (every driver gets those right);
+        // a BGRA upload read back as RGBA, and an RGBA upload read back as BGRA, must give the same pixels.
+        const uint8_t rgba[16] = {0x31, 0x22, 0x13, 0x44, 0x35, 0x26, 0x17, 0x48, 0x39, 0x2A, 0x1B, 0x4C, 0x3D, 0x2E, 0x1F, 0x50};
+        uint8_t bgra[16];
+        for (int i = 0; i < 16; i += 4) bgra[i] = rgba[i + 2], bgra[i + 1] = rgba[i + 1], bgra[i + 2] = rgba[i], bgra[i + 3] = rgba[i + 3];
+        GLint pack = 0, unpack = 0;
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        GLuint t = 0;
+        glCreateTextures(GL_TEXTURE_2D, 1, &t);
+        glTextureStorage2D(t, 1, GL_RGBA8, 4, 1);
+        uint8_t out[16];
+        auto put = [&](GLenum f, const uint8_t* px) { glTextureSubImage2D(t, 0, 0, 0, 4, 1, f, GL_UNSIGNED_BYTE, px); };
+        auto get = [&](GLenum f) { std::memset(out, 0, 16); glGetTextureImage(t, 0, f, GL_UNSIGNED_BYTE, 16, out); };
+        put(GL_RGBA, rgba);
+        get(GL_RGBA);
+        const bool reference = !std::memcmp(out, rgba, 16);
+        put(GL_BGRA, bgra);
+        get(GL_RGBA);
+        const bool up_ok = !std::memcmp(out, rgba, 16), up_swapped = !std::memcmp(out, bgra, 16);
+        put(GL_RGBA, rgba);
+        get(GL_BGRA);
+        const bool read_ok = !std::memcmp(out, bgra, 16), read_swapped = !std::memcmp(out, rgba, 16);
+        glDeleteTextures(1, &t);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, GLuint(pack));
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, GLuint(unpack));
+        if (reference) {
+            r.up = up_swapped;
+            r.read = read_swapped;
+        }
+        if (const char* e = std::getenv("VC3_GL_BGRA_SWAP")) {  // (testing: the conversion path on any driver)
+            if (std::strstr(e, "up")) r.up = true;
+            if (std::strstr(e, "read")) r.read = true;
+        }
+        if (!reference || (!up_ok && !up_swapped) || (!read_ok && !read_swapped))
+            std::fprintf(stderr, "[gl] BGRA self-test inconclusive (reference %d, upload %d/%d, read-back %d/%d): left as is\n",
+                         int(reference), int(up_ok), int(up_swapped), int(read_ok), int(read_swapped));
+        else if (r.up || r.read)
+            std::fprintf(stderr, "[gl] BGRA %s swap red and blue on this driver: converted on the CPU\n",
+                         r.up && r.read ? "uploads and read-backs" : r.up ? "uploads" : "read-backs");
+        else
+            std::fprintf(stderr, "[gl] BGRA self-test: fine\n");
+    });
+    return r;
+}
+thread_local std::vector<uint8_t> t_conv;
+}  // namespace
+
+void swap_rb(void* px, size_t bytes) {
+    auto* p = static_cast<uint8_t*>(px);
+    for (size_t i = 0; i + 4 <= bytes; i += 4) std::swap(p[i], p[i + 2]);
+}
+bool bgra_read_swapped() { return bgra_check().read; }
+
+void tex_sub_image_bgra(unsigned tex, int level, int x, int y, int z, int w, int h, int depth, const void* px) {
+    GLenum f = GL_BGRA;
+    if (bgra_check().up && px) {
+        const size_t n = size_t(w) * size_t(h) * size_t(std::max(depth, 1)) * 4;
+        t_conv.assign(static_cast<const uint8_t*>(px), static_cast<const uint8_t*>(px) + n);
+        swap_rb(t_conv.data(), n);
+        px = t_conv.data();
+        f = GL_RGBA;
+    }
+    if (depth > 0) glTextureSubImage3D(tex, level, x, y, z, w, h, depth, f, GL_UNSIGNED_BYTE, px);
+    else glTextureSubImage2D(tex, level, x, y, w, h, f, GL_UNSIGNED_BYTE, px);
+}
+
+void get_tex_image_bgra(unsigned tex, int bytes, void* dst) {
+    const bool sw = bgra_check().read;
+    glGetTextureImage(tex, 0, sw ? GL_RGBA : GL_BGRA, GL_UNSIGNED_BYTE, bytes, dst);
+    if (sw && dst) swap_rb(dst, size_t(bytes));
+}
+}  // namespace vc3::gpu::dev::gl
 
 namespace vc3::gpu::dev {
 
@@ -489,6 +573,7 @@ public:
             }
             std::fprintf(stderr, "[gl] new shaders compile %s\n", g_async ? "in the background" : "immediately");
         }
+        gl::bgra_read_swapped();  // the BGRA self-test runs now (logged)
         glCreateVertexArrays(1, &vao_);
         // VC3_GL_UPLOAD=map / copy: that upload method from the start, no measuring (default: map, measured).
         if (const char* u = std::getenv("VC3_GL_UPLOAD")) {
@@ -647,10 +732,8 @@ public:
         if (cf) {
             if (in.cube) glCompressedTextureSubImage3D(t.id, level, x, y, face, w, h, 1, cf, GLsizei(bytes), data);
             else glCompressedTextureSubImage2D(t.id, level, x, y, w, h, cf, GLsizei(bytes), data);
-        } else if (in.cube) {
-            glTextureSubImage3D(t.id, level, x, y, face, w, h, 1, GL_BGRA, GL_UNSIGNED_BYTE, data);
         } else {
-            glTextureSubImage2D(t.id, level, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, data);
+            gl::tex_sub_image_bgra(t.id, level, x, y, face, w, h, in.cube ? 1 : 0, data);
         }
     }
     void copy(Tex src, Tex dst, int w, int h) override {
@@ -667,7 +750,7 @@ public:
 
     // ---- read-back
     void read(Tex t, int w, int h, void* dst) override {
-        glGetTextureImage(t.id, 0, GL_BGRA, GL_UNSIGNED_BYTE, GLsizei(size_t(w) * size_t(h) * 4), dst);
+        gl::get_tex_image_bgra(t.id, int(size_t(w) * size_t(h) * 4), dst);
     }
     u32 read_start(Tex t, int w, int h) override {
         const size_t bytes = size_t(w) * size_t(h) * 4;
@@ -690,7 +773,7 @@ public:
         }
         Read& r = reads_[id - 1];
         glBindBuffer(GL_PIXEL_PACK_BUFFER, r.pbo);
-        glGetTextureImage(t.id, 0, GL_BGRA, GL_UNSIGNED_BYTE, GLsizei(bytes), nullptr);
+        gl::get_tex_image_bgra(t.id, int(bytes), nullptr);  // (a swapping driver: swap_rb in read_poll)
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         r.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         glFlush();
@@ -708,7 +791,7 @@ public:
             // caller reads them in the game's swizzled order, and AMD's legacy Windows driver maps read-back buffers
             // into memory that is very slow to read that way -- converting one 640x480 picture took ~15 ms a frame
             // there (~0.3 ms elsewhere; the game ran at ~50 fps, issue #20). VC3_GL_READ_MAPPED=1: the old way.
-            static const bool mapped = std::getenv("VC3_GL_READ_MAPPED") != nullptr;
+            static const bool mapped = std::getenv("VC3_GL_READ_MAPPED") != nullptr && !gl::bgra_read_swapped();
             void* m = glMapNamedBufferRange(r.pbo, 0, GLsizeiptr(r.size), GL_MAP_READ_BIT);
             if (!m) return nullptr;
             if (mapped) {
@@ -717,6 +800,7 @@ public:
                 r.cpu.resize(r.size);
                 copy_from_mapped(r.cpu.data(), m, r.size);
                 glUnmapNamedBuffer(r.pbo);
+                if (gl::bgra_read_swapped()) gl::swap_rb(r.cpu.data(), r.size);
                 r.map = r.cpu.data();
             }
         }
