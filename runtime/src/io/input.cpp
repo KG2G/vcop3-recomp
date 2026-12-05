@@ -1,6 +1,8 @@
 #include "io/input.h"
 
 #include <algorithm>
+#include <chrono>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -397,6 +399,28 @@ RawState* win_state_for(HANDLE h) {
 void win_mouse(HANDLE h, const RAWMOUSE& m) {
     RawState* st = win_state_for(h);
     if (!st) return;
+    // For bug reports (issue #31, a lightgun that "doesn't work"): what a player's device sends -- its first few
+    // packets, then a count once a minute -- so a log shows absolute or relative coordinates and button changes.
+    {
+        static std::map<HANDLE, int> logged;
+        static std::map<HANDLE, std::array<unsigned long, 3>> counts;  // moves, button changes, absolute packets
+        static auto last = std::chrono::steady_clock::now();
+        auto& c = counts[h];
+        if (m.lLastX || m.lLastY) ++c[0];
+        if (m.usButtonFlags & 0x03FF) ++c[1];
+        if (m.usFlags & MOUSE_MOVE_ABSOLUTE) ++c[2];
+        if (int& n = logged[h]; n < 6) {
+            ++n;
+            std::fprintf(stderr, "[input] raw packet from a player's device: flags %#x (%s) x %ld y %ld buttons %#x\n", unsigned(m.usFlags),
+                         (m.usFlags & MOUSE_MOVE_ABSOLUTE) ? "absolute" : "relative", m.lLastX, m.lLastY, unsigned(m.usButtonFlags));
+        }
+        if (std::chrono::steady_clock::now() - last > std::chrono::seconds(60)) {
+            last = std::chrono::steady_clock::now();
+            for (auto& [dev, k] : counts)
+                std::fprintf(stderr, "[input] raw device last minute: %lu moves (%lu absolute packets), %lu button changes\n", k[0], k[2], k[1]);
+            counts.clear();
+        }
+    }
     if (m.usFlags & MOUSE_MOVE_ABSOLUTE) {  // lightguns, tablets: a place on the screen
         const bool virt = m.usFlags & MOUSE_VIRTUAL_DESKTOP;
         const int ox = virt ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0, oy = virt ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0;
@@ -645,7 +669,7 @@ struct Player {
 Player g_p[2];
 float g_mouse_sens[2] = {1.0f, 1.0f};  // mouse sensitivity (main thread: update() sets, handle_event() reads)
 std::vector<SDL_Gamepad*> g_pads;  // connection order
-std::vector<SDL_Keycode> g_keys_down;
+std::vector<SDL_Scancode> g_keys_down;  // keys held, by place (see parse)
 std::vector<Input> g_test_bind, g_service_bind, g_ff_bind;  // cabinet buttons (keys; gamepad 1)
 std::vector<Input> g_pause_bind;                 // the pause menu (keys; any gamepad)
 Uint64 g_last_tick = 0;
@@ -686,8 +710,13 @@ std::vector<Input> parse(const std::string& s) {
         if (c == std::string::npos) continue;
         const std::string kind = tok.substr(0, c), name = tok.substr(c + 1);
         if (kind == "key") {
-            const SDL_Keycode k = SDL_GetKeyFromName(name.c_str());
-            if (k != SDLK_UNKNOWN) out.push_back({Input::kKey, int(k)});
+            // Keys are matched by their place on the keyboard (scancode), not by the character the layout gives them:
+            // on AZERTY the number row types & é " ' ( ..., so "key:5" (and even "key:(") never matched a press there
+            // (issue #30). The stored name is the key's character in this layout; it becomes the key that types it.
+            SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+            if (const SDL_Keycode k = SDL_GetKeyFromName(name.c_str()); k != SDLK_UNKNOWN) sc = SDL_GetScancodeFromKey(k, nullptr);
+            if (sc == SDL_SCANCODE_UNKNOWN) sc = SDL_GetScancodeFromName(name.c_str());  // (a place's own name)
+            if (sc != SDL_SCANCODE_UNKNOWN) out.push_back({Input::kKey, int(sc)});
         } else if (kind == "mouse") {
             if (const int b = mouse_bit(name); b >= 0) out.push_back({Input::kMouse, b});
         } else if (kind == "pad") {
@@ -703,7 +732,7 @@ SDL_Gamepad* player_pad(const Player& p) {
 
 bool held(const Player& p, const Input& in) {
     switch (in.kind) {
-        case Input::kKey: return std::find(g_keys_down.begin(), g_keys_down.end(), SDL_Keycode(in.code)) != g_keys_down.end();
+        case Input::kKey: return std::find(g_keys_down.begin(), g_keys_down.end(), SDL_Scancode(in.code)) != g_keys_down.end();
         case Input::kMouse: {
             const unsigned b = p.raw ? p.raw->buttons.load() : p.mouse_buttons;
             return (b >> in.code) & 1;
@@ -833,8 +862,8 @@ void handle_event(const SDL_Event& e) {
         }
         case SDL_EVENT_KEY_DOWN:
             if (e.key.repeat) break;
-            if (std::find(g_keys_down.begin(), g_keys_down.end(), e.key.key) == g_keys_down.end()) g_keys_down.push_back(e.key.key);
-            count_press(Input::kKey, int(e.key.key), e.key.timestamp);
+            if (std::find(g_keys_down.begin(), g_keys_down.end(), e.key.scancode) == g_keys_down.end()) g_keys_down.push_back(e.key.scancode);
+            count_press(Input::kKey, int(e.key.scancode), e.key.timestamp);
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             count_press(Input::kPad, int(e.gbutton.button), e.gbutton.timestamp, e.gbutton.which);
@@ -850,7 +879,7 @@ void handle_event(const SDL_Event& e) {
             }
             break;
         case SDL_EVENT_KEY_UP:
-            std::erase(g_keys_down, e.key.key);
+            std::erase(g_keys_down, e.key.scancode);
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             if (std::any_of(g_pads.begin(), g_pads.end(), [&](SDL_Gamepad* g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
@@ -1054,7 +1083,7 @@ void update() {
 
 bool is_pause_event(const SDL_Event& e) {
     for (const Input& in : g_pause_bind) {
-        if (in.kind == Input::kKey && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && int(e.key.key) == in.code) return true;
+        if (in.kind == Input::kKey && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && int(e.key.scancode) == in.code) return true;
         if (in.kind == Input::kPad && in.code < 100 && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && int(e.gbutton.button) == in.code)
             return true;
     }

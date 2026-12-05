@@ -305,6 +305,7 @@ int main(int argc, char** argv) {
                 SDL_Event k{};
                 k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
                 k.key.key = key;
+                k.key.scancode = SDL_GetScancodeFromKey(key, nullptr);  // (bindings match the key's place)
                 k.key.down = down;
                 SDL_PushEvent(&k);
             };

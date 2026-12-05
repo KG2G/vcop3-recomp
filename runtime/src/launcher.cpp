@@ -10,6 +10,7 @@
 #include <imgui_impl_sdlrenderer3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <mutex>
 #include <cstdio>
@@ -167,7 +168,7 @@ void controls_page(float label_w) {
         for (const auto& d : devices)
             if (d.id == aim) aim_label = d.label;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Aim with");
+        ImGui::TextUnformatted("Aiming device");
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##aim", aim_label.c_str())) {
@@ -323,18 +324,18 @@ void crosshair_image_rows(SDL_Window* win, float label_w) {
         ImGui::Text("Crosshair image P%d", p + 1);
         const char* help = "An image (PNG, BMP, TGA, JPG or GIF) drawn as this player's crosshair, centred on the aim. "
                            "One larger than the crosshair size is scaled down to fit (Crosshair size sets how big); a "
-                           "smaller one is drawn pixel for pixel. Transparent parts stay see-through. Default: the built-in "
-                           "crosshair (red for player 1, blue for player 2).";
+                           "smaller one is drawn pixel for pixel. Transparent parts stay see-through. Default: the standard "
+                           "crosshair (in this player's crosshair colour).";
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", help);
         ImGui::SameLine(label_w);
         const float bw = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
         const float cw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
-        std::string shown = "Built-in";
+        std::string shown = "Default";
         if (!cur.empty()) {
             shown = std::filesystem::path(cur).filename().string();
             int w = 0, h = 0;
             shown += vc3::gpu::crosshair::probe(cur.c_str(), w, h) ? " (" + std::to_string(w) + "x" + std::to_string(h) + ")"
-                                                         : " (can't be read: built-in is used)";
+                                                         : " (can't be read: the default is used)";
         }
         ImGui::BeginDisabled(locked);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - cw - 2 * ImGui::GetStyle().ItemSpacing.x);
@@ -352,6 +353,27 @@ void crosshair_image_rows(SDL_Window* win, float label_w) {
         ImGui::EndDisabled();
         ImGui::PopID();
     }
+}
+// The Resolution choices with the size the 3D scene is rendered at, for the current Aspect ratio setting (as the
+// renderer works it out, gl_backend.cpp configure: height 480 x the multiple, width = height x the aspect ratio,
+// rounded to even; Match display picks the multiple nearest the screen's height). E.g. "3x (2560x1440)".
+std::string resolution_label(const char* value, const char* plain) {
+    const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    const int dw = m ? m->w : 0, dh = m ? m->h : 0;
+    const std::string ws = settings::get("widescreen");
+    double a = 4.0 / 3.0;
+    if (ws == "auto") a = dh > 0 ? std::max(4.0 / 3.0, double(dw) / double(dh)) : 4.0 / 3.0;
+    else if (const auto c = ws.find(':'); c != std::string::npos) a = std::atof(ws.c_str()) / std::max(0.1, std::atof(ws.c_str() + c + 1));
+    a = std::max(a, 4.0 / 3.0);
+    const bool automatic = !std::strcmp(value, "auto");
+    const int n = automatic ? (dh > 0 ? std::clamp(int(std::lround(double(dh) / 480.0)), 1, 8) : 1) : std::atoi(value);
+    if (n < 1) return plain;
+    const int h = 480 * n;
+    const int w = a > 4.0 / 3.0 + 1e-6 ? int(std::lround(240.0 * n * a)) * 2 : 640 * n;
+    char b[96];
+    if (automatic) std::snprintf(b, sizeof b, "%s (%dx, %dx%d)", plain, n, w, h);
+    else std::snprintf(b, sizeof b, "%s (%dx%d)", plain, w, h);
+    return b;
 }
 install::Files g_files;
 bool g_press_main = false;  // (testing: VC3_LAUNCHER_AUTOINSTALL presses the main button)
@@ -397,7 +419,7 @@ void game_files_page(SDL_Window* win, float label_w) {
     if (ok) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Game files installed and verified.");
     else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s.", why.empty() ? "Installing" : why.c_str());
     ImGui::Spacing();
-    ImGui::TextWrapped("Virtua Cop 3 needs your own dump of the game (MAME set): the vcop3 zip with the "
+    ImGui::TextWrapped("Virtua Cop 3 needs a dump of the game you legally own: the vcop3 zip with the "
                        "security chip data (317-0354-com.data) and the GD-ROM image gdx-0003b.chd. They are "
                        "checked by SHA-1, then the game is built and unpacked (about 500 MB).");
     ImGui::Spacing();
@@ -681,7 +703,10 @@ bool run() {
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2;
         ImGui::BeginTabBar("tabs");
-        const bool on_settings = ImGui::BeginTabItem("Settings", nullptr, g_show_settings ? ImGuiTabItemFlags_SetSelected : 0);
+        // (VC3_LAUNCHER_TAB=settings, testing: this tab even without game files -- for screenshots)
+        static const bool open_settings = std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "settings");
+        const bool pick = g_show_settings || (open_settings && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6);
+        const bool on_settings = ImGui::BeginTabItem("Settings", nullptr, pick ? ImGuiTabItemFlags_SetSelected : 0);
         g_show_settings = false;
         if (on_settings) {
         ImGui::BeginChild("settings", ImVec2(0, -footer));
@@ -698,20 +723,22 @@ bool run() {
             }
             const bool locked = settings::overridden(o.key);
             const std::string cur = settings::get(o.key);
-            const char* cur_label = cur.c_str();
+            const bool res_row = !std::strcmp(o.key, "res_scale");  // (choices show the render size)
+            auto label_of = [&](const settings::Choice& c) { return res_row ? resolution_label(c.value, c.label) : std::string(c.label); };
+            std::string cur_label = cur;
             for (const auto& c : o.choices)
-                if (cur == c.value) cur_label = c.label;
+                if (cur == c.value) cur_label = label_of(c);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(o.label);
             ImGui::SameLine(label_w);
             const bool ff_row = !std::strcmp(o.key, "cheat_fast_forward");  // + its key, next to it
             ImGui::SetNextItemWidth(ff_row ? ImGui::GetContentRegionAvail().x * 0.3f : -1.0f);
             ImGui::BeginDisabled(locked);
-            if (ImGui::BeginCombo((std::string("##") + o.key).c_str(), cur_label)) {
+            if (ImGui::BeginCombo((std::string("##") + o.key).c_str(), cur_label.c_str())) {
                 for (const auto& c : o.choices) {
                     if (!std::strcmp(o.key, "renderer") && !std::strcmp(c.value, "vulkan") && !vulkan_built()) continue;
                     const bool sel = cur == c.value;
-                    if (ImGui::Selectable(c.label, sel)) settings::set(o.key, c.value);
+                    if (ImGui::Selectable(label_of(c).c_str(), sel)) settings::set(o.key, c.value);
                     if (sel) ImGui::SetItemDefaultFocus();
                 }
                 ImGui::EndCombo();

@@ -1129,6 +1129,9 @@ struct TriBox { float x0, y0, x1, y1, u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
 int zone_side(float x0, float y0, float x1, float y1);
 // Centred HUD areas (box, last frame seen): see close_hud_frame.
 std::vector<std::pair<TriBox, u64>> g_hud_center;
+u64 g_table_seen_epoch = ~0ull;  // a results table (two or more rows of score-font digits mid-screen) last seen
+u64 g_table_rows_epoch = ~0ull;  // ... rows found in this frame so far (their y)
+std::vector<float> g_table_row_y;
 bool in_centre_area(const TriBox& b) {
     for (const auto& [c, ep] : g_hud_center)
         if (ep + 2 >= g_epoch && b.x0 >= c.x0 - 8 && b.x1 <= c.x1 + 8 && b.y0 >= c.y0 - 4 && b.y1 <= c.y1 + 4) return true;
@@ -1368,6 +1371,23 @@ bool hud_enabled(const DrawState& d) {
     g_hud_sides.assign(g_draw_vertices, 2.0f);
     bool any = false;
     const bool atlas_draw = g_draw_tex0_hash == kHudAtlas;
+    // A results table (the INTERIM / STAGE REPORT): its rows' numbers are score-font digits down the middle of the
+    // screen (y ~130-350), where the gameplay HUD never has two rows of them (its texts sit in the top / bottom bands;
+    // a single line of text mid-screen doesn't count). Its last row, SCORE (score font too, y ~400), is in the bottom HUD
+    // band: while a table is up, score-font pieces down to y 420 stay where the game drew them -- player 2's score moved
+    // out to the right edge, away from its column (2026-12-05). ("HOLD YOUR FIRE" below the table, y ~435: as before.)
+    if (g_draw_tex0_hash == 0x036c40758a50879bull) {
+        if (g_table_rows_epoch != g_epoch) g_table_rows_epoch = g_epoch, g_table_row_y.clear();
+        for (const TriBox& tb : g_draw_tris)
+            if (tb.y0 >= 110.0f && tb.y1 <= 360.0f) {
+                bool known = false;
+                for (float y : g_table_row_y) known |= std::fabs(y - tb.y0) < 20.0f;
+                if (!known) g_table_row_y.push_back(tb.y0);
+                if (g_table_row_y.size() >= 2) g_table_seen_epoch = g_epoch;
+            }
+    }
+    const bool score_font = g_draw_tex0_hash == 0x036c40758a50879bull;
+    const bool table_up = g_table_seen_epoch != ~0ull && g_table_seen_epoch + 2 >= g_epoch;
     for (size_t t = 0; t < g_draw_tris.size(); ++t) {
         // Sparks don't take part in grouping: one landing beside a
         // panel would drag the panel's element toward the middle.
@@ -1389,7 +1409,16 @@ bool hud_enabled(const DrawState& d) {
         const bool mag_bullet = flash && g_mag_fall.epoch + 90 >= g_epoch && std::fabs(mcx - g_mag_fall.x) <= 260 &&
                                 std::fabs(mcy - g_mag_fall.y) <= 260;
         const bool round = revolver_part(tb, atlas_draw);
-        if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round)
+        // Text and thin panel parts are never shot sparks: the score font ("HOLD YOUR FIRE"), the level / lives and
+        // ammo digits hold only glyphs, and every spark or shot effect is at least ~25 px in both directions, unlike
+        // a panel's bars and slivers (7-14 px). New ones appear near a shot all the time -- a digit changing, the text
+        // coming up, the weapon panel of a picked-up weapon -- and the spark rules below left them in the 4:3 part
+        // while the rest moved out: player 2's ammo numbers, "HOLD Y" apart from "OUR FIRE" (2026-12-05).
+        const bool glyph_texture = g_draw_tex0_hash == 0x036c40758a50879bull || g_draw_tex0_hash == 0xf80c121fe47f2e37ull ||
+                                   g_draw_tex0_hash == 0xcde6b4b6c95f6c73ull;
+        const bool thin_part = atlas_draw && std::min(tb.x1 - tb.x0, tb.y1 - tb.y0) <= 14.0f;
+        const bool never_spark = glyph_texture || thin_part;
+        if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !never_spark)
             for (int gun = 0; gun < 2 && !at_aim; ++gun) {
                 float ax, ay;
                 vc3::io::aim_point(gun, ax, ay);
@@ -1400,7 +1429,7 @@ bool hud_enabled(const DrawState& d) {
         bool near_spark = false;  // (a spark's later frames: not a new spark itself)
         // (a panel sliding in while explosion sparks are around it -- it overlaps its HUD area at about its size --
         // isn't a spark's later frame: it showed at its 4:3 place for a frame or two, then jumped to the edge)
-        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !in_hud_area(tb))
+        if (!at_aim && it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !never_spark && !in_hud_area(tb))
             for (const auto& sp : g_recent_sparks)
                 if (sp.epoch + 30 >= g_epoch && std::fabs(cx - sp.x) <= 48 && std::fabs(cy - sp.y) <= 48) { near_spark = true; break; }
         const bool spark = at_aim || near_spark || (atlas_draw && spark_part(tb));  // the bullet sprite spark is caught at the aim
@@ -1453,6 +1482,7 @@ bool hud_enabled(const DrawState& d) {
         // pieces are the communication window's (header bracket, stripes), which sits in the top-left band
         // like the score panel: those were taken for HUD and moved to the edge. They stay (clipped).
         if (side && g_draw_tex0_hash == kAmmoSheet && b.y1 < 240.0f) side = 0;
+        if (side && score_font && table_up && b.y1 <= 420.0f) side = 0;  // (a results table's numbers: see table_up)
         if (static const bool tc2 = std::getenv("VC3_TRACE_HUD_CLASS") != nullptr; tc2 && b.x1 < 200 && b.y0 > 300 && b.x1 - b.x0 > 30)
             std::fprintf(stderr, "[hudside] tex %016llx box %.0f,%.0f-%.0f,%.0f side %d\n", (unsigned long long)g_draw_tex0_hash, b.x0, b.y0,
                          b.x1, b.y1, side);
