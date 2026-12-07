@@ -36,8 +36,8 @@ recompiled from.
 
 1. Download the AppImage (Linux) or the Windows build from the Releases page.
 2. Start it. The launcher opens on **Game files**: pick your `vcop3.zip` and `gdx-0003b.chd`
-   with Browse (or put them in a `roms` folder next to the program) and choose where to install.
-3. Press **INSTALL**. When it's done the launcher shows **Settings** so you can set things up
+   with Browse (files in the program's own folder are filled in for you) and choose where to install.
+3. Press **INSTALL**. When it's done the launcher shows **Graphics** so you can set things up
    (renderer, window, controls, ...); then press **PLAY**. From then on the button is just **PLAY**.
 
 By default the game, its settings and the log live in the per-user data folder (Linux:
@@ -50,14 +50,18 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 
 ### Launcher
 
-- **Settings**: renderer (OpenGL / Vulkan), 3D resolution (Match display or 1x-8x), aspect
+- **Graphics**: renderer (OpenGL / Vulkan), 3D resolution (Match display or 1x-8x), aspect
   ratio (4:3, 16:9, 16:10, 21:9) with aiming / shooting across the whole picture and the HUD at the
   screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, shader
-  cache (on, or off to keep nothing on disk at the cost of stutter), display mode (fullscreen / windowed),
-  window size, crosshair (on / off, size, a colour and an optional custom image per player), Sinden
-  lightgun border, vsync, sound and volume, free play, cheats (infinite ammo / lives / E.S. slow motion,
-  start at the final stage, turbo fire, fast-forward while a key is held (Tab by default), a starting
-  weapon or all of them).
+  cache (on, or off to keep nothing on disk at the cost of stutter).
+- **Display**: display mode (fullscreen / windowed), window size, crosshair (on / off, size, a colour and
+  an optional custom image per player), Sinden lightgun border, vsync.
+- **Sound**: sound on / off, master volume, music volume and sound effects volume (effects include the
+  voices).
+- **Game**: free play, the test menu's game settings (difficulty, lives, collision, gun looseness, attract
+  mode sound; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
+  fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
+  launcher at start (show or skip; also in the pause menu).
 - **Weapon cheat**: with one weapon chosen, every player starts each mission with it (the handgun is the
   second weapon; Change weapon switches) and gets it back whenever only the handgun is left. If you pick up
   a different weapon in the game, Change weapon replaces it with your cheat weapon, full. With *All
@@ -74,7 +78,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   them with Windows over Bluetooth first). Windows moves its cursor with every mouse, so there give each player their own
   device rather than pairing one with "System mouse".
 - **Game files**: install as above.
-- **Updates**: when the launcher starts it checks GitHub for a newer version (Settings > Updates >
+- **Updates**: when the launcher starts it checks GitHub for a newer version (Game > Updates >
   Check for updates, on by default). If there is one, its changes are shown and you choose whether
   to update: only the program file is downloaded (its SHA-256 checked against the release) and
   replaced, then it restarts -- the installed game, settings and saves stay.
@@ -85,6 +89,8 @@ or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` in
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
 (volume, display mode, VSync, crosshair and its size and colours, HUD in widescreen, haze effect, gamepad
 aim and rumble -- changed live and saved) and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
+Controls -> Cabinet -> Exit game sets a key / button that closes the game at once, without a menu (none by
+default; handy with frontends).
 TEST (F2) during play restarts into the game's test menu, as on the cabinet (SERVICE moves, TEST
 selects; EXIT restarts the game). Its settings (difficulty, lives, gun adjustment, bookkeeping) are
 kept like the cabinet's battery-backed memory, in `work/hdd` of the install folder.

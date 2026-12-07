@@ -40,10 +40,10 @@ int g_page_frames = 0;  // frames drawn since the page (or the menu) opened
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "fullscreen", "vsync", "crosshair", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble",
+const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble",
                                     "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve",
                                     "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve",
-                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity"};
+                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity", "skip_launcher"};
 
 void destroy() {
     if (g_ctx) {
@@ -131,6 +131,8 @@ void back() {
 
 void apply(const char* key, const std::string& v) {
     if (!std::strcmp(key, "volume")) audio::apu::set_volume(float(std::atof(v.c_str())));
+    else if (!std::strcmp(key, "music_volume")) audio::apu::set_music_volume(float(std::atof(v.c_str())));
+    else if (!std::strcmp(key, "sfx_volume")) audio::apu::set_sfx_volume(float(std::atof(v.c_str())));
     else if (!std::strcmp(key, "fullscreen")) {
         if ((v == "1") != gpu::fullscreen_on()) gpu::toggle_fullscreen();
     } else if (!std::strcmp(key, "vsync")) gpu::set_vsync(v != "0");

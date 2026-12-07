@@ -126,7 +126,10 @@ std::string captured(const SDL_Event& e) {
 }
 
 // Capture targets with player 2: the cabinet buttons (Controls page) and 3, the fast-forward key (Cheats).
-const char* cabinet_key(int c) { return c == 0 ? "test" : c == 1 ? "service" : c == 2 ? "pause" : "fast_forward"; }
+// (4: Exit, quits the game at once.)
+const char* cabinet_key(int c) {
+    return c == 0 ? "test" : c == 1 ? "service" : c == 2 ? "pause" : c == 3 ? "fast_forward" : "exit";
+}
 
 void controls_page(float label_w) {
     // Controller API (Windows), gamepad aim speed, ...
@@ -259,24 +262,29 @@ void controls_page(float label_w) {
     // Cabinet buttons
     ImGui::Spacing();
     ImGui::SeparatorText("Cabinet");
-    for (int c = 0; c < 3; ++c) {
+    for (const int c : {0, 1, 2, 4}) {
         const char* k = cabinet_key(c);
         ImGui::PushID(k);
         const bool cap = g_cap.player == 2 && g_cap.action == c;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(c == 0 ? "Test (operator menu)" : c == 1 ? "Service" : "Pause menu");
+        ImGui::TextUnformatted(c == 0 ? "Test (operator menu)" : c == 1 ? "Service" : c == 2 ? "Pause menu" : "Exit game");
         ImGui::SameLine(label_w);
-        const float bw = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2;
+        const float bw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
         const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + ImGui::GetStyle().ItemSpacing.x);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-        ImGui::Button(cap ? "Press a key, mouse or gamepad button..." : pretty_list(settings::get(k)).c_str(), ImVec2(tw, 0));
+        const std::string bound = settings::get(k);
+        ImGui::Button(cap ? "Press a key, mouse or gamepad button..." : bound.empty() ? "(none)" : pretty_list(bound).c_str(),
+                      ImVec2(tw, 0));
+        if (c == 4 && !cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            tooltip("Closes the game at once, without a menu (handy with frontends). A key or gamepad button; "
+                    "none by default.");
         ImGui::PopStyleVar();
         ImGui::SameLine();
         if (ImGui::Button("Set", ImVec2(bw, 0))) g_cap = {2, c, false, SDL_GetTicks()};
         ImGui::SameLine();
         if (ImGui::Button("+", ImVec2(bw, 0))) g_cap = {2, c, true, SDL_GetTicks()};
         ImGui::SameLine();
-        if (c < 2) {
+        if (c != 2) {
             if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k, "");
         } else if (ImGui::Button("Default", ImVec2(bw, 0))) {  // (Esc can't be captured: it cancels)
             for (const auto& o : settings::options())
@@ -287,7 +295,7 @@ void controls_page(float label_w) {
     ImGui::Spacing();
     ImGui::TextWrapped("Mouse buttons are the buttons of the player's aim device (the system mouse, or the chosen "
                        "mouse / lightgun). Pad buttons are the player's gamepad. F2 / F3: test / service. Pause menu: "
-                       "Esc or the gamepad's guide button by default (any gamepad).");
+                       "Esc or the gamepad's guide button by default (any gamepad). Exit game: closes the game at once (none by default).");
 #ifdef _WIN32
     ImGui::TextWrapped("Separate mice, lightguns and Wiimotes: Windows moves its cursor with every mouse, so give each "
                        "player their own device instead of pairing one with \"System mouse\". Wiimote support on Windows "
@@ -423,13 +431,16 @@ void game_files_page(SDL_Window* win, float label_w) {
                        "security chip data (317-0354-com.data) and the GD-ROM image gdx-0003b.chd. They are "
                        "checked by SHA-1, then the game is built and unpacked (about 500 MB).");
     ImGui::Spacing();
-    ImGui::TextWrapped("Place them in the roms folder next to the program (also as roms/vcop3/gdx-0003b.chd), "
-                       "or pick them below:");
-    ImGui::TextDisabled("%s", install::roms_dir().c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Pick them below:");
     ImGui::SameLine();
-    if (ImGui::SmallButton("Open folder")) SDL_OpenURL(("file://" + install::roms_dir()).c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Look again")) g_files = install::find();
+    if (ImGui::SmallButton("Look again")) {  // (files next to the program are filled in)
+        const install::Files f = install::find();
+        if (!f.pic.empty()) g_files.pic = f.pic;
+        if (!f.chd.empty()) g_files.chd = f.chd;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        tooltip("Fill in the files if they are in the program's folder.");
     ImGui::Spacing();
     static const SDL_DialogFileFilter kZip[] = {{"vcop3 zip or PIC data", "zip;data"}, {"All files", "*"}};
     static const SDL_DialogFileFilter kChd[] = {{"GD-ROM image (CHD)", "chd"}, {"All files", "*"}};
@@ -447,7 +458,7 @@ void game_files_page(SDL_Window* win, float label_w) {
         ImGui::SameLine();
         if (ImGui::Button("Browse...", ImVec2(bw, 0)))
             SDL_ShowOpenFileDialog(on_pick, reinterpret_cast<void*>(intptr_t(i)), win, i == 0 ? kZip : kChd, 2,
-                                   install::roms_dir().c_str(), false);
+                                   install::program_dir().c_str(), false);
         ImGui::PopID();
     }
     // Install location
@@ -687,6 +698,12 @@ bool run() {
         // VC3_LAUNCHER_MOUSE=x,y (testing): the mouse rests there (tooltips for screenshots).
         if (const char* m = std::getenv("VC3_LAUNCHER_MOUSE"); m && std::strchr(m, ','))
             io.AddMousePosEvent(float(std::atof(m)), float(std::atof(std::strchr(m, ',') + 1)));
+        // VC3_LAUNCHER_CLICK=frame (testing, with VC3_LAUNCHER_MOUSE): a left click there at that frame.
+        if (const char* c = std::getenv("VC3_LAUNCHER_CLICK")) {
+            const int f = std::atoi(c);
+            if (ImGui::GetFrameCount() == f) io.AddMouseButtonEvent(0, true);
+            if (ImGui::GetFrameCount() == f + 2) io.AddMouseButtonEvent(0, false);
+        }
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
@@ -703,23 +720,39 @@ bool run() {
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2;
         ImGui::BeginTabBar("tabs");
-        // (VC3_LAUNCHER_TAB=settings, testing: this tab even without game files -- for screenshots)
-        static const bool open_settings = std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "settings");
-        const bool pick = g_show_settings || (open_settings && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6);
-        const bool on_settings = ImGui::BeginTabItem("Settings", nullptr, pick ? ImGuiTabItemFlags_SetSelected : 0);
+        // The settings pages: tab title, the settings.cpp sections it shows (a heading per section
+        // when there are several). VC3_LAUNCHER_TAB=graphics|display|sound|game (testing, also
+        // without game files -- for screenshots; "settings" = graphics).
+        struct Page { const char* title; const char* id; std::vector<const char*> sections; };
+        static const Page kPages[] = {{"Graphics", "graphics", {"Graphics"}},
+                                      {"Display", "display", {"Display"}},
+                                      {"Sound", "sound", {"Sound"}},
+                                      {"Game", "game", {"Game", "Cheats", "Updates", "Launcher"}}};
+        static const char* const want_tab = std::getenv("VC3_LAUNCHER_TAB");
+        const bool show_first = g_show_settings;
         g_show_settings = false;
-        if (on_settings) {
-        ImGui::BeginChild("settings", ImVec2(0, -footer));
+        for (const Page& page : kPages) {
+        const bool asked = want_tab && (!std::strcmp(want_tab, page.id) ||
+                                        (!std::strcmp(want_tab, "settings") && &page == kPages));
+        const bool pick = (show_first && &page == kPages) || (asked && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6);
+        if (!ImGui::BeginTabItem(page.title, nullptr, pick ? ImGuiTabItemFlags_SetSelected : 0)) continue;
+        auto on_page = [&](const char* sec) {
+            for (const char* p : page.sections)
+                if (!std::strcmp(p, sec)) return true;
+            return false;
+        };
+        ImGui::BeginChild(page.id, ImVec2(0, -footer));
         // VC3_LAUNCHER_SCROLL=1 (testing): the end of the list, for screenshots.
         static const bool scroll_end = std::getenv("VC3_LAUNCHER_SCROLL") != nullptr;
         if (scroll_end && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
         const char* section = "";
+        for (const char* sec : page.sections) {  // (in the page's order)
         for (const auto& o : settings::options()) {
-            if (o.choices.empty() || !std::strcmp(o.section, "Controls")) continue;  // the Controls page edits these
+            if (o.choices.empty() || std::strcmp(o.section, sec) || !on_page(o.section)) continue;
             if (std::strcmp(section, o.section)) {
                 section = o.section;
                 ImGui::Spacing();
-                ImGui::SeparatorText(section);
+                if (page.sections.size() > 1) ImGui::SeparatorText(section);
             }
             const bool locked = settings::overridden(o.key);
             const std::string cur = settings::get(o.key);
@@ -777,12 +810,14 @@ bool run() {
                 ImGui::PopTextWrapPos();
             }
         }
+        }
         ImGui::EndChild();
         ImGui::EndTabItem();
         }
         static const bool open_controls = std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "controls");
         if (ImGui::BeginTabItem("Controls", nullptr, open_controls && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0)) {
             ImGui::BeginChild("controls", ImVec2(0, -footer));
+            if (std::getenv("VC3_LAUNCHER_SCROLL") && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
             controls_page(label_w);
             ImGui::EndChild();
             ImGui::EndTabItem();

@@ -96,10 +96,20 @@ const std::vector<Option> kOptions = {
     {"vsync", "VC3_VSYNC", "Display", "Vertical sync",
      "Wait for the display refresh (no tearing). Leave on unless you know you need it off.",
      {{"1", "On"}, {"0", "Off"}}, "1"},
-    {"audio", "VC3_AUDIO", "Audio", "Sound", "", {{"1", "On"}, {"0", "Off"}}, "1"},
-    {"volume", "VC3_VOLUME", "Audio", "Volume", "Loudness of the game's sound and music.",
+    {"audio", "VC3_AUDIO", "Sound", "Sound", "", {{"1", "On"}, {"0", "Off"}}, "1"},
+    {"volume", "VC3_VOLUME", "Sound", "Master volume", "Loudness of everything the game plays.",
      {{"1", "100%"}, {"0.9", "90%"}, {"0.8", "80%"}, {"0.7", "70%"}, {"0.6", "60%"}, {"0.5", "50%"},
       {"0.4", "40%"}, {"0.3", "30%"}, {"0.2", "20%"}, {"0.1", "10%"}},
+     "1"},
+    {"music_volume", "VC3_MUSIC_VOLUME", "Sound", "Music volume",
+     "Loudness of the music (and the sound of the movies), relative to the master volume.",
+     {{"1", "100%"}, {"0.9", "90%"}, {"0.8", "80%"}, {"0.7", "70%"}, {"0.6", "60%"}, {"0.5", "50%"},
+      {"0.4", "40%"}, {"0.3", "30%"}, {"0.2", "20%"}, {"0.1", "10%"}, {"0", "Off"}},
+     "1"},
+    {"sfx_volume", "VC3_SFX_VOLUME", "Sound", "Sound effects volume",
+     "Loudness of the sound effects and voices, relative to the master volume.",
+     {{"1", "100%"}, {"0.9", "90%"}, {"0.8", "80%"}, {"0.7", "70%"}, {"0.6", "60%"}, {"0.5", "50%"},
+      {"0.4", "40%"}, {"0.3", "30%"}, {"0.2", "20%"}, {"0.1", "10%"}, {"0", "Off"}},
      "1"},
     {"check_updates", "VC3_CHECK_UPDATES", "Updates", "Check for updates",
      "When the program starts, look on GitHub for a newer version. If there is one, its changes are shown "
@@ -109,6 +119,22 @@ const std::vector<Option> kOptions = {
     {"freeplay", "VC3_FREEPLAY", "Game", "Free play",
      "Start and continue without coins (the game shows FREEPLAY instead of the credits).",
      {{"0", "Off (coins)"}, {"1", "On"}}, "0"},
+    {"difficulty", "VC3_DIFFICULTY", "Game", "Difficulty",
+     "How quickly enemies shoot at you.\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"0", "Very easy"}, {"1", "Easy"}, {"2", "Normal (factory)"}, {"3", "Hard"}, {"4", "Very hard"}}, "menu"},
+    {"life", "VC3_LIFE", "Game", "Lives",
+     "Lives per credit.\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"1", "1"}, {"2", "2"}, {"3", "3 (factory)"}, {"4", "4"}, {"5", "5"}, {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"}}, "menu"},
+    {"collision", "VC3_COLLISION", "Game", "Collision",
+     "How big the enemies are to hit. 1 = smallest, 3 = factory, 5 = biggest.\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"1", "1"}, {"2", "2"}, {"3", "3 (factory)"}, {"4", "4"}, {"5", "5"}}, "menu"},
+    {"gun_looseness", "VC3_GUN_LOOSENESS", "Game", "Gun looseness",
+     "How far your shot can miss the enemy and still hit. 0 = exact, 5 = factory, 9 = very forgiving."
+     "\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"0", "0"}, {"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}, {"5", "5 (factory)"}, {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"}}, "menu"},
+    {"advertise_sound", "VC3_ADVERTISE_SOUND", "Game", "Attract mode sound",
+     "Sound during the attract demo.\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"1", "On (factory)"}, {"0", "Off"}}, "menu"},
     {"cheat_ammo", "VC3_CHEAT_AMMO", "Cheats", "Infinite ammo",
      "The magazine never runs out (no reloading needed); special weapons keep their ammo.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
@@ -127,10 +153,8 @@ const std::vector<Option> kOptions = {
      "get through a section quickly. Sound and music don't keep up while it's held.",
      {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}}, "0"},
     {"cheat_weapon", "VC3_CHEAT_WEAPON", "Cheats", "Weapon",
-     "Every player starts each mission with this weapon (the handgun stays as the second one; "
-     "Change weapon switches). Given again whenever the player is back to the handgun alone; after "
-     "picking up a different weapon, Change weapon gives this one back in its place. All "
-     "weapons: Change weapon steps through every weapon (handgun, G36C, MP7, M4, M629, LMG249, SAM-92A).",
+     "Start every mission with this weapon. Press \"Change weapon\" to switch to the handgun, or to get it back "
+     "after picking up another weapon.\nAll weapons: press \"Change weapon\" to step through every weapon.",
      // value = the game's weapon type + 1 (hooks.cpp)
      {{"0", "Off"}, {"3", "G36C assault rifle"}, {"4", "MP7 machine gun"}, {"5", "M4 shotgun"},
       {"6", "M629 magnum"}, {"11", "LMG249 machine gun"}, {"10", "SAM-92A missile launcher"},
@@ -209,10 +233,12 @@ const std::vector<Option> kOptions = {
     {"test", nullptr, "Controls", "", "", {}, "key:F2"},
     {"service", nullptr, "Controls", "", "", {}, "key:F3"},
     {"pause", nullptr, "Controls", "", "", {}, "key:Escape,pad:guide"},
+    {"exit", nullptr, "Controls", "", "", {}, ""},  // quit the program at once (none by default)
     {"fast_forward", nullptr, "Controls", "", "", {}, "key:Tab"},  // held: fast-forward (cheat_fast_forward)
     {"install_dir", nullptr, "Files", "", "", {}, ""},  // game data folder (empty: per-user data folder)
-    {"skip_launcher", nullptr, "Launcher", "Show this launcher",
-     "When skipped, start with --launcher to see it again.", {{"0", "At every start"}, {"1", "Skip it"}}, "0"},
+    {"skip_launcher", nullptr, "Launcher", "Launcher at start",
+     "Skip it: the game starts straight away. Turn it back on in the pause menu's Options, or start the program "
+     "with --launcher.", {{"0", "Show"}, {"1", "Skip it"}}, "0"},
 };
 
 std::string trim(const std::string& s) {

@@ -17,3 +17,6 @@
 0x00188ac3  # DSOUND: voice activate (VOICE_ON): VC3_TRACE_APU logs who calls it
 0x001885ce  # DSOUND: wait until a stopping voice is off (500 ms timeout): VC3_TRACE_APU logs waits
 0x0018785e  # DSOUND: force a voice off after the 500 ms wait timed out: VC3_TRACE_APU logs it
+0x000282e0  # copy the live game settings: launcher GAME ASSIGNMENTS (real values for backup save / test menu)
+0x000a2580  # set an enemy's hit-area scale (collision setting): VC3_TRACE_COLLISION logs it
+0x000a6b20  # called by enemy setup right after the difficulty scales its timer: VC3_TRACE_DIFFICULTY logs it

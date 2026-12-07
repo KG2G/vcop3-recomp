@@ -19,10 +19,10 @@ struct Files {
     std::string pic;  // zip (or .data file) with the PIC data
     std::string chd;
 };
-// Looks in the roms folder (and the MAME layout roms/vcop3/) for the files.
+// Looks for the files next to the program (for convenience; the player can pick them too).
 Files find();
-// The roms folder: next to the program (the .AppImage file, or the executable).
-std::string roms_dir();
+// The folder the program is in (the .AppImage file's, or the executable's).
+std::string program_dir();
 // Where the game is installed (work/ and its caches live there): the chosen folder or, when
 // none is chosen, the per-user data folder. use_location() makes it the current directory.
 std::string default_location();

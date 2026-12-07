@@ -40,6 +40,8 @@ void update();
 void update_mouse_mode();
 // The pause menu's key / button (setting "pause"): this event presses it.
 bool is_pause_event(const SDL_Event& e);
+// The Exit binding (Controls -> Cabinet): quit the program at once, no menu (for frontends).
+bool is_exit_event(const SDL_Event& e);
 // Forget held keys and buttons (events missed while the pause menu had them).
 void release_held();
 // Gamepad rumble for player p (any thread; applied by update() on that player's gamepad, setting "rumble").

@@ -440,12 +440,7 @@ std::string location() {
     const std::string s = settings::get("install_dir");
     return s.empty() ? default_location() : s;
 }
-std::string roms_dir() {
-    const fs::path r = exe_dir() / "roms";
-    std::error_code ec;
-    fs::create_directories(r, ec);
-    return r.string();
-}
+std::string program_dir() { return exe_dir().string(); }
 
 std::string g_default_loc;
 void set_default_location(const std::string& dir) { g_default_loc = dir; }
@@ -464,9 +459,11 @@ bool use_location(const std::string& dir) {
 
 Files find() {
     Files out;
-    // The roms folder beside the program first; the data folder (and a project tree's
-    // vcop3/) as well.
-    const std::vector<fs::path> dirs = {fs::path(roms_dir()), fs::path(roms_dir()) / "vcop3", fs::path(data_root()) / "roms",
+    // Beside the program (the .AppImage file, or the executable) first. A roms folder there
+    // (older versions made one) and the data folder (a project tree's vcop3/) are only looked
+    // in; nothing is created.
+    const fs::path exe = exe_dir();
+    const std::vector<fs::path> dirs = {exe, exe / "roms", exe / "roms" / "vcop3", fs::path(data_root()) / "roms",
                                         fs::path(data_root()), fs::path(data_root()) / "vcop3"};
     for (const auto& d : dirs) {
         std::error_code ec;

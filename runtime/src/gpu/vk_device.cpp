@@ -155,9 +155,17 @@ bool init(SDL_Window* window) {
         c.surface = VK_NULL_HANDLE;
     }
     // ---- physical device: Vulkan 1.3, a graphics queue (that can present), discrete first
-    vkEnumeratePhysicalDevices(c.instance, &n, nullptr);
-    std::vector<VkPhysicalDevice> devs(n);
-    vkEnumeratePhysicalDevices(c.instance, &n, devs.data());
+    // (A broken driver can report a device and then fail to list it: only real handles are used,
+    // or the loader aborts the program on the first call with a null one.)
+    n = 0;
+    std::vector<VkPhysicalDevice> devs;
+    if (vkEnumeratePhysicalDevices(c.instance, &n, nullptr) == VK_SUCCESS && n) {
+        devs.assign(n, VK_NULL_HANDLE);
+        const VkResult r = vkEnumeratePhysicalDevices(c.instance, &n, devs.data());
+        if (r != VK_SUCCESS && r != VK_INCOMPLETE) n = 0;
+        devs.resize(n);
+        std::erase(devs, VkPhysicalDevice(VK_NULL_HANDLE));
+    }
     const char* pick = std::getenv("VC3_VK_DEVICE");
     int best_score = -1;
     for (uint32_t i = 0; i < devs.size(); ++i) {

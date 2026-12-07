@@ -397,6 +397,11 @@ int main(int argc, char** argv) {
         }
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false, std::fprintf(stderr, "[main] quitting: window closed\n");
+            if (io::input::is_exit_event(e)) {  // the Exit binding: quit at once (also from the pause menu)
+                running = false;
+                std::fprintf(stderr, "[main] quitting: Exit key\n");
+                continue;
+            }
             if (pause_menu::handle_event(win, e)) continue;  // the pause menu (opening it; its input)
             // F11 or Alt+Enter: toggle fullscreen (desktop resolution; picture scaled to fit).
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&

@@ -202,37 +202,87 @@ void run_evdev(EvDev dev, RawState* st) {
 }
 
 // Wiimotes (Linux hid-wiimote): a core device (buttons) and an IR device (the sensor bar's
-// dots, ABS_HAT0X..HAT3Y, 1023 = not seen), matched by their Bluetooth address (uniq).
+// dots, ABS_HAT0X..HAT3Y, 1023 = not seen), matched by their Bluetooth address (uniq) -- or, where a kernel leaves
+// that empty on one of them, by their physical path, or (one remote) the only IR device with the only core device.
+// A Wii Remote Plus (RVL-CNT-01-TR, the Pro Controller's product id) wasn't listed at all on one system (issue #32):
+// the devices seen are logged once (VC3: "[input] Wii remote devices: ...") so a report shows why.
 struct WiiDev { std::string core, ir, name; };
 std::vector<WiiDev> scan_wii() {
     std::vector<WiiDev> out;
     DIR* d = opendir("/dev/input");
     if (!d) return out;
-    std::map<std::string, WiiDev> by_uniq;
-    std::vector<std::string> order;
+    struct Node { std::string path, name, uniq, phys; };
+    std::vector<Node> cores, irs;
+    std::string seen_list;
     while (dirent* e = readdir(d)) {
         if (std::strncmp(e->d_name, "event", 5)) continue;
         const std::string p = std::string("/dev/input/") + e->d_name;
         const int fd = open(p.c_str(), O_RDONLY | O_NONBLOCK);
-        if (fd < 0) continue;
-        char name[256] = "", uniq[64] = "";
+        if (fd < 0) {  // no access: its name from sysfs, so the log can say so
+            char sysname[256] = "";
+            if (FILE* f = std::fopen((std::string("/sys/class/input/") + e->d_name + "/device/name").c_str(), "r")) {
+                if (std::fgets(sysname, sizeof sysname, f)) sysname[std::strcspn(sysname, "\n")] = 0;
+                std::fclose(f);
+            }
+            if (!std::strncmp(sysname, "Nintendo Wii Remote", 19))
+                seen_list += (seen_list.empty() ? "" : ", ") + std::string(sysname) + " [" + e->d_name + " NO ACCESS]";
+            continue;
+        }
+        char name[256] = "", uniq[64] = "", phys[128] = "";
         ioctl(fd, EVIOCGNAME(sizeof name), name);
         ioctl(fd, EVIOCGUNIQ(sizeof uniq), uniq);
+        ioctl(fd, EVIOCGPHYS(sizeof phys), phys);
         close(fd);
         const std::string n = name;
         if (n.rfind("Nintendo Wii Remote", 0) != 0) continue;
-        const std::string u = *uniq ? uniq : n;
-        if (!by_uniq.count(u)) order.push_back(u);
-        WiiDev& w = by_uniq[u];
-        if (n == "Nintendo Wii Remote") w.core = p;
-        else if (n == "Nintendo Wii Remote IR") w.ir = p;
+        seen_list += (seen_list.empty() ? "" : ", ") + n + " [" + e->d_name + (*uniq ? std::string(" uniq ") + uniq : std::string(" no uniq")) +
+                     (*phys ? std::string(" phys ") + phys : std::string()) + "]";
+        // (the physical path without its last part: the subdevices of one remote share the rest)
+        std::string ph = phys;
+        if (const size_t sl = ph.rfind('/'); sl != std::string::npos) ph.resize(sl);
+        Node nd{p, n, uniq, ph};
+        if (n == "Nintendo Wii Remote IR") {
+            irs.push_back(nd);
+        } else {
+            static const char* const kNotCore[] = {"Accelerometer", "Motion Plus", "Nunchuk", "Classic Controller",
+                                                   "Balance Board", "Guitar", "Drums", "Turntable"};
+            bool core = true;
+            for (const char* k : kNotCore) core = core && n.find(k) == std::string::npos;
+            if (core) cores.push_back(nd);
+        }
     }
     closedir(d);
-    std::sort(order.begin(), order.end());
-    for (const std::string& u : order) {
-        WiiDev w = by_uniq[u];
-        if (w.core.empty() || w.ir.empty()) continue;
-        w.name = "Wiimote " + std::to_string(out.size() + 1);
+    static bool logged = false;
+    if (!logged && !seen_list.empty()) {
+        logged = true;
+        std::fprintf(stderr, "[input] Wii remote devices: %s\n", seen_list.c_str());
+    }
+    std::sort(irs.begin(), irs.end(), [](const Node& a, const Node& b) { return a.path < b.path; });
+    std::vector<bool> used(cores.size(), false);
+    auto same_remote = [](const Node& a, const Node& b) {
+        if (!a.uniq.empty() && !b.uniq.empty()) return a.uniq == b.uniq;
+        return !a.phys.empty() && a.phys == b.phys;
+    };
+    std::vector<std::pair<const Node*, int>> pairs;  // IR -> core index (-1: none yet)
+    for (const Node& ir : irs) {
+        int found = -1;
+        for (size_t c = 0; c < cores.size() && found < 0; ++c)
+            if (!used[c] && same_remote(ir, cores[c])) found = int(c);
+        // (prefer the plain "Nintendo Wii Remote" core when several match)
+        if (found >= 0) used[size_t(found)] = true;
+        pairs.push_back({&ir, found});
+    }
+    // One remote whose subdevices didn't match by address or path: its only IR device with its only core device.
+    int free_core = -1, free_cores = 0, free_irs = 0;
+    for (size_t c = 0; c < cores.size(); ++c)
+        if (!used[c]) ++free_cores, free_core = int(c);
+    for (const auto& pr : pairs) free_irs += pr.second < 0;
+    if (free_cores == 1 && free_irs == 1)
+        for (auto& pr : pairs)
+            if (pr.second < 0) pr.second = free_core, used[size_t(free_core)] = true;
+    for (const auto& [ir, c] : pairs) {
+        if (c < 0) continue;
+        WiiDev w{cores[size_t(c)].path, ir->path, "Wiimote " + std::to_string(out.size() + 1)};
         out.push_back(w);
     }
     return out;
@@ -672,6 +722,7 @@ std::vector<SDL_Gamepad*> g_pads;  // connection order
 std::vector<SDL_Scancode> g_keys_down;  // keys held, by place (see parse)
 std::vector<Input> g_test_bind, g_service_bind, g_ff_bind;  // cabinet buttons (keys; gamepad 1)
 std::vector<Input> g_pause_bind;                 // the pause menu (keys; any gamepad)
+std::vector<Input> g_exit_bind;                  // quit at once (keys; any gamepad; none by default)
 Uint64 g_last_tick = 0;
 Uint64 g_loop_gap_max_ns = 0;  // longest time between update() calls since the last report
 
@@ -802,6 +853,7 @@ void init() {
     g_service_bind = parse(settings::get("service"));
     g_ff_bind = parse(settings::get("fast_forward"));
     g_pause_bind = parse(settings::get("pause"));
+    g_exit_bind = parse(settings::get("exit"));
     for (SDL_Gamepad* g : g_pads) std::fprintf(stderr, "[input] gamepad: %s\n", SDL_GetGamepadName(g));
     g_last_tick = SDL_GetTicksNS();
 }
@@ -1080,6 +1132,19 @@ void update() {
     for (const Input& in : g_ff_bind) ff = ff || held(cab, in);
     gpu::set_fast_forward(ff);
 }
+
+namespace {
+bool matches(const std::vector<Input>& bind, const SDL_Event& e) {
+    for (const Input& in : bind) {
+        if (in.kind == Input::kKey && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && int(e.key.scancode) == in.code) return true;
+        if (in.kind == Input::kPad && in.code < 100 && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && int(e.gbutton.button) == in.code)
+            return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool is_exit_event(const SDL_Event& e) { return matches(g_exit_bind, e); }
 
 bool is_pause_event(const SDL_Event& e) {
     for (const Input& in : g_pause_bind) {

@@ -629,6 +629,17 @@ float attenuate(uint32_t vol) {
     return vol == 0xFFF ? 0.0f : std::pow(10.0f, float(vol) / (64.0f * -20.0f));
 }
 
+float g_music_volume = 1.0f, g_sfx_volume = 1.0f;
+
+// Music = streams and the stereo looping 16-bit buffers the CRI middleware decodes its ADX
+// music / movie sound into; sound effects = the rest (mono ADPCM effects and voices).
+// Multipass voices only carry submixes of other voices (already scaled).
+float category_gain(uint32_t fmt) {
+    if (fmt & FMT_MULTIPASS) return 1.0f;
+    const bool music = (fmt & FMT_STREAM) || ((fmt & FMT_STEREO) && (fmt & FMT_LOOP) && (fmt >> 30) != 2);
+    return music ? g_music_volume : g_sfx_volume;
+}
+
 void process_voice(uint16_t v, float (*mix)[kFrame]) {
     const uint32_t state = vget(v, V_STATE);
     if (state & ST_PAUSED) return;
@@ -693,11 +704,12 @@ void process_voice(uint16_t v, float (*mix)[kFrame]) {
     if (is3d)
         for (int i = 0; i < 4; ++i) bin[i] = g_hrtf_submix[i];
     const int ch = stereo ? 2 : 1;
+    const float cat = category_gain(fmt);
     for (int b = 0; b < 8; ++b) {
         const float att = attenuate(vol[b]);
         if (att == 0.0f) continue;
         const float hr = float(1 << ((is3d && b < 4) ? g_hrtf_headroom : g_submix_headroom[bin[b]]));
-        const float g = ea * att / hr;
+        const float g = cat * ea * att / hr;
         float* dst = mix[bin[b]];
         for (int i = 0; i < kFrame; ++i) dst[i] += g * smp[i][b % ch];
     }
@@ -1235,10 +1247,14 @@ void set_paused(bool paused) {
     if (paused && g_stream) SDL_ClearAudioStream(g_stream);  // silence now, not after the queued 50 ms
 }
 void set_volume(float v) { g_volume = v; }
+void set_music_volume(float v) { g_music_volume = v; }
+void set_sfx_volume(float v) { g_sfx_volume = v; }
 
 void init(bool play) {
     g_trace = std::getenv("VC3_TRACE_APU") != nullptr;
     if (const char* s = std::getenv("VC3_VOLUME")) g_volume = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("VC3_MUSIC_VOLUME")) g_music_volume = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("VC3_SFX_VOLUME")) g_sfx_volume = std::strtof(s, nullptr);
     if (const char* s = std::getenv("VC3_APU_MUTE"))
         for (char* e; *s; s = *e ? e + 1 : e) {
             const long v = std::strtol(s, &e, 0);

@@ -42,10 +42,17 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_SINDEN_BORDER` | Sinden lightgun border | `0` off, or its thickness in percent of the screen height (`1` - `7`) |
 | `VC3_VSYNC` | Vertical sync | `1`, `0` |
 | `VC3_AUDIO` | Sound | `1`, `0` |
-| `VC3_VOLUME` | Volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
+| `VC3_VOLUME` | Master volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
+| `VC3_MUSIC_VOLUME` | Music volume (music and movie sound), times the master volume | `1` (100%) down to `0` (off) |
+| `VC3_SFX_VOLUME` | Sound effects volume (effects and voices), times the master volume | `1` (100%) down to `0` (off) |
 | `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
 | `VC3_CHECK_UPDATES` | Check for updates | `1`, `0` |
 | `VC3_FREEPLAY` | Free play | `1`, `0` |
+| `VC3_DIFFICULTY` | Difficulty (test menu GAME ASSIGNMENTS) | `menu` (the test menu selection), `0` very easy ... `2` normal ... `4` very hard |
+| `VC3_LIFE` | Lives | `menu`, `1`-`9` (factory `3`) |
+| `VC3_COLLISION` | Collision | `menu`, `1`-`5` (factory `3`) |
+| `VC3_GUN_LOOSENESS` | Gun looseness | `menu`, `0`-`9` (factory `5`) |
+| `VC3_ADVERTISE_SOUND` | Attract mode sound | `menu`, `1` on, `0` off |
 | `VC3_CHEAT_AMMO` | Infinite ammo | `1`, `0` |
 | `VC3_CHEAT_LIVES` | Infinite lives | `1`, `0` |
 | `VC3_CHEAT_SLOWMO` | Infinite E.S. slow motion | `1`, `0` |

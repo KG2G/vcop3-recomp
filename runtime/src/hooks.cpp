@@ -37,6 +37,60 @@ namespace gpu { extern std::atomic<bool> g_fast_stop; }
 // whose byte 7 picks "FREEPLAY" over "CREDIT(S)" on screen. Set both every vblank so a
 // settings reload can't undo it. (Addresses of the vc3.xbe the code is recompiled from;
 // the installer checks its SHA-1.)
+// ---- Test-menu GAME ASSIGNMENTS from the launcher (VC3_DIFFICULTY, VC3_LIFE, VC3_COLLISION,
+// VC3_GUN_LOOSENESS, VC3_ADVERTISE_SOUND; unset or "menu" = the test menu's own setting).
+// The game's live settings: 13 dwords at 0x3A64DC ("VC3X", then difficulty 0-4, life 1-9,
+// advertise sound, 2 unknown, calibration, gun looseness 0-9, 3 unknown, collision 1-5, cabinet
+// type, ...), read in play through fn_000282E0 (most callers use the returned pointer, so the
+// launcher's values go into the block itself, every vblank, like free play). The block's real
+// values -- whatever the game itself writes there (backup load, test menu, BACKUP DATA CLEAR) --
+// are tracked, and put back while the game copies the block for its backup save or the test
+// menu, so the launcher's choices never end up saved as the cabinet's settings. Test mode: no
+// override at all.
+namespace {
+constexpr uint32_t kGameSettings = 0x003A64DC;
+struct Assignment { const char* env; uint32_t off; int lo, hi; int want = -1; uint32_t real = 0, written = 0; bool known = false; };
+Assignment g_assign[] = {{"VC3_DIFFICULTY", 0x04, 0, 4}, {"VC3_LIFE", 0x08, 1, 9}, {"VC3_ADVERTISE_SOUND", 0x0C, 0, 1},
+                         {"VC3_GUN_LOOSENESS", 0x1C, 0, 9}, {"VC3_COLLISION", 0x2C, 1, 5}};
+bool assignments_on() {
+    static const bool on = [] {
+        if (const char* tm = std::getenv("VC3_TEST_MODE"); tm && std::atoi(tm)) return false;
+        bool any = false;
+        for (Assignment& a : g_assign) {
+            const char* e = std::getenv(a.env);
+            if (!e || !*e || !std::strcmp(e, "menu")) continue;
+            char* end;
+            const long v = std::strtol(e, &end, 10);
+            if (end == e || v < a.lo || v > a.hi) continue;
+            a.want = int(v);
+            any = true;
+        }
+        return any;
+    }();
+    return on;
+}
+bool settings_block_ready() { return rd<uint32_t>(kGameSettings) == 0x58334356; }  // "VC3X"
+void apply_assignments() {
+    if (!assignments_on() || !settings_block_ready()) return;
+    for (Assignment& a : g_assign) {
+        if (a.want < 0) continue;
+        const uint32_t now = rd<uint32_t>(kGameSettings + a.off);
+        if (!a.known || now != a.written) a.real = now;  // (the game wrote it: its real value)
+        a.known = true;
+        a.written = uint32_t(a.want);
+        wr<uint32_t>(kGameSettings + a.off, a.written);
+    }
+}
+void restore_assignments() {
+    if (!assignments_on() || !settings_block_ready()) return;
+    for (Assignment& a : g_assign)
+        if (a.want >= 0 && a.known && rd<uint32_t>(kGameSettings + a.off) == a.written) {
+            wr<uint32_t>(kGameSettings + a.off, a.real);
+            a.written = a.real;  // (the next vblank sees no change by the game and applies again)
+        }
+}
+}  // namespace
+
 // ---- Cheats (VC3_CHEAT_AMMO, VC3_CHEAT_LIVES, VC3_CHEAT_WEAPON), for players in a game.
 // Game data (vc3.xbe this build is recompiled from):
 //   weapon block per player at 0x3DE3D8 + p * 0xD8: +0x04 flags, +0x58 weapon type,
@@ -329,6 +383,7 @@ void per_vblank() {
         }
     }
     game_outputs();
+    apply_assignments();
     cheats();
     remember_outputs();
     // VC3_FAST_STOP_FRAME=N (testing): end VC3_FAST_UNTIL's fast-forward once the game has
@@ -564,6 +619,24 @@ void guest_hook(Cpu& c, uint32_t entry) {
             }
             break;
         }
+        case 0x000282e0: {  // copy the live game settings ([esp+4]: buffer or 0, returns the block)
+            // For the backup save and the backup / test-menu code: the real settings, see above.
+            const uint32_t ret = rd<uint32_t>(c.esp);
+            if (ret == 0x0001e71f || ret == 0x0001e9d5 || ret == 0x0001e9f7 || ret == 0x0001ea0c || ret == 0x000b6d8a ||
+                ret == 0x000b6e3e)
+                restore_assignments();
+            break;
+        }
+        case 0x000a6b20:  // (dev) from enemy setup (fn_00067c10, ret 0x67d44): its esi = the enemy, +0x38 = its timer,
+                          // just scaled by the difficulty (0x1E4AC8[difficulty])
+            if (std::getenv("VC3_TRACE_DIFFICULTY") && rd<uint32_t>(c.esp) == 0x00067d44)
+                std::fprintf(stderr, "[difficulty] %.2f s: enemy %08x timer %.1f\n", log::uptime(), c.esi, rd_f32(c.esi + 0x38));
+            break;
+        case 0x000a2580:  // an enemy's hit-area scale ([esp+4] object, [esp+8] float; only called when it isn't 1)
+            if (std::getenv("VC3_TRACE_COLLISION"))
+                std::fprintf(stderr, "[collision] %.2f s: object %08x scale %.2f\n", log::uptime(), rd<uint32_t>(c.esp + 4),
+                             rd_f32(c.esp + 8));
+            break;
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
             weapon_cheat(c);
@@ -577,6 +650,11 @@ void guest_hook(Cpu& c, uint32_t entry) {
                 std::fprintf(stderr, "[hit] %.2f s: object %08x, aims P1 x %d y %d, P2 x %d y %d\n", log::uptime(), c.esi,
                              rd<int32_t>(kWeaponBlock + 0x0C), rd<int32_t>(kWeaponBlock + 0x10),
                              rd<int32_t>(kWeaponBlock + kWeaponStride + 0x0C), rd<int32_t>(kWeaponBlock + kWeaponStride + 0x10));
+            if (std::getenv("VC3_TRACE_COLLISION") && shot) {  // (dev) hit-area scale
+                static std::set<uint32_t> seen_c;
+                if (seen_c.insert(shot).second)
+                    std::fprintf(stderr, "[collision] %.2f s: object %08x scale %.2f\n", log::uptime(), shot, rd_f32(shot + 0x64DC));
+            }
             if (std::getenv("VC3_TRACE_ENEMIES")) {  // (dev) which objects get hit
                 static std::set<uint32_t> seen;
                 if (seen.insert(c.esi).second)
