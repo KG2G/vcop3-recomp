@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "install.h"
 #include "updater.h"
@@ -68,6 +69,157 @@ void style(float scale) {
     c[ImGuiCol_ButtonHovered] = ImVec4(0.24f, 0.28f, 0.40f, 1.0f);
     c[ImGuiCol_NavCursor] = ImVec4(1.0f, 0.75f, 0.20f, 1.0f);
     s.ScaleAllSizes(scale);
+}
+
+// ---------------------------------------------------------------- game art
+// The background and the title logo come from the installed game itself (work/fs/media/spr_title.xts,
+// the title screen's sprites: an XPR0 texture bundle after a small sprite table), read at run time --
+// nothing of the game is in this program. The 512x512 R5G6B5 picture is the blue VC3 emblem, the
+// 512x128 A8R8G8B8 one the "VIRTUA COP 3" logo; both swizzled and stored upside down. Without an
+// install (or with other data) the launcher keeps its plain look.
+struct Art {
+    SDL_Texture* bg = nullptr;
+    SDL_Texture* logo = nullptr;
+    int logo_w = 0, logo_h = 0;
+    bool tried = false;
+    bool stale = false;  // the install folder changed: read again
+} g_art;
+
+uint32_t swizzle(uint32_t x, uint32_t y, uint32_t lw, uint32_t lh) {
+    uint32_t o = 0, b = 0;
+    for (uint32_t i = 0; i < std::max(lw, lh); ++i) {
+        if (i < lw) o |= ((x >> i) & 1u) << b++;
+        if (i < lh) o |= ((y >> i) & 1u) << b++;
+    }
+    return o;
+}
+
+// The 512x512 background, shown at about twice that: a sharper 2x upscale than the renderer's linear
+// filter -- Catmull-Rom (bicubic) both ways, then a light unsharp mask. Once, at load (RGBA, alpha 255).
+std::vector<uint8_t> upscale2x(const std::vector<uint8_t>& src, int w, int h) {
+    auto cr = [](float t, int i) {  // Catmull-Rom weight of tap i (-1..2) at fraction t
+        const float x = std::fabs(t - float(i));
+        return x < 1 ? 1.5f * x * x * x - 2.5f * x * x + 1 : x < 2 ? -0.5f * x * x * x + 2.5f * x * x - 4 * x + 2 : 0.0f;
+    };
+    const int W = w * 2, H = h * 2;
+    std::vector<float> tmp(size_t(W) * h * 3), up(size_t(W) * H * 3);
+    for (int y = 0; y < h; ++y)  // horizontal
+        for (int X = 0; X < W; ++X) {
+            const float sx = (X + 0.5f) / 2 - 0.5f;
+            const int x0 = int(std::floor(sx));
+            const float t = sx - float(x0);
+            for (int c = 0; c < 3; ++c) {
+                float v = 0;
+                for (int i = -1; i <= 2; ++i)
+                    v += cr(t, i) * src[(size_t(y) * w + std::clamp(x0 + i, 0, w - 1)) * 4 + c];
+                tmp[(size_t(y) * W + X) * 3 + c] = v;
+            }
+        }
+    for (int Y = 0; Y < H; ++Y) {  // vertical
+        const float sy = (Y + 0.5f) / 2 - 0.5f;
+        const int y0 = int(std::floor(sy));
+        const float t = sy - float(y0);
+        for (int X = 0; X < W; ++X)
+            for (int c = 0; c < 3; ++c) {
+                float v = 0;
+                for (int i = -1; i <= 2; ++i) v += cr(t, i) * tmp[(size_t(std::clamp(y0 + i, 0, h - 1)) * W + X) * 3 + c];
+                up[(size_t(Y) * W + X) * 3 + c] = v;
+            }
+    }
+    std::vector<uint8_t> out(size_t(W) * H * 4);
+    for (int Y = 0; Y < H; ++Y)  // unsharp mask: + 0.7 x (pixel - 3x3 blur)
+        for (int X = 0; X < W; ++X)
+            for (int c = 0; c < 4; ++c) {
+                uint8_t& o = out[(size_t(Y) * W + X) * 4 + c];
+                if (c == 3) { o = 255; continue; }
+                float blur = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        blur += up[(size_t(std::clamp(Y + dy, 0, H - 1)) * W + std::clamp(X + dx, 0, W - 1)) * 3 + c] *
+                                ((dx ? 1.0f : 2.0f) * (dy ? 1.0f : 2.0f) / 16.0f);
+                const float v = up[(size_t(Y) * W + X) * 3 + c];
+                o = uint8_t(std::clamp(v + 0.7f * (v - blur), 0.0f, 255.0f) + 0.5f);
+            }
+    return out;
+}
+
+void load_art(SDL_Renderer* ren) {
+    g_art.tried = true;
+    std::FILE* f = std::fopen("work/fs/media/spr_title.xts", "rb");
+    if (!f) return;
+    std::vector<uint8_t> d;
+    uint8_t buf[65536];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) d.insert(d.end(), buf, buf + n);
+    std::fclose(f);
+    auto rd = [&](size_t o) -> uint32_t {
+        if (o + 4 > d.size()) return 0;
+        uint32_t v;
+        std::memcpy(&v, d.data() + o, 4);
+        return v;
+    };
+    size_t base = 0;
+    while (base + 12 <= d.size() && std::memcmp(d.data() + base, "XPR0", 4) != 0) base += 4;
+    if (base + 12 > d.size()) return;
+    const size_t hdr = rd(base + 8);
+    for (size_t off = base + 12; off + 20 <= base + hdr && off + 20 <= d.size(); off += 20) {
+        const uint32_t common = rd(off);
+        if (common == 0xffffffffu || (common & 0x00070000u) != 0x00040000u) break;  // not a texture: end
+        const uint32_t fmt = rd(off + 12), cf = (fmt >> 8) & 0xff, lw = (fmt >> 20) & 15, lh = (fmt >> 24) & 15;
+        const uint32_t w = 1u << lw, h = 1u << lh, bpp = cf == 6 ? 4 : 2;
+        const bool is_bg = cf == 5 && w == 512 && h == 512 && !g_art.bg;
+        const bool is_logo = cf == 6 && w == 512 && h == 128 && !g_art.logo;
+        const size_t px = base + hdr + rd(off + 4);
+        if ((!is_bg && !is_logo) || px + size_t(w) * h * bpp > d.size()) continue;
+        std::vector<uint8_t> rgba(size_t(w) * h * 4);
+        int x0 = int(w), y0 = int(h), x1 = -1, y1 = -1;  // the logo's visible part
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint8_t* s = d.data() + px + size_t(swizzle(x, y, lw, lh)) * bpp;
+                uint8_t* o = rgba.data() + (size_t(h - 1 - y) * w + x) * 4;  // (upside down)
+                if (bpp == 4) {
+                    o[0] = s[2], o[1] = s[1], o[2] = s[0], o[3] = s[3];
+                    if (s[3] > 8) {
+                        x0 = std::min(x0, int(x)), x1 = std::max(x1, int(x));
+                        y0 = std::min(y0, int(h - 1 - y)), y1 = std::max(y1, int(h - 1 - y));
+                    }
+                } else {
+                    const uint32_t v = s[0] | (s[1] << 8);
+                    o[0] = uint8_t(((v >> 11) & 31) * 255 / 31), o[1] = uint8_t(((v >> 5) & 63) * 255 / 63);
+                    o[2] = uint8_t((v & 31) * 255 / 31), o[3] = 255;
+                }
+            }
+        int tx = 0, ty = 0, tw = int(w), th = int(h);
+        if (is_logo) {
+            if (x1 < x0 || y1 < y0) continue;
+            tx = x0, ty = y0, tw = x1 - x0 + 1, th = y1 - y0 + 1;
+        }
+        int stride = int(w);
+        if (is_bg) rgba = upscale2x(rgba, int(w), int(h)), tw = th = stride = int(w) * 2;
+        SDL_Texture* t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, tw, th);
+        if (!t) continue;
+        SDL_UpdateTexture(t, nullptr, rgba.data() + (size_t(ty) * stride + tx) * 4, stride * 4);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        if (is_bg) g_art.bg = t;
+        else g_art.logo = t, g_art.logo_w = tw, g_art.logo_h = th;
+    }
+    std::fprintf(stderr, "[launcher] game art: background %s, logo %s\n", g_art.bg ? "yes" : "no",
+                 g_art.logo ? "yes" : "no");
+}
+
+// The background fills the window (cropped, not stretched), darkened so the settings stay readable.
+void draw_background(SDL_Renderer* ren) {
+    if (!g_art.bg) return;
+    int ow = 0, oh = 0;
+    SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
+    if (ow <= 0 || oh <= 0) return;
+    SDL_SetRenderScale(ren, 1.0f, 1.0f);
+    const float side = float(std::max(ow, oh));
+    const SDL_FRect dst{(float(ow) - side) / 2, (float(oh) - side) / 2, side, side};
+    SDL_RenderTexture(ren, g_art.bg, nullptr, &dst);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(ren, 6, 8, 14, 175);
+    SDL_RenderFillRect(ren, nullptr);
 }
 
 // ---------------------------------------------------------------- controls page
@@ -395,6 +547,7 @@ bool g_location_failed = false;  // the chosen install folder couldn't be writte
 void apply_location(const std::string& dir) {
     g_location_failed = !settings::relocate(dir);
     install::use_location(install::location());
+    g_art.stale = true;
     if (g_location_failed) return;
     log::move_to(install::location());
     settings::tidy_default_folder();
@@ -704,17 +857,31 @@ bool run() {
             if (ImGui::GetFrameCount() == f) io.AddMouseButtonEvent(0, true);
             if (ImGui::GetFrameCount() == f + 2) io.AddMouseButtonEvent(0, false);
         }
+        // The game art, once the game is installed (again after an install or a folder change).
+        if (g_art.stale) {
+            if (g_art.bg) SDL_DestroyTexture(g_art.bg);
+            if (g_art.logo) SDL_DestroyTexture(g_art.logo);
+            g_art = Art{};
+        }
+        if (const bool inst = install::progress().state != 1 && install::installed(); inst && !g_art.tried)
+            load_art(ren);
+        else if (install::progress().state == 1)
+            g_art.tried = false;
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
+        if (g_art.bg) ImGui::SetNextWindowBgAlpha(0.0f);  // (the background shows through)
         ImGui::Begin("launcher", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 
-        ImGui::SetWindowFontScale(1.6f);
-        ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "VIRTUA COP 3");
-        ImGui::SetWindowFontScale(1.0f);
-        ImGui::SameLine();
-        ImGui::TextDisabled("  static recompilation");
+        if (g_art.logo) {  // the game's own logo (see load_art)
+            const float lh = ImGui::GetFontSize() * 3.0f;
+            ImGui::Image(ImTextureID(intptr_t(g_art.logo)), ImVec2(lh * float(g_art.logo_w) / float(g_art.logo_h), lh));
+        } else {
+            ImGui::SetWindowFontScale(1.6f);
+            ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "VIRTUA COP 3");
+            ImGui::SetWindowFontScale(1.0f);
+        }
         ImGui::Spacing();
 
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
@@ -904,6 +1071,8 @@ bool run() {
         SDL_SetRenderScale(ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
         SDL_SetRenderDrawColor(ren, 15, 18, 26, 255);
         SDL_RenderClear(ren);
+        draw_background(ren);
+        SDL_SetRenderScale(ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ren);
         // VC3_LAUNCHER_AUTODIR=folder (testing): pick it as the install folder at frame 3.
         if (const char* ad = std::getenv("VC3_LAUNCHER_AUTODIR"); ad && ImGui::GetFrameCount() == 3) {
@@ -954,6 +1123,9 @@ bool run() {
 
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+    if (g_art.bg) SDL_DestroyTexture(g_art.bg);
+    if (g_art.logo) SDL_DestroyTexture(g_art.logo);
+    g_art = Art{};
     ImGui::DestroyContext();
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
