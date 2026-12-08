@@ -595,8 +595,43 @@ void vblank_thread() {
             next = Clock::now();
             continue;
         }
-        // Phase-locked loop: steer the tick to fall halfway between two display refreshes.
-        if (g_vs_locked.load(std::memory_order_relaxed)) {
+        // VC3_FAST_UNTIL=S (testing): run the game's frame clock VC3_FAST_FACTOR times
+        // faster (default 4) for its first S seconds of run time -- to reach a late scene in a
+        // scripted run quickly, then play it at normal speed.
+        static const double fast_until = std::getenv("VC3_FAST_UNTIL") ? std::atof(std::getenv("VC3_FAST_UNTIL")) : 0;
+        static const double fast_factor = std::getenv("VC3_FAST_FACTOR") ? std::max(1.0, std::atof(std::getenv("VC3_FAST_FACTOR"))) : 4.0;
+        const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed);
+        // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
+        static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
+        const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
+        {  // (for the log) the speed a fast-forward reached, when it ends
+            static bool was = false;
+            static u64 f0 = 0;
+            static Clock::time_point t0;
+            if (hold && !was) f0 = g.frames, t0 = Clock::now();
+            if (!hold && was) {
+                const double s = std::chrono::duration<double>(Clock::now() - t0).count();
+                if (s > 0.5)
+                    std::fprintf(stderr, "[nv2a] fast-forward: %.1f s at %.2fx (asked %.0fx), tick period %.4f ms\n", s, double(g.frames - f0) / (s * 60.0),
+                                 hold_factor, period / 1e6);
+            }
+            was = hold;
+        }
+        // VC3_SLOW_AFTER=V:F (testing): from guest vblank V on, the frame clock F times slower (every frame
+        // of a scene captured by a slow renderer, e.g. VC3_WINDOW_SHOT without dropped frames).
+        static const double slow_after = std::getenv("VC3_SLOW_AFTER") ? std::atof(std::getenv("VC3_SLOW_AFTER")) : 0;
+        static const double slow_factor = [] {
+            const char* e = std::getenv("VC3_SLOW_AFTER");
+            const char* c = e ? std::strchr(e, ':') : nullptr;
+            return c ? std::max(1.0, std::atof(c + 1)) : 4.0;
+        }();
+        const double slow = slow_after > 0 && double(g.frames) >= slow_after ? slow_factor : 1.0;
+        // Phase-locked loop: steer the tick to fall halfway between two display refreshes. Not while fast-forwarding
+        // (the ticks don't follow the display then; steering them pulled the period to its 1% limit, so the game ran
+        // 1% off after a fast-forward until the lock pulled it back, and held the fast-forward to ~7.6x of 8x): the period stays as it was and the lock picks up again.
+        if (hold || fast) {
+            seen_reports = g_vs_reports.load(std::memory_order_acquire);
+        } else if (g_vs_locked.load(std::memory_order_relaxed)) {
             const u64 r = g_vs_reports.load(std::memory_order_acquire);
             if (r != seen_reports) {
                 seen_reports = r;
@@ -613,24 +648,6 @@ void vblank_thread() {
         } else {
             period += (kPeriod - period) * 0.01;  // relax back to the nominal rate
         }
-        // VC3_FAST_UNTIL=S (testing): run the game's frame clock VC3_FAST_FACTOR times
-        // faster (default 4) for its first S seconds of run time -- to reach a late scene in a
-        // scripted run quickly, then play it at normal speed.
-        static const double fast_until = std::getenv("VC3_FAST_UNTIL") ? std::atof(std::getenv("VC3_FAST_UNTIL")) : 0;
-        static const double fast_factor = std::getenv("VC3_FAST_FACTOR") ? std::max(1.0, std::atof(std::getenv("VC3_FAST_FACTOR"))) : 4.0;
-        const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed);
-        // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
-        static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
-        const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
-        // VC3_SLOW_AFTER=V:F (testing): from guest vblank V on, the frame clock F times slower (every frame
-        // of a scene captured by a slow renderer, e.g. VC3_WINDOW_SHOT without dropped frames).
-        static const double slow_after = std::getenv("VC3_SLOW_AFTER") ? std::atof(std::getenv("VC3_SLOW_AFTER")) : 0;
-        static const double slow_factor = [] {
-            const char* e = std::getenv("VC3_SLOW_AFTER");
-            const char* c = e ? std::strchr(e, ':') : nullptr;
-            return c ? std::max(1.0, std::atof(c + 1)) : 4.0;
-        }();
-        const double slow = slow_after > 0 && double(g.frames) >= slow_after ? slow_factor : 1.0;
         next += std::chrono::nanoseconds(s64(hold ? period / std::min(hold_factor, 16.0) : fast ? period / fast_factor : period * slow));
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
@@ -2010,6 +2027,52 @@ bool present() {
     }
     const auto t_swap = Clock::now();
     m_worst_work = std::max(m_worst_work, std::chrono::duration<double, std::milli>(t_swap - now).count());
+    // A new picture goes up a fixed time after its tick. With the game on its own timer (a display that isn't ~60 Hz)
+    // the time from tick to present followed the picture work and the queue (0.2-8 ms): on a
+    // variable-refresh display (G-Sync / FreeSync / VRR), where each present is a refresh, the pictures' time on screen
+    // wobbled 15-18 ms (a VRR desktop). The due time: how late presents get ready (97th percentile of the last
+    // 4 s, + 0.3 ms), so nearly all go at the same point after their tick; a later one goes at once and raises it.
+    // (hotd3-recomp does the same.) Not with the vsync lock (the refreshes pace those), paused, or fast-forwarding.
+    // Only on displays above 65 Hz (where variable refresh happens): at a fixed 60 Hz the refreshes set the rhythm and
+    // the wait only added delay (Windows 60 Hz, compositor bypassed: 99.2% vs 98.2% on time, +3.5 ms).
+    // Linux only: Windows on a high-refresh display (fullscreen 120 Hz mode) measured the same with and without it (on screen:
+    // 232 vs 219 late pictures a minute, 50.0% vs 48.9% within 1 ms) -- the wait only added latency there.
+    // VC3_PRESENT_DUE=0: off, =1: on (Windows too). The wait itself is right before the submit, in the Vulkan presenter. Vulkan only: its
+    // presenter's own work (image, recording, the queue it shares with the GPU thread) is what varied; OpenGL's swaps
+    // already leave 0.4 ms after the tick, 0.1 ms apart (a due time only added ~4 ms there).
+    static double due_ms = 2.0;
+    static long long due_tick_ns = 0;  // the tick of the present that waits (0: none)
+    due_tick_ns = 0;
+    static const bool due_on = [] {
+        const char* e = std::getenv("VC3_PRESENT_DUE");
+#ifdef _WIN32
+        return e && !std::strcmp(e, "1");
+#else
+        return !(e && !std::strcmp(e, "0"));
+#endif
+    }();
+    if (due_on && g_vulkan && g_refresh > 65.0 && fresh && !g_vs_locked.load(std::memory_order_relaxed) && !pause::active() && !g_fast_hold.load(std::memory_order_relaxed)) {
+        const s64 t = g_tick_ns.load(std::memory_order_relaxed);
+        const double since = double(to_ns(Clock::now()) - t) / 1e6;
+        if (t && since >= 0 && since < 16.0) due_tick_ns = t;
+    }
+    // Learn from when a present was ready (just before its wait).
+    auto learn = [](double ready) {
+        if (ready < 0 || ready >= 16.0) return;
+        static double ring[240] = {};
+        static int n = 0;
+        ring[n % 240] = ready;
+        if (++n % 60 == 0 && n >= 240) {
+            double sorted[240];
+            std::copy(std::begin(ring), std::end(ring), sorted);
+            std::nth_element(sorted, sorted + 232, sorted + 240);
+            due_ms = sorted[232] + 0.3;
+        }
+        if (ready > due_ms) due_ms += (ready - due_ms) * 0.25;
+        due_ms = std::clamp(due_ms, 0.5, 6.0);
+        if (static const bool tp2 = std::getenv("VC3_TRACE_PRESENT") != nullptr; tp2 && n % 600 == 0)
+            std::fprintf(stderr, "[present] due %.2f ms after the tick\n", due_ms);
+    };
 #ifdef VC3_HAVE_VULKAN
     if (g_vulkan) {
         int w = 0, h = 0;
@@ -2026,11 +2089,26 @@ bool present() {
 #endif
             vkp::note_screen_meta(g_tick_ns.load(std::memory_order_relaxed), vb, cnt);
         }
+        if (due_tick_ns) vkp::set_present_not_before(due_tick_ns + s64(due_ms * 1e6));
         vkp::present(x, y, pw, ph, rects, images);
+        if (due_tick_ns) learn(double(vkp::present_ready_ns() - due_tick_ns) / 1e6);
     } else
 #endif
     {
         SDL_GL_SwapWindow(g_window);
+        if (static const bool tp3 = std::getenv("VC3_TRACE_PRESENT") != nullptr; tp3 && fresh && !pause::active()) {
+            // (testing) how evenly swaps leave after their tick: spread of tick -> swap, per 600 new pictures
+            static double sum = 0, sum2 = 0, worst = 0;
+            static int k = 0;
+            const double d = double(to_ns(Clock::now()) - g_tick_ns.load(std::memory_order_relaxed)) / 1e6;
+            if (d >= 0 && d < 16.0) sum += d, sum2 += d * d, worst = std::max(worst, d), ++k;
+            if (k == 600) {
+                const double m = sum / k;
+                std::fprintf(stderr, "[present] GL swap after the tick: mean %.2f ms, spread %.2f ms, latest %.2f ms\n", m,
+                             std::sqrt(std::max(0.0, sum2 / k - m * m)), worst);
+                sum = sum2 = worst = 0, k = 0;
+            }
+        }
         // Hard sync (OpenGL, VSync): wait here until the swap is done. Otherwise the driver queues
         // frames ahead -- NVIDIA on Windows up to 3, plus the copy on Optimus laptops -- which adds
         // input lag and makes the time a present returns say little about the real refresh (which

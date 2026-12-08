@@ -72,6 +72,10 @@ const std::vector<Option> kOptions = {
      "A crosshair at each player's aim point (colors below), shown while that player is "
      "in a game (from pressing start until game over; either side can play alone).",
      {{"on", "On"}, {"off", "Off"}}, "on"},
+    {"crosshair_style", "VC3_CROSSHAIR_STYLE", "Display", "Crosshair style",
+     "Standard: a crosshair in each player's color.\nGame cursor: the game's own aiming rings from its menus "
+     "(player 1 cyan, player 2 red).\nCustom: an image of your own for each player.",
+     {{"standard", "Standard"}, {"game", "Game cursor"}, {"custom", "Custom"}}, "standard"},
     {"crosshair_color_p1", "VC3_CROSSHAIR_COLOR_P1", "Display", "P1 crosshair color",
      "Player 1's crosshair. (In the game itself player 1's shots and sparks are blue, player 2's red.) "
      "A custom crosshair image is shown in its own colors.",
@@ -135,6 +139,11 @@ const std::vector<Option> kOptions = {
     {"advertise_sound", "VC3_ADVERTISE_SOUND", "Game", "Attract mode sound",
      "Sound during the attract demo.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "On (factory)"}, {"0", "Off"}}, "menu"},
+    {"region", "VC3_REGION", "Game", "Region",
+     "Which version of the game: Japan or export."
+     "\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"1", "Export (English subtitles and screens)"},
+      {"0", "Japan (Japanese subtitles and screens)"}}, "1"},
     {"cheat_ammo", "VC3_CHEAT_AMMO", "Cheats", "Infinite ammo",
      "The magazine never runs out (no reloading needed); special weapons keep their ammo.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
@@ -153,8 +162,8 @@ const std::vector<Option> kOptions = {
      "get through a section quickly. Sound and music don't keep up while it's held.",
      {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}}, "0"},
     {"cheat_weapon", "VC3_CHEAT_WEAPON", "Cheats", "Weapon",
-     "Start every mission with this weapon. Press \"Change weapon\" to switch to the handgun, or to get it back "
-     "after picking up another weapon.\nAll weapons: press \"Change weapon\" to step through every weapon.",
+     "Start every mission with this weapon. Press the Change weapon button to switch to the handgun, or to get it "
+     "back after picking up another weapon.\nAll weapons: press the Change weapon button to step through every weapon.",
      // value = the game's weapon type + 1 (hooks.cpp)
      {{"0", "Off"}, {"3", "G36C assault rifle"}, {"4", "MP7 machine gun"}, {"5", "M4 shotgun"},
       {"6", "M629 magnum"}, {"11", "LMG249 machine gun"}, {"10", "SAM-92A missile launcher"},
@@ -169,7 +178,23 @@ const std::vector<Option> kOptions = {
     {"pad_sensitivity", nullptr, "Controls", "",  "",
      {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"},
       {"3", "300%"}, {"4", "400%"}}, "1"},
+// Per player, gyro aiming (shown with the stick settings while aiming with a gamepad stick, relative mode).
+#define VC3_GYRO_OPTIONS(P)                                                                                              \
+    {P "_gyro", nullptr, "Controls", "Gyro aim",                                                                       \
+     "Turning and tilting the gamepad moves the crosshair, like a mouse; the stick still works too. For gamepads "    \
+     "with a gyro: DualSense, DualShock 4, Switch Pro Controller, Joy-Con, Steam Deck.",                               \
+     {{"0", "Off"}, {"1", "On"}}, "0"},                                                                                 \
+    {P "_gyro_sensitivity", nullptr, "Controls", "Gyro speed",                                                         \
+     "How far the crosshair moves for a turn of the gamepad. 100%: a turn of about 30 degrees crosses the screen.",   \
+     {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, \
+      {"3", "300%"}, {"4", "400%"}}, "1"},
 #define VC3_PAD_OPTIONS(P)                                                                                               \
+    {P "_pad_mode", nullptr, "Controls", "Stick mode",                                                                 \
+     "Relative: tilting the stick moves the crosshair.\nAbsolute: the stick's position is the crosshair's position "  \
+     "(centre = screen centre, full tilt = screen edge). Light gun: for light guns and gun adapters that act as a "    \
+     "gamepad (exact, as the gun reports it). Thumbstick: for a gamepad's own stick (reaches the corners).",           \
+     {{"relative", "Relative"}, {"absolute", "Absolute (light gun)"}, {"absolute_stick", "Absolute (thumbstick)"}},    \
+     "relative"},                                                 \
     {P "_pad_sensitivity", nullptr, "Controls", "Aim speed",                                                           \
      "How fast the gamepad stick (or the aim keys) moves the crosshair.",                                              \
      {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, \
@@ -182,6 +207,9 @@ const std::vector<Option> kOptions = {
      "Linear: speed follows the tilt evenly. Precise: small tilts move the crosshair slower, for fine "              \
      "aiming, while full tilt is as fast as before.",                                                                  \
      {{"linear", "Linear"}, {"precise", "Precise"}}, "linear"},
+    VC3_GYRO_OPTIONS("p1")
+    VC3_GYRO_OPTIONS("p2")
+#undef VC3_GYRO_OPTIONS
     VC3_PAD_OPTIONS("p1")
     VC3_PAD_OPTIONS("p2")
 #undef VC3_PAD_OPTIONS
@@ -200,6 +228,9 @@ const std::vector<Option> kOptions = {
      "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit, on each player's "
      "gamepad.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
+    {"adaptive_triggers", "VC3_ADAPTIVE_TRIGGERS", "Controls", "Adaptive triggers",
+     "On a DualSense gamepad, the fire and reload triggers resist like the weapon in hand: each gun feels different.",
+     {{"1", "On"}, {"0", "Off"}}, "1"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
      "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
      "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "
@@ -210,26 +241,28 @@ const std::vector<Option> kOptions = {
     {"p1_pad", nullptr, "Controls", "", "", {}, "1"},
     {"p1_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},
     {"p1_reload", nullptr, "Controls", "", "", {}, "mouse:right,pad:lefttrigger"},
-    {"p1_pedal", nullptr, "Controls", "", "", {}, "key:Space,pad:a"},
-    {"p1_change", nullptr, "Controls", "", "", {}, "mouse:middle,key:E,pad:x"},
+    {"p1_pedal", nullptr, "Controls", "", "", {}, "key:Space,pad:a,mouse:z"},
+    {"p1_change", nullptr, "Controls", "", "", {}, "mouse:middle,key:E,pad:x,mouse:c"},
     {"p1_start", nullptr, "Controls", "", "", {}, "key:1,pad:start,mouse:plus"},
     {"p1_coin", nullptr, "Controls", "", "", {}, "key:5,pad:back,mouse:minus"},
     {"p1_up", nullptr, "Controls", "", "", {}, "key:Up,pad:dpup"},
     {"p1_down", nullptr, "Controls", "", "", {}, "key:Down,pad:dpdown"},
     {"p1_left", nullptr, "Controls", "", "", {}, "key:Left,pad:dpleft"},
     {"p1_right", nullptr, "Controls", "", "", {}, "key:Right,pad:dpright"},
+    {"p1_recenter", nullptr, "Controls", "", "", {}, "pad:rightstick"},
     {"p2_aim", nullptr, "Controls", "", "", {}, "pad"},
     {"p2_pad", nullptr, "Controls", "", "", {}, "2"},
     {"p2_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},
     {"p2_reload", nullptr, "Controls", "", "", {}, "mouse:right,pad:lefttrigger"},
-    {"p2_pedal", nullptr, "Controls", "", "", {}, "pad:a"},
-    {"p2_change", nullptr, "Controls", "", "", {}, "mouse:middle,pad:x"},
+    {"p2_pedal", nullptr, "Controls", "", "", {}, "pad:a,mouse:z"},
+    {"p2_change", nullptr, "Controls", "", "", {}, "mouse:middle,pad:x,mouse:c"},
     {"p2_start", nullptr, "Controls", "", "", {}, "key:2,pad:start,mouse:plus"},
     {"p2_coin", nullptr, "Controls", "", "", {}, "key:6,pad:back,mouse:minus"},
     {"p2_up", nullptr, "Controls", "", "", {}, "pad:dpup"},
     {"p2_down", nullptr, "Controls", "", "", {}, "pad:dpdown"},
     {"p2_left", nullptr, "Controls", "", "", {}, "pad:dpleft"},
     {"p2_right", nullptr, "Controls", "", "", {}, "pad:dpright"},
+    {"p2_recenter", nullptr, "Controls", "", "", {}, "pad:rightstick"},
     {"test", nullptr, "Controls", "", "", {}, "key:F2"},
     {"service", nullptr, "Controls", "", "", {}, "key:F3"},
     {"pause", nullptr, "Controls", "", "", {}, "key:Escape,pad:guide"},
@@ -313,6 +346,16 @@ void load() {
     for (const char* k : {"p1_aim", "p2_aim"})
         if (g_values[k] == "none")
             if (const Option* o = find(k)) g_values[k] = o->def;
+    // Nunchuk C / Z (v0.1.24) in the defaults: buttons still as the old defaults get them -- in settings saved before
+    // (without p1_gyro, also new then), so a player who takes them out again keeps that.
+    static const char* const kNunchukDefaults[][2] = {{"p1_pedal", "key:Space,pad:a"}, {"p1_change", "mouse:middle,key:E,pad:x"},
+                                                      {"p2_pedal", "pad:a"}, {"p2_change", "mouse:middle,pad:x"}};
+    for (const auto& [k, old] : kNunchukDefaults)
+        if (!seen.count("p1_gyro") && seen.count(k) && g_values[k] == old)
+            if (const Option* o = find(k)) g_values[k] = o->def;
+    // Crosshair images from before the style setting: they were used whenever set, so the style is Custom.
+    if (!seen.count("crosshair_style") && (!g_values["crosshair_image_p1"].empty() || !g_values["crosshair_image_p2"].empty()))
+        g_values["crosshair_style"] = "custom";
     // The shared gamepad aim speed of before: to each player who hasn't one of their own.
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})
@@ -381,10 +424,21 @@ void set(const char* key, const std::string& value) { g_values[key] = value; }
 std::set<std::string> g_external;
 bool g_applied = false;
 
+bool crosshair_row_hidden(const char* key) {
+    if (std::strncmp(key, "crosshair_", 10)) return false;
+    if (get("crosshair") == "off") return true;
+    return !std::strncmp(key, "crosshair_color_", 16) && get("crosshair_style") != "standard";
+}
+
 bool overridden(const char* key) {
     const Option* o = find(key);
     if (!o || !o->env) return false;
     return g_applied ? g_external.count(key) != 0 : std::getenv(o->env) != nullptr;
+}
+
+void unexport() {
+    for (const auto& o : kOptions)
+        if (o.env && !overridden(o.key)) platform::unset_env(o.env);
 }
 
 void apply() {

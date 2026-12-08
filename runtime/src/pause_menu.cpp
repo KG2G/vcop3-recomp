@@ -1,4 +1,5 @@
 #include "pause_menu.h"
+#include "gpu/crosshair_image.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include "gpu/gl_backend.h"
 #include "gpu/nv2a.h"
 #include "imgui.h"
+#include "imgui_internal.h"  // (NavMoveRequestTryWrapping)
 #include "imgui_impl_sdlrenderer3.h"
 #include "io/input.h"
 #include "io/jvs.h"
@@ -29,7 +31,7 @@ SDL_Renderer* g_ren = nullptr;
 int g_w = 0, g_h = 0, g_x = 0, g_y = 0;  // the panel: size and place in the window (pixels)
 float g_scale = 0;
 enum class Page { kMain, kOptions } g_page = Page::kMain;
-bool g_focus_first = false, g_exit = false, g_saving = true;
+bool g_focus_first = false, g_exit = false, g_to_launcher = false, g_saving = true;
 std::vector<uint32_t> g_px;
 uint64_t g_version = 0;
 gpu::dev::OverlayImage g_img{};
@@ -37,12 +39,20 @@ bool g_has_img = false;
 Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 int g_page_frames = 0;  // frames drawn since the page (or the menu) opened
+// Options: the keyboard / gamepad focus is on Back (last frame): Down from there scrolls the list to its top.
+bool g_back_focused = false;
+ImGuiID g_first_row_id = 0;  // the Options list's first row (Up there goes round to Back)
+std::string g_last_row_key;  // the Options list's last row (Up on Back goes round to it)
+bool g_focus_last_row = false;
+// The left stick as the D-pad (up, down, left, right): which way each holds.
+const ImGuiKey kDirKeys[4] = {ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight};
+bool g_stick_dir[4] = {}, g_dpad_dir[4] = {};
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble",
-                                    "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve",
-                                    "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve",
+const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble", "adaptive_triggers",
+                                    "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro", "p1_gyro_sensitivity",
+                                    "p2_pad_mode", "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
                                     "p1_mouse_sensitivity", "p2_mouse_sensitivity", "skip_launcher"};
 
 void destroy() {
@@ -136,6 +146,8 @@ void apply(const char* key, const std::string& v) {
     else if (!std::strcmp(key, "fullscreen")) {
         if ((v == "1") != gpu::fullscreen_on()) gpu::toggle_fullscreen();
     } else if (!std::strcmp(key, "vsync")) gpu::set_vsync(v != "0");
+    else if (!std::strcmp(key, "crosshair_style"))
+        gpu::crosshair::set_style(settings::get("crosshair_style"));
     else if (!std::strcmp(key, "crosshair") || !std::strcmp(key, "crosshair_size"))
         gpu::set_crosshair(settings::get("crosshair") != "off", float(std::atof(settings::get("crosshair_size").c_str())));
     else if (!std::strcmp(key, "crosshair_color_p1")) gpu::set_crosshair_color(0, v);
@@ -184,6 +196,7 @@ void test_open(bool want, bool options) {
     if (!want && pause::menu_open()) close();
 }
 bool exit_requested() { return g_exit; }
+bool launcher_requested() { return g_to_launcher; }
 const gpu::dev::OverlayImage* image() { return pause::menu_open() && g_has_img ? &g_img : nullptr; }
 
 bool handle_event(SDL_Window* win, const SDL_Event& e) {
@@ -194,8 +207,8 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
     }
     // While paused: quitting, window events and the fullscreen keys still work as usual.
     if (e.type == SDL_EVENT_QUIT || (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST)) return false;
-    if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
-        return false;
+    if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_F11 || e.key.key == SDLK_F9 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
+        return false;  // (F9: a capture of the menu too)
     if (toggle) {
         back();
         return true;
@@ -229,18 +242,29 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
                 back();
                 break;
             }
-            if (const ImGuiKey k = pad_key(e.gbutton.button); k != ImGuiKey_None) io.AddKeyEvent(k, down);
+            if (const ImGuiKey k = pad_key(e.gbutton.button); k != ImGuiKey_None) {
+                bool held = down;
+                for (int d = 0; d < 4; d++)
+                    if (kDirKeys[d] == k) g_dpad_dir[d] = down, held = down || g_stick_dir[d];  // (with the stick)
+                io.AddKeyEvent(k, held);
+            }
             break;
         }
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+            // The left stick works exactly like the D-pad: one step per push, the D-pad's key repeat while held.
+            // (Fed as ImGui's analog stick it also scrolled the list by its own -- with a stick resting slightly off
+            // centre, by itself -- and its steps fought the wraps at the list's ends.) Hysteresis: on past half
+            // way, off again below a third, so a stick held near the threshold doesn't step twice.
             const float v = float(e.gaxis.value) / 32767.0f;
-            if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-                io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, v < -0.5f, v < 0 ? -v : 0);
-                io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, v > 0.5f, v > 0 ? v : 0);
-            } else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
-                io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, v < -0.5f, v < 0 ? -v : 0);
-                io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, v > 0.5f, v > 0 ? v : 0);
-            }
+            auto stick = [&](int neg, int pos) {
+                for (const int d : {neg, pos}) {
+                    const float along = d == neg ? -v : v;
+                    const bool on = g_stick_dir[d] ? along > 0.33f : along > 0.5f;
+                    if (on != g_stick_dir[d]) g_stick_dir[d] = on, io.AddKeyEvent(kDirKeys[d], on || g_dpad_dir[d]);
+                }
+            };
+            if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) stick(0, 1);
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) stick(2, 3);
             break;
         }
         default: break;
@@ -297,6 +321,7 @@ void frame(SDL_Window* win) {
             g_focus_first = true;
         }
         ImGui::Spacing();
+        if (ImGui::Button("Exit to launcher", ImVec2(bw, 0))) g_to_launcher = true;
         if (ImGui::Button("Exit to desktop", ImVec2(bw, 0))) g_exit = true;
     } else {
         const float label_w = bw * 0.48f;
@@ -311,9 +336,21 @@ void frame(SDL_Window* win) {
         // (The scroll bar is always there: one that appeared a frame late narrowed the rows -- the contents jumped.)
         ImGui::BeginChild("##options", ImVec2(0, list_h), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_AlwaysVerticalScrollbar);
         const float row_w = ImGui::GetContentRegionAvail().x;
+        // Down on Back: round to the top (the list from its top, so the wrap lands on the first row, not the first
+        // one showing). Arriving on Back leaves the list where it is.
+        if (g_back_focused && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)))
+            ImGui::SetScrollY(0);
+        // Up on Back: the row above Back is the list's last one (scrolled to), not the lowest one showing.
+        if (g_back_focused && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+            (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp)))
+            g_focus_last_row = true;
+        const bool focus_last = g_focus_last_row && !g_back_focused;  // (the frame after: ImGui's own move is done)
+        if (focus_last) g_focus_last_row = false;
+        bool first_row = true;
+        std::string last_row;
         for (const char* key : kOptionKeys) {
             const settings::Option* o = find_option(key);
-            if (!o) continue;
+            if (!o || settings::crosshair_row_hidden(key)) continue;  // (as in the launcher)
             // A player's stick settings: only while they aim with a gamepad stick (the aim speed also for keys).
             std::string label = o->label;
             if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
@@ -322,6 +359,10 @@ void frame(SDL_Window* win) {
                 if (std::strstr(key, "_mouse_sensitivity")) {
                     if (aim != "mouse" && aim.rfind("raw:", 0) != 0) continue;  // (a mouse: the system one or a separate one)
                 } else if (!stick && !(aim == "keys" && std::strstr(key, "_pad_sensitivity"))) continue;
+                else if (std::strstr(key, "_gyro_sensitivity") && settings::get((std::string(key, 3) + "gyro").c_str()) != "1") continue;
+                else if (std::strstr(key, "_gyro") && io::input::pad_lacks_gyro(key[1] - '1')) continue;
+                else if (stick && !std::strstr(key, "_pad_mode") &&
+                         settings::get((std::string(key, 3) + "pad_mode").c_str()).rfind("absolute", 0) == 0) continue;  // (no speed etc.)
                 label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
             }
             std::string cur = settings::get(key);
@@ -336,6 +377,9 @@ void frame(SDL_Window* win) {
             ImGui::SetNextItemWidth(-1);
             ImGui::BeginDisabled(locked);
             if (first) ImGui::SetKeyboardFocusHere(), ImGui::SetNavCursorVisible(true), first = false;  // (keys work at once)
+            if (first_row) g_first_row_id = ImGui::GetID((std::string("##") + key).c_str()), first_row = false;
+            if (focus_last && g_last_row_key == key) ImGui::SetKeyboardFocusHere();
+            last_row = key;
             if (ImGui::BeginCombo((std::string("##") + key).c_str(), cur_label)) {
                 for (const auto& c : o->choices) {
                     const bool sel = cur == c.value;
@@ -352,9 +396,17 @@ void frame(SDL_Window* win) {
         }
         // (all rows, whatever the area shows: the last row's bottom plus the area's padding below, as above them)
         g_list_h = ImGui::GetCursorPosY() - st.ItemSpacing.y + ImGui::GetCursorStartPos().y;
+        g_last_row_key = last_row;
         ImGui::EndChild();
         ImGui::Spacing();
+        // Up on the first row: round to Back (the rows are in their own scroll area, where ImGui's wrap doesn't reach).
+        if (GImGui->NavCursorVisible && GImGui->NavId == g_first_row_id && g_first_row_id &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+            (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp)))
+            ImGui::SetKeyboardFocusHere();
         if (ImGui::Button("Back", ImVec2(bw, 0))) back();
+        const bool on_back = ImGui::IsItemFocused() && GImGui->NavCursorVisible;  // (by keys / gamepad, not a click)
+        g_back_focused = on_back;
         // The panel asks for room for every row; the window's height caps it (then the rows scroll).
         hidden_h = std::max(0.0f, g_list_h - list_h);
         (void)list_y;
@@ -367,13 +419,15 @@ void frame(SDL_Window* win) {
     const bool list_known = page == 0 || (list_before > 0 && std::abs(g_list_h - list_before) < 0.5f);
     // (A page's first two frames aren't shown either: the keyboard / gamepad focus frame only appears on its third.)
     const bool fitted = g_page_frames >= 3 && list_known && (std::abs(int(g_content_h[page] + 0.5f) - ph) <= 1 || ph >= wh - 8);
+    // Down past the last row goes round to the first, up from the first to the last (as in the launcher).
+    ImGui::NavMoveRequestTryWrapping(ImGui::GetCurrentWindow(), ImGuiNavMoveFlags_LoopY);
     ImGui::End();
     if (std::getenv("VC3_TRACE_MENU")) {
         static bool last_popup = false;
         const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-        if (popup != last_popup || ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-            std::fprintf(stderr, "[menu] frame %d: popup %d space %d down %d\n", ImGui::GetFrameCount(), popup,
-                         ImGui::IsKeyPressed(ImGuiKey_Space), ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+        if (popup != last_popup || ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+            std::fprintf(stderr, "[menu] frame %d: popup %d space %d down %d focus %08x\n", ImGui::GetFrameCount(), popup,
+                         ImGui::IsKeyPressed(ImGuiKey_Space), ImGui::IsKeyPressed(ImGuiKey_DownArrow), unsigned(GImGui->NavId));
         last_popup = popup;
     }
     ImGui::Render();

@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <imgui_internal.h>  // (NavMoveRequestTryWrapping)
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
 
@@ -236,7 +237,13 @@ std::string pretty(const std::string& tok) {
     if (c == std::string::npos) return tok;
     const std::string k = tok.substr(0, c), n = tok.substr(c + 1);
     if (k == "key") return n;
-    if (k == "mouse") return "Mouse " + n;
+    if (k == "mouse") {  // (a Nunchuk's, on a Wiimote)
+        if (n == "c" || n == "z") return "Nunchuk " + std::string(1, char(std::toupper(n[0])));
+        static const char* const kStick[][2] = {{"nup", "up"}, {"ndown", "down"}, {"nleft", "left"}, {"nright", "right"}};
+        for (const auto& st : kStick)
+            if (n == st[0]) return std::string("Nunchuk stick ") + st[1];
+        return "Mouse " + n;
+    }
     if (k == "pad") return "Pad " + n;
     return tok;
 }
@@ -267,6 +274,10 @@ std::string captured(const SDL_Event& e) {
                 case SDL_BUTTON_X2: return "mouse:x2";
                 default: return "";
             }
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:  // a joystick aim device (not a gamepad): its buttons are the device's
+            if (SDL_IsGamepad(e.jbutton.which)) return "";
+            if (const char* n = io::input::device_button_name(e.jbutton.button)) return std::string("mouse:") + n;
+            return "";
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             return std::string("pad:") + SDL_GetGamepadStringForButton(SDL_GamepadButton(e.gbutton.button));
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -307,10 +318,12 @@ void controls_page(float label_w) {
     }
     static std::vector<io::input::Device> devices;
     static bool raw_ok = true;
+    static std::vector<std::string> denied;
     static Uint64 scanned = 0;
     if (!scanned || SDL_GetTicks() - scanned > 3000) {  // devices come and go
         devices = io::input::aim_devices();
         io::input::raw_device_names(&raw_ok);
+        denied = io::input::unopenable_devices();
         scanned = SDL_GetTicks();
     }
     for (int p = 0; p < 2; ++p) {
@@ -354,10 +367,21 @@ void controls_page(float label_w) {
         const bool stick = aim == "pad" || aim == "pad_left";
         const bool mouse = aim == "mouse" || (aim.rfind("raw:", 0) == 0 && aim_label.size() >= 5 &&
                                               aim_label.compare(aim_label.size() - 5, 5, "(raw)") == 0);
-        for (const char* what : {"mouse_sensitivity", "pad_sensitivity", "pad_deadzone", "pad_curve"}) {
+        // (Absolute stick mode: the stick's position is the aim -- no speed, dead zone or response.)
+        const bool absolute = stick && settings::get(key_of(p, "pad_mode").c_str()).rfind("absolute", 0) == 0;
+        const bool gyro_on = settings::get(key_of(p, "gyro").c_str()) == "1";
+        // (No gyro rows for a connected gamepad without a gyro, e.g. an Xbox pad; not connected: shown.)
+        const bool no_gyro = [&] {
+            const int slot = std::atoi(pad.c_str());
+            return slot >= 1 && slot <= int(g_pads.size()) && !SDL_GamepadHasSensor(g_pads[size_t(slot - 1)], SDL_SENSOR_GYRO);
+        }();
+        for (const char* what : {"mouse_sensitivity", "pad_mode", "pad_sensitivity", "pad_deadzone", "pad_curve", "gyro", "gyro_sensitivity"}) {
+            if (!std::strcmp(what, "gyro_sensitivity") && !gyro_on) continue;  // (only while gyro aiming is on)
+            if (!std::strncmp(what, "gyro", 4) && (!stick || no_gyro)) continue;
             if (!std::strcmp(what, "mouse_sensitivity")) {
                 if (!mouse) continue;
             } else if (!stick && !(aim == "keys" && !std::strcmp(what, "pad_sensitivity"))) continue;
+            else if (absolute && std::strcmp(what, "pad_mode")) continue;
             const std::string k = key_of(p, what);
             const settings::Option* o = nullptr;
             for (const auto& opt : settings::options())
@@ -380,8 +404,10 @@ void controls_page(float label_w) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o->help);
             ImGui::PopID();
         }
-        // Buttons
-        for (int a = 0; a < io::input::kActionCount; ++a) {
+        // Buttons. Recenter (the last action) first, right under the gyro settings, and only while gyro aiming is on.
+        for (int n = 0; n < io::input::kActionCount; ++n) {
+            const int a = (n + io::input::kActionCount - 1) % io::input::kActionCount;
+            if (!std::strcmp(io::input::kActions[a], "recenter") && !(stick && gyro_on && !no_gyro)) continue;
             ImGui::PushID(a);
             const std::string k = key_of(p, io::input::kActions[a]);
             const bool cap = g_cap.player == p && g_cap.action == a;
@@ -446,14 +472,22 @@ void controls_page(float label_w) {
     }
     ImGui::Spacing();
     ImGui::TextWrapped("Mouse buttons are the buttons of the player's aim device (the system mouse, or the chosen "
-                       "mouse / lightgun). Pad buttons are the player's gamepad. F2 / F3: test / service. Pause menu: "
+                       "mouse / lightgun / Wiimote: Set, then press the Wiimote's or its Nunchuk's button). Pad buttons are the player's gamepad. F2 / F3: test / service. Pause menu: "
                        "Esc or the gamepad's guide button by default (any gamepad). Exit game: closes the game at once (none by default).");
 #ifdef _WIN32
     ImGui::TextWrapped("Separate mice, lightguns and Wiimotes: Windows moves its cursor with every mouse, so give each "
                        "player their own device instead of pairing one with \"System mouse\". Wiimote support on Windows "
                        "is experimental: pair them with Windows over Bluetooth first.");
 #endif
-    if (!raw_ok)
+    if (!denied.empty()) {  // devices seen but not allowed to be opened
+        std::string names;
+        for (const std::string& n : denied) names += (names.empty() ? "" : ", ") + n;
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+                           "Can't open: %s. Add yourself to the 'input' group (sudo usermod -aG input $USER), then log "
+                           "out and back in.", names.c_str());
+        ImGui::PopTextWrapPos();
+    } else if (!raw_ok)
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
                            "Individual mice and lightguns can't be read: add yourself to the 'input' group\n"
                            "(sudo usermod -aG input $USER), then log out and back in.");
@@ -484,21 +518,20 @@ void crosshair_image_rows(SDL_Window* win, float label_w) {
         ImGui::Text("Crosshair image P%d", p + 1);
         const char* help = "An image (PNG, BMP, TGA, JPG or GIF) drawn as this player's crosshair, centred on the aim. "
                            "One larger than the crosshair size is scaled down to fit (Crosshair size sets how big); a "
-                           "smaller one is drawn pixel for pixel. Transparent parts stay see-through. Default: the standard "
+                           "smaller one is drawn pixel for pixel. Transparent parts stay see-through. None: the standard "
                            "crosshair (in this player's crosshair colour).";
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", help);
         ImGui::SameLine(label_w);
         const float bw = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
-        const float cw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
-        std::string shown = "Default";
+        std::string shown = "(none: the standard crosshair)";
         if (!cur.empty()) {
             shown = std::filesystem::path(cur).filename().string();
             int w = 0, h = 0;
             shown += vc3::gpu::crosshair::probe(cur.c_str(), w, h) ? " (" + std::to_string(w) + "x" + std::to_string(h) + ")"
-                                                         : " (can't be read: the default is used)";
+                                                         : " (can't be read: the standard crosshair is used)";
         }
         ImGui::BeginDisabled(locked);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - cw - 2 * ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ImGui::GetStyle().ItemSpacing.x);
         char buf[512];
         std::snprintf(buf, sizeof buf, "%s", shown.c_str());
         ImGui::InputText("##img", buf, sizeof buf, ImGuiInputTextFlags_ReadOnly);
@@ -506,10 +539,6 @@ void crosshair_image_rows(SDL_Window* win, float label_w) {
         ImGui::SameLine();
         if (ImGui::Button("Browse...", ImVec2(bw, 0)))
             SDL_ShowOpenFileDialog(on_pick, reinterpret_cast<void*>(intptr_t(3 + p)), win, kImages, 2, nullptr, false);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(cur.empty());  // (already the built-in crosshair)
-        if (ImGui::Button("Default", ImVec2(cw, 0))) settings::set(key, "");
-        ImGui::EndDisabled();
         ImGui::EndDisabled();
         ImGui::PopID();
     }
@@ -541,6 +570,11 @@ bool g_press_main = false;  // (testing: VC3_LAUNCHER_AUTOINSTALL presses the ma
 // players can set things up before the first start (the install doesn't start the game).
 bool g_just_installed = false, g_show_settings = false;
 bool g_files_init = false;
+// Keyboard / gamepad focus on a tab (last frame / this one): the page shows from its top, so Down from the tabs
+// (also after going round from the bottom) lands on its first row.
+bool g_tab_focused = false, g_tab_focus_now = false, g_tab_arrived = false;  // (arrived: this frame, scroll once)
+int g_tab_cur = 0, g_tab_want = -1;  // the open tab; one to open (LB / RB)
+bool g_focus_play = false;          // Start: focus on the PLAY button
 bool g_location_failed = false;  // the chosen install folder couldn't be written
 
 // Make `dir` the data folder ("" = default): settings.ini, the game folder and the log go there.
@@ -820,6 +854,8 @@ bool run() {
                 if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) g_pads.push_back(g);
             } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 std::erase_if(g_pads, [&](SDL_Gamepad* g) { return SDL_GetGamepadID(g) == e.gdevice.which; });
+            } else if (e.type == SDL_EVENT_JOYSTICK_ADDED && !SDL_IsGamepad(e.jdevice.which)) {
+                SDL_OpenJoystick(e.jdevice.which);  // (a light gun in joystick mode: its buttons can be bound)
             }
             if (g_cap.player >= 0 && SDL_GetTicks() - g_cap.since > 250) {  // binding capture
                 if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
@@ -841,6 +877,18 @@ bool run() {
             }
             ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) done = true;
+        }
+        // Binding capture for a player aiming with a Wiimote: its (and its Nunchuk's) buttons reach no SDL event.
+        if (g_cap.player == 0 || g_cap.player == 1) {
+            const std::string aim = settings::get(key_of(g_cap.player, "aim").c_str());
+            const int b = io::input::raw_device_press(aim);
+            if (b >= 0 && SDL_GetTicks() - g_cap.since > 250) {
+                const std::string k = key_of(g_cap.player, io::input::kActions[g_cap.action]);
+                const std::string cur = settings::get(k.c_str());
+                const std::string bind = std::string("mouse:") + io::input::device_button_name(b);
+                settings::set(k.c_str(), g_cap.append && !cur.empty() ? cur + "," + bind : bind);
+                g_cap.player = -1;
+            }
         }
         if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(20);
@@ -867,6 +915,38 @@ bool run() {
             load_art(ren);
         else if (install::progress().state == 1)
             g_art.tried = false;
+        // VC3_LAUNCHER_NAV=N (testing): Down pressed N times (keyboard: navigates as the D-pad does) (from frame 10, every 4 frames).
+        if (const char* nv = std::getenv("VC3_LAUNCHER_NAV")) {
+            const int f = ImGui::GetFrameCount() - 10, n = std::atoi(nv);
+            if (f >= 0 && f / 4 < n) {
+                if (f % 4 == 0) io.AddKeyEvent(ImGuiKey_DownArrow, true);
+                if (f % 4 == 2) io.AddKeyEvent(ImGuiKey_DownArrow, false);
+            }
+        }
+        // VC3_LAUNCHER_PAD=key,key,... (testing): gamepad keys pressed one after another (from frame 10, every 4
+        // frames): l1, r1, start, down, up; wheel = the mouse wheel down a step at the window's middle.
+        if (const char* pk = std::getenv("VC3_LAUNCHER_PAD")) {
+            static std::vector<ImGuiKey> keys = [pk] {
+                std::vector<ImGuiKey> v;
+                std::string s = pk;
+                for (size_t i = 0; i <= s.size();) {
+                    const size_t j = std::min(s.find(',', i), s.size());
+                    const std::string k = s.substr(i, j - i);
+                    v.push_back(k == "wheel" ? ImGuiKey_MouseWheelY : k == "l1" ? ImGuiKey_GamepadL1 : k == "r1" ? ImGuiKey_GamepadR1 : k == "start" ? ImGuiKey_GamepadStart
+                                : k == "up" ? ImGuiKey_GamepadDpadUp : ImGuiKey_GamepadDpadDown);
+                    i = j + 1;
+                }
+                return v;
+            }();
+            io.BackendFlags |= ImGuiBackendFlags_HasGamepad;  // (as with a gamepad connected: else ImGui drops these keys)
+            const int f = ImGui::GetFrameCount() - 10;
+            if (f >= 0 && size_t(f / 4) < keys.size() && keys[size_t(f / 4)] == ImGuiKey_MouseWheelY) {
+                if (f % 4 == 0) io.AddMousePosEvent(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), io.AddMouseWheelEvent(0, -3);
+            } else if (f >= 0 && size_t(f / 4) < keys.size()) {
+                if (f % 4 == 0) io.AddKeyEvent(keys[size_t(f / 4)], true);
+                if (f % 4 == 2) io.AddKeyEvent(keys[size_t(f / 4)], false);
+            }
+        }
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
@@ -886,6 +966,18 @@ bool run() {
 
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2;
+        // LB / RB: the tab before / after (going round); Start: focus on PLAY.
+        constexpr int kTabCount = 6;  // the settings pages, Controls, Game files
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) g_tab_want = (g_tab_cur + 1) % kTabCount;
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) g_tab_want = (g_tab_cur + kTabCount - 1) % kTabCount;
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) g_focus_play = true;
+        // (the tab switched to also gets the keyboard / gamepad focus, with the focus frame shown)
+        auto tab_flags = [](int i) {
+            if (g_tab_want != i) return 0;
+            ImGui::SetKeyboardFocusHere();
+            ImGui::SetNavCursorVisible(true);
+            return int(ImGuiTabItemFlags_SetSelected);
+        };
         ImGui::BeginTabBar("tabs");
         // The settings pages: tab title, the settings.cpp sections it shows (a heading per section
         // when there are several). VC3_LAUNCHER_TAB=graphics|display|sound|game (testing, also
@@ -902,13 +994,20 @@ bool run() {
         const bool asked = want_tab && (!std::strcmp(want_tab, page.id) ||
                                         (!std::strcmp(want_tab, "settings") && &page == kPages));
         const bool pick = (show_first && &page == kPages) || (asked && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6);
-        if (!ImGui::BeginTabItem(page.title, nullptr, pick ? ImGuiTabItemFlags_SetSelected : 0)) continue;
+        const int tab_i = int(&page - kPages);
+        const bool tab_open = ImGui::BeginTabItem(page.title, nullptr, (pick ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(tab_i));
+        if (ImGui::IsItemFocused()) g_tab_focus_now = true;
+        if (!tab_open) continue;
+        g_tab_cur = tab_i;
         auto on_page = [&](const char* sec) {
             for (const char* p : page.sections)
                 if (!std::strcmp(p, sec)) return true;
             return false;
         };
-        ImGui::BeginChild(page.id, ImVec2(0, -footer));
+        // (NavFlattened: the D-pad / arrow keys move between the page's rows and the buttons below as one list,
+        // the page scrolling to the row in focus)
+        ImGui::BeginChild(page.id, ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+        if (g_tab_arrived) ImGui::SetScrollY(0);  // (onto the tabs: the page from its top, for Down)
         // VC3_LAUNCHER_SCROLL=1 (testing): the end of the list, for screenshots.
         static const bool scroll_end = std::getenv("VC3_LAUNCHER_SCROLL") != nullptr;
         if (scroll_end && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
@@ -916,6 +1015,7 @@ bool run() {
         for (const char* sec : page.sections) {  // (in the page's order)
         for (const auto& o : settings::options()) {
             if (o.choices.empty() || std::strcmp(o.section, sec) || !on_page(o.section)) continue;
+            if (settings::crosshair_row_hidden(o.key)) continue;  // (crosshair off; colors only for Standard)
             if (std::strcmp(section, o.section)) {
                 section = o.section;
                 ImGui::Spacing();
@@ -967,7 +1067,8 @@ bool run() {
                     for (const auto& d : settings::options())
                         if (!std::strcmp(d.key, "fast_forward")) settings::set("fast_forward", d.def);
             }
-            if (!std::strcmp(o.key, "crosshair_size")) crosshair_image_rows(win, label_w);
+            if (!std::strcmp(o.key, "crosshair_size") && settings::get("crosshair_style") == "custom")
+                crosshair_image_rows(win, label_w);  // (only for the Custom style)
             if (!std::strcmp(o.key, "shader_cache") && cur == "0") {
                 ImGui::SetCursorPosX(label_w);
                 ImGui::PushTextWrapPos(0.0f);
@@ -982,8 +1083,13 @@ bool run() {
         ImGui::EndTabItem();
         }
         static const bool open_controls = std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "controls");
-        if (ImGui::BeginTabItem("Controls", nullptr, open_controls && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0)) {
-            ImGui::BeginChild("controls", ImVec2(0, -footer));
+        const bool controls_open =
+            ImGui::BeginTabItem("Controls", nullptr, (open_controls && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(4));
+        if (ImGui::IsItemFocused()) g_tab_focus_now = true;
+        if (controls_open) {
+            g_tab_cur = 4;
+            ImGui::BeginChild("controls", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+            if (g_tab_arrived) ImGui::SetScrollY(0);
             if (std::getenv("VC3_LAUNCHER_SCROLL") && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
             controls_page(label_w);
             ImGui::EndChild();
@@ -998,8 +1104,13 @@ bool run() {
             const bool failed = install::progress().state == 3;
             const bool show_failure = failed && !failed_shown;
             failed_shown = failed;
-            if (ImGui::BeginTabItem("Game files", nullptr, missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0)) {
-                ImGui::BeginChild("files", ImVec2(0, -footer));
+            const bool files_open =
+                ImGui::BeginTabItem("Game files", nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(5));
+            if (ImGui::IsItemFocused()) g_tab_focus_now = true;
+            if (files_open) {
+                g_tab_cur = 5;
+                ImGui::BeginChild("files", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+                if (g_tab_arrived) ImGui::SetScrollY(0);
                 if (std::getenv("VC3_LAUNCHER_SCROLL") && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
                 game_files_page(win, label_w);
                 ImGui::EndChild();
@@ -1007,12 +1118,17 @@ bool run() {
             }
         }
         ImGui::EndTabBar();
+        g_tab_want = -1;
 
         ImGui::Spacing();
         const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.70f, 0.10f, 0.12f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.85f, 0.15f, 0.17f, 1.0f));
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::IsWindowAppearing() || g_focus_play) {
+            ImGui::SetKeyboardFocusHere();
+            if (g_focus_play) ImGui::SetNavCursorVisible(true);  // (Start: show where the focus went)
+            g_focus_play = false;
+        }
         // One button: PLAY once the game is installed; before that INSTALL installs from the
         // picked files. It doesn't start the game: the launcher stays open on Settings so players
         // can set things up first, and the button becomes PLAY.
@@ -1065,6 +1181,13 @@ bool run() {
             if (ImGui::SmallButton(l.c_str())) g_update_dismissed = g_update_opened = false;
         }
         update_window();
+        // Down past the last row goes round to the top (tabs), up from the top to the bottom.
+        ImGui::NavMoveRequestTryWrapping(ImGui::GetCurrentWindow(), ImGuiNavMoveFlags_LoopY);
+        // (only when the focus moves there by keys / gamepad -- not a click, and not every frame: the mouse wheel)
+        g_tab_focus_now = g_tab_focus_now && GImGui->NavCursorVisible;
+        g_tab_arrived = g_tab_focus_now && !g_tab_focused;
+        g_tab_focused = g_tab_focus_now;
+        g_tab_focus_now = false;
         ImGui::End();
 
         ImGui::Render();
@@ -1104,6 +1227,8 @@ bool run() {
         idle_frames = install::progress().state == 1 || update_busy ? 0 : idle_frames + 1;
         if (const char* shot = std::getenv("VC3_LAUNCHER_SHOT");
             shot && !shot_taken && ImGui::GetFrameCount() >= 20 && idle_frames >= 10 &&
+            ImGui::GetFrameCount() >= 20 + 4 * (std::getenv("VC3_LAUNCHER_NAV") ? std::atoi(std::getenv("VC3_LAUNCHER_NAV")) : 0) +
+                                         4 * (std::getenv("VC3_LAUNCHER_PAD") ? int(std::strlen(std::getenv("VC3_LAUNCHER_PAD"))) / 2 : 0) &&
             (!std::getenv("VC3_LAUNCHER_MOUSE") || ImGui::GetTime() >= 1.0)) {  // (a tooltip needs a moment)
             shot_taken = true;
             if (SDL_Surface* s = SDL_RenderReadPixels(ren, nullptr)) {

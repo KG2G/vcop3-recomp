@@ -4,6 +4,7 @@
 #include "gpu/vk_present.h"
 #include "gpu/vk_device.h"
 #include "pause.h"
+#include "platform.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -543,6 +544,9 @@ void submit_without_present() {
 }
 
 void request_shot(const std::string& path) { g_shot_path = path; }
+long long g_not_before = 0, g_ready_ns = 0;  // (present thread)
+void set_present_not_before(long long ns) { g_not_before = ns; }
+long long present_ready_ns() { return g_ready_ns; }
 
 void present(float x, float y, float pw, float ph, const std::vector<dev::OverlayRect>& overlay,
              const std::vector<dev::OverlayImage>& images) {
@@ -783,6 +787,10 @@ void present(float x, float y, float pw, float ph, const std::vector<dev::Overla
         pid.pPresentIds = &present_id;
         pi.pNext = &pid;
     }
+    g_ready_ns = steady_ns();
+    if (g_not_before > g_ready_ns)
+        platform::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(g_not_before)));
+    g_not_before = 0;
     {
         auto& c = dev::vk::ctx();
         std::lock_guard lk(c.queue_m);

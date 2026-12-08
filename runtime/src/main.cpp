@@ -431,11 +431,14 @@ int main(int argc, char** argv) {
         }
         lap("window events");
         io::input::update_mouse_mode();
+        io::input::update_triggers(pause::active());  // (DualSense: free triggers in the pause menu)
         if (!pause::active()) io::input::update();  // (paused: the game gets no input)
         lap("input update");
         pause_menu::frame(win);
         lap("pause menu");
         if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"
+        if (pause_menu::launcher_requested() && running)
+            running = false, std::fprintf(stderr, "[main] quitting: Exit to launcher\n");
         // Startup shader compilation (new machine or driver): show progress in the title.
         {
             static bool shown = false;
@@ -479,9 +482,17 @@ int main(int argc, char** argv) {
     // the GL context under them can crash. Only the audio thread is stopped (it polls the
     // SDL audio stream), and fullscreen is left so a changed display mode is restored.
     audio::apu::shutdown();
+    io::input::update_triggers(true);  // (a DualSense's triggers back to normal)
     SDL_SetWindowFullscreen(win, false);
     SDL_SyncWindow(win);
     io::outputs::stop();
+    if (pause_menu::launcher_requested()) {  // start again with the launcher (settings as saved)
+        log::end("closed for the launcher");
+        settings::unexport();
+        platform::relaunch(false, true);
+        std::fprintf(stderr, "[main] couldn't start the launcher\n");
+        std::_Exit(0);
+    }
     log::end("closed normally");
     std::_Exit(0);
 }

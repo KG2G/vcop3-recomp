@@ -35,6 +35,10 @@ dev::Sync take_texture(dev::Tex t, int w, int h, dev::Sync ready);
 // ...or guest RAM pixels (BGRA, w x h).
 void take_ram(const void* bgra, int w, int h);
 // Draws the current picture into the window rectangle (pixels) and presents.
+// The next present goes to the queue no sooner than this (steady clock ns; 0 = at once). present_ready_ns(): when the
+// last present was ready to go (before that wait), for learning the due time (nv2a.cpp present()).
+void set_present_not_before(long long ns);
+long long present_ready_ns();
 void present(float x, float y, float pw, float ph, const std::vector<dev::OverlayRect>& overlay = {},
              const std::vector<dev::OverlayImage>& images = {});
 // The next present also saves the window to `path` (PPM; the F9 capture).

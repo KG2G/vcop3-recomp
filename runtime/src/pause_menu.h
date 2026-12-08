@@ -17,6 +17,7 @@ void frame(SDL_Window* win);
 const vc3::gpu::dev::OverlayImage* image();
 // "Exit to desktop" was chosen.
 bool exit_requested();
+bool launcher_requested();  // "Exit to launcher": close the game and start the launcher
 // Changes are saved to settings.ini (not for runs without settings, e.g. --no-settings).
 void set_saving(bool on);
 // (testing) Open the menu (on its options page) / close it, as the pause key would.

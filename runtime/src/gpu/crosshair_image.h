@@ -5,6 +5,7 @@
 // blended over black (a dark edge, like the built-in crosshair's outline).
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace vc3::gpu::crosshair {
@@ -17,6 +18,9 @@ struct Image {
 
 // Player p's image fitted into `size` x `size` pixels, or nullptr (none set, or it couldn't be read).
 const Image* get(int player, int size);
+// Crosshair style (VC3_CROSSHAIR_STYLE at start; this while playing): "standard" (none of these images),
+// "game" (the game's own cursor: its menus' rings, P1 cyan, P2 red) or "custom" (the image files).
+void set_style(const std::string& name);
 // Whether `path` is an image this can read, and its size (the launcher shows it).
 bool probe(const char* path, int& w, int& h);
 

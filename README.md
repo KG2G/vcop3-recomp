@@ -54,12 +54,12 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   ratio (4:3, 16:9, 16:10, 21:9) with aiming / shooting across the whole picture and the HUD at the
   screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, shader
   cache (on, or off to keep nothing on disk at the cost of stutter).
-- **Display**: display mode (fullscreen / windowed), window size, crosshair (on / off, size, a colour and
-  an optional custom image per player), Sinden lightgun border, vsync.
+- **Display**: display mode (fullscreen / windowed), window size, crosshair (on / off, style: standard,
+  the game's own cursor or a custom image per player; size, colours), Sinden lightgun border, vsync.
 - **Sound**: sound on / off, master volume, music volume and sound effects volume (effects include the
   voices).
 - **Game**: free play, the test menu's game settings (difficulty, lives, collision, gun looseness, attract
-  mode sound; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
+  mode sound, region; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
   fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
   launcher at start (show or skip; also in the pause menu).
 - **Weapon cheat**: with one weapon chosen, every player starts each mission with it (the handgun is the
@@ -67,15 +67,21 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   a different weapon in the game, Change weapon replaces it with your cheat weapon, full. With *All
   weapons*, Change weapon steps through every weapon.
 - **Controls**: per player, the aim device (system mouse, a gamepad stick, keyboard / buttons, one
-  specific mouse or lightgun read on its own, a Wiimote's IR pointer) and the inputs for trigger,
+  specific mouse or lightgun read on its own, a Wiimote's IR pointer, a light gun in joystick mode: its buttons
+  are the gun's buttons) and the inputs for trigger,
   reload, pedal, change weapon, start, coin and aim up / down / left / right (arrow keys and D-pad
-  by default; they also work alongside a gamepad stick); test / service; gamepad aim speed, stick dead zone and
-  response, mouse sensitivity; rumble; controller API; recoil / lamp
+  by default; they also work alongside a gamepad stick); test / service; gamepad stick mode (relative, or
+  absolute: the stick's position is the aim, for light guns that act as a gamepad or a thumbstick), gyro aim
+  (DualSense, DualShock 4, Switch Pro / Joy-Con, Steam Deck: turning the pad moves the crosshair), its speed and a
+  Recenter button (right stick click by default), aim speed, stick dead zone and
+  response, mouse sensitivity; rumble; DualSense adaptive triggers (each weapon
+  feels different); controller API; recoil / lamp
   outputs for MAMEHooker, QMamehook and similar tools (as MAME sends them, game name `vcop3`; see
   [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on
   Windows mice and lightguns through Raw Input and Wiimotes over HID (experimental on Windows; pair
-  them with Windows over Bluetooth first). Windows moves its cursor with every mouse, so there give each player their own
+  them with Windows over Bluetooth first). A Wiimote's Nunchuk works too (experimental): Z is the pedal (E.S. slow motion) and C
+  changes weapon by default; its buttons and stick can be set like the Wiimote's (Set, then press them). Windows moves its cursor with every mouse, so there give each player their own
   device rather than pairing one with "System mouse".
 - **Game files**: install as above.
 - **Updates**: when the launcher starts it checks GitHub for a newer version (Game > Updates >
@@ -87,8 +93,8 @@ Default controls (player 1): mouse aims, left button fires, right button reloads
 or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` inserts a coin
 (player 2: `2` and `6`); F2 / F3 test / service; F11 or Alt+Enter toggles fullscreen.
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
-(volume, display mode, VSync, crosshair and its size and colours, HUD in widescreen, haze effect, gamepad
-aim and rumble -- changed live and saved) and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
+(volume, display mode, VSync, crosshair, its style, size and colours, HUD in widescreen, haze effect, gamepad
+aim and rumble -- changed live and saved), Exit to launcher and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
 Controls -> Cabinet -> Exit game sets a key / button that closes the game at once, without a menu (none by
 default; handy with frontends).
 TEST (F2) during play restarts into the game's test menu, as on the cabinet (SERVICE moves, TEST
@@ -126,6 +132,14 @@ step 2 done).
 
 The Windows build renders with Vulkan by default (any current NVIDIA, AMD or Intel driver) or
 OpenGL 4.5, and needs Windows 10 version 1803 or newer.
+
+## Credits
+
+* **Special thanks to [hotd3-recomp](https://github.com/Kerubu/hotd3-recomp)**: the inspiration behind many features
+* **Claude (Anthropic)**: the recompiler, the runtime and most of the code
+* **Players who report issues and test builds**: thank you
+* **Sega**: the original game. Please support official releases.
+* **Libraries**: SDL3, libepoxy, shaderc, Zydis, Dear ImGui, miniz, libchdr, volk, stb_image and SMAA
 
 ## License
 

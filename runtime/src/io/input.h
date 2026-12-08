@@ -5,7 +5,10 @@
 //             "raw:NAME"  one specific mouse, lightgun or Wiimote, read on its own, so two
 //                         mice/guns don't share a cursor (Linux: evdev, needs read access to
 //                         /dev/input; Windows: Raw Input for mice / guns, HID for Wiimotes)
-//             "pad"       the player's gamepad, right stick (left stick: "pad_left")
+//             "pad"       the player's gamepad, right stick (left stick: "pad_left"); setting pad_mode:
+//                         relative, absolute (1:1, light guns acting as a gamepad), absolute_stick (thumbstick)
+//             "joy:NAME"  a joystick that isn't a gamepad (light gun in joystick mode): axes 1 / 2 are the
+//                         aim, 1:1; its buttons 1, 2, 3, ... are the device buttons left, right, middle, ...
 //             "keys"      the player's aim bindings (up / down / left / right: keys or buttons; they
 //                         also work alongside a gamepad stick)
 //             "none"
@@ -47,6 +50,11 @@ void release_held();
 // Gamepad rumble for player p (any thread; applied by update() on that player's gamepad, setting "rumble").
 // low / high: the two motors' strength 0-1.
 void rumble(int p, float low, float high, int ms);
+// DualSense adaptive triggers (setting "adaptive_triggers"): the weapon player p holds (the game's weapon type,
+// -1 = not playing) and whether it's empty (any thread). update_triggers() sends the matching trigger effect to the
+// player's gamepad when it's a DualSense, every main-loop pass; off = none (paused, quitting).
+void trigger_weapon(int p, int type, bool empty);
+void update_triggers(bool off);
 
 // Player p's aim (game pixels) and whether they have a working aim device (crosshair).
 // The longest gap between input updates (window loop) since the last call, for the log.
@@ -59,13 +67,24 @@ struct Device {
     std::string label;  // shown to the player
 };
 std::vector<Device> aim_devices();
+// Player p's gamepad is connected and has no gyro (the pause menu hides the gyro settings then).
+bool pad_lacks_gyro(int p);
+// Name of an aim device's button n (0 = left, 1 = right, 2 = middle, ...; "mouse:NAME" bindings), null past the last.
+const char* device_button_name(int n);
 // Raw mice / lightguns found, and whether /dev/input could be read (Linux).
+// The launcher's binding capture: a button newly pressed on the aim device "raw:Wiimote N" (its button index, as in
+// device_button_name; -1 none). Takes the presses since the last call (call it at the capture's start to clear them).
+int raw_device_press(const std::string& aim);
 std::vector<std::string> raw_device_names(bool* access_ok = nullptr);
+// Aim devices (mice, lightguns, Wiimotes) seen at the last scan that this program isn't allowed to open
+// (Linux: not in the 'input' group), by name.
+std::vector<std::string> unopenable_devices();
 
 // Default bindings per player and action (for the launcher's reset).
 std::string default_binding(int player, const char* action);
-constexpr int kActionCount = 10;
-extern const char* const kActions[kActionCount];  // trigger, reload, pedal, change, start, coin, up, down, left, right
+constexpr int kActionCount = 11;
+// trigger, reload, pedal, change, start, coin, up, down, left, right, recenter (gyro aiming: the crosshair to the middle)
+extern const char* const kActions[kActionCount];
 extern const char* const kActionLabels[kActionCount];
 
 }  // namespace vc3::io::input

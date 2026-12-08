@@ -36,8 +36,9 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_SHADER_CACHE` | Shader cache | `1` on (default): shaders are kept in `work/shadercache` (about 50 MB; it doesn't grow: older cache versions, a graphics driver's copy unused for 30 days and duplicate entries are removed at startup) and built at startup; `0` off: nothing is kept or precompiled, every shader builds when first needed -- **the game stutters** whenever something new appears, every run. Off also sets `MESA_SHADER_CACHE_DISABLE=true` and `__GL_SHADER_DISK_CACHE=0` (unless already set) so Mesa and NVIDIA drivers keep no cache either; the AMD Windows driver's cache can only be limited or cleared in AMD Software |
 | `VC3_FULLSCREEN` | Display mode | `1` fullscreen (default), `0` windowed |
 | `VC3_WINDOW_SIZE` | Window size (windowed) | e.g. `1280x720` (default), `640x480`, `1920x1080` -- scaled down if larger than the screen; `auto`: the aspect ratio, most of the screen |
-| `VC3_CROSSHAIR_IMAGE_P1`, `VC3_CROSSHAIR_IMAGE_P2` | Crosshair image P1 / P2 | path of an image file (PNG, BMP, TGA, JPG, GIF); empty: the built-in crosshair. Larger than the crosshair size, it is scaled down to fit; transparent parts stay see-through |
+| `VC3_CROSSHAIR_IMAGE_P1`, `VC3_CROSSHAIR_IMAGE_P2` | Crosshair image P1 / P2 | path of an image file (PNG, BMP, TGA, JPG, GIF); used with the Custom style (empty: the built-in crosshair). Larger than the crosshair size, it is scaled down to fit; transparent parts stay see-through |
 | `VC3_CROSSHAIR` | Crosshair | `on`, `off` |
+| `VC3_CROSSHAIR_STYLE` | Crosshair style | `standard` (default), `game` (the game's own cursor rings from its menus; P1 cyan, P2 red), `custom` (the images below; unset with images set = `custom`) |
 | `VC3_CROSSHAIR_SIZE` | Crosshair size | `0.5` - `3` (1 = 5% of the screen height) |
 | `VC3_SINDEN_BORDER` | Sinden lightgun border | `0` off, or its thickness in percent of the screen height (`1` - `7`) |
 | `VC3_VSYNC` | Vertical sync | `1`, `0` |
@@ -45,6 +46,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_VOLUME` | Master volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
 | `VC3_MUSIC_VOLUME` | Music volume (music and movie sound), times the master volume | `1` (100%) down to `0` (off) |
 | `VC3_SFX_VOLUME` | Sound effects volume (effects and voices), times the master volume | `1` (100%) down to `0` (off) |
+| `VC3_ADAPTIVE_TRIGGERS` | Adaptive triggers (DualSense: the fire and reload triggers resist like the weapon in hand) | `1` on (default), `0` off |
 | `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
 | `VC3_CHECK_UPDATES` | Check for updates | `1`, `0` |
 | `VC3_FREEPLAY` | Free play | `1`, `0` |
@@ -53,6 +55,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_COLLISION` | Collision | `menu`, `1`-`5` (factory `3`) |
 | `VC3_GUN_LOOSENESS` | Gun looseness | `menu`, `0`-`9` (factory `5`) |
 | `VC3_ADVERTISE_SOUND` | Attract mode sound | `menu`, `1` on, `0` off |
+| `VC3_REGION` | Region (Japan: Japanese subtitles and screens; export: English; same voices) | `1` export (default), `0` Japan, `menu` |
 | `VC3_CHEAT_AMMO` | Infinite ammo | `1`, `0` |
 | `VC3_CHEAT_LIVES` | Infinite lives | `1`, `0` |
 | `VC3_CHEAT_SLOWMO` | Infinite E.S. slow motion | `1`, `0` |

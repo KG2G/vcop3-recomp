@@ -22,6 +22,7 @@
 extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE, PVOID, ULONG);  // hid.dll
 #endif
 #ifdef __linux__
+#include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -38,9 +39,10 @@ extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE,
 namespace vc3::io::input {
 
 const char* const kActions[kActionCount] = {"trigger", "reload", "pedal", "change", "start",
-                                            "coin",    "up",     "down",  "left",   "right"};
+                                            "coin",    "up",     "down",  "left",   "right", "recenter"};
 const char* const kActionLabels[kActionCount] = {"Trigger", "Reload", "Pedal (E.S. slow motion)", "Change weapon", "Start",
-                                                 "Insert coin", "Aim up", "Aim down", "Aim left", "Aim right"};
+                                                 "Insert coin", "Aim up", "Aim down", "Aim left", "Aim right",
+                                                 "Recenter (gyro)"};
 constexpr int kButtons = 6;  // actions 0-5 are cabinet buttons; 6-9 move the aim
 
 std::string default_binding(int player, const char* action) {
@@ -56,6 +58,7 @@ std::string default_binding(int player, const char* action) {
         if (a == "down") return "key:Down,pad:dpdown";
         if (a == "left") return "key:Left,pad:dpleft";
         if (a == "right") return "key:Right,pad:dpright";
+        if (a == "recenter") return "pad:rightstick";
     } else {
         if (a == "trigger") return "mouse:left,pad:righttrigger";
         if (a == "reload") return "mouse:right,pad:lefttrigger";
@@ -67,6 +70,7 @@ std::string default_binding(int player, const char* action) {
         if (a == "down") return "pad:dpdown";
         if (a == "left") return "pad:dpleft";
         if (a == "right") return "pad:dpright";
+        if (a == "recenter") return "pad:rightstick";
     }
     return "";
 }
@@ -80,10 +84,14 @@ namespace {
 struct RawState {
     std::string name;
     std::atomic<float> x{320}, y{240};  // game pixels
-    std::atomic<unsigned> buttons{0};   // bit 0 left, 1 right, 2 middle, 3 x1, 4 x2
-    std::atomic<int> presses[16] = {};  // per button: presses since update() last took them
+    std::atomic<unsigned> buttons{0};   // bit 0 left, 1 right, 2 middle, 3 x1, 4 x2 (kDevButtons)
+    std::atomic<int> presses[32] = {};  // per button: presses since update() last took them
+    std::atomic<int> cap_presses[32] = {};  // the same, for the launcher's binding capture (raw_device_press)
     std::atomic<float> sens{1.0f};      // mouse sensitivity of the player aiming with it (update())
 };
+// Wiimote extras in the button bits (after the remote's own 0-10; names in kDevButtons): the Nunchuk's C and Z and
+// its stick as four directions.
+constexpr int kWiiC = 11, kWiiZ = 12, kWiiStickUp = 13, kWiiStickDown = 14, kWiiStickLeft = 15, kWiiStickRight = 16;
 std::mutex g_raw_m;
 std::map<std::string, RawState*> g_raw;  // by name ("Name" or "Name #2")
 
@@ -94,8 +102,40 @@ struct EvDev {
 };
 bool test_bit(const unsigned long* bits, int b) { return (bits[b / (8 * sizeof(long))] >> (b % (8 * sizeof(long)))) & 1; }
 
+// A device node this program may not open: whether it's one players aim with (a mouse, lightgun or Wiimote),
+// from sysfs (readable without access), and its name. Capability files: hex words, most significant first.
+std::vector<std::string> g_denied;  // names, set by scan_evdev
+std::mutex g_denied_m;
+bool sys_bit(const std::string& node, const char* cap, int bit) {
+    FILE* f = std::fopen(("/sys/class/input/" + node + "/device/capabilities/" + cap).c_str(), "r");
+    if (!f) return false;
+    char line[1024] = "";
+    const bool got = std::fgets(line, sizeof line, f) != nullptr;
+    std::fclose(f);
+    if (!got) return false;
+    std::vector<unsigned long long> words;
+    for (char* t = std::strtok(line, " \n"); t; t = std::strtok(nullptr, " \n")) words.push_back(std::strtoull(t, nullptr, 16));
+    const size_t w = size_t(bit) / 64;
+    return w < words.size() && (words[words.size() - 1 - w] >> (bit % 64)) & 1;
+}
+std::string denied_aim_device(const std::string& node) {
+    char name[256] = "";
+    if (FILE* f = std::fopen(("/sys/class/input/" + node + "/device/name").c_str(), "r")) {
+        if (std::fgets(name, sizeof name, f)) name[std::strcspn(name, "\n")] = 0;
+        std::fclose(f);
+    }
+    if (!*name) return "";
+    if (!std::strncmp(name, "Nintendo Wii Remote", 19)) return name;
+    if (sys_bit(node, "key", BTN_TOOL_FINGER)) return "";  // a touchpad (e.g. a DualSense's): not for aiming
+    const bool button = sys_bit(node, "key", BTN_LEFT);
+    const bool rel = sys_bit(node, "rel", REL_X) && sys_bit(node, "rel", REL_Y);
+    const bool ab = sys_bit(node, "abs", ABS_X) && sys_bit(node, "abs", ABS_Y);
+    return button && (rel || ab) ? name : "";
+}
+
 std::vector<EvDev> scan_evdev(bool* access_ok) {
     std::vector<EvDev> out;
+    std::vector<std::string> denied;
     bool any_denied = false, any_ok = false;
     DIR* d = opendir("/dev/input");
     if (!d) {
@@ -114,6 +154,9 @@ std::vector<EvDev> scan_evdev(bool* access_ok) {
         const int fd = open(p.c_str(), O_RDONLY | O_NONBLOCK);
         if (fd < 0) {
             any_denied = true;
+            if (errno == EACCES || errno == EPERM)
+                if (std::string n = denied_aim_device(p.substr(11)); !n.empty() && std::find(denied.begin(), denied.end(), n) == denied.end())
+                    denied.push_back(n);
             continue;
         }
         any_ok = true;
@@ -137,6 +180,10 @@ std::vector<EvDev> scan_evdev(bool* access_ok) {
         out.push_back(dv);
     }
     if (access_ok) *access_ok = any_ok || !any_denied;
+    {
+        std::lock_guard lk(g_denied_m);
+        g_denied = denied;
+    }
     return out;
 }
 
@@ -206,13 +253,15 @@ void run_evdev(EvDev dev, RawState* st) {
 // that empty on one of them, by their physical path, or (one remote) the only IR device with the only core device.
 // A Wii Remote Plus (RVL-CNT-01-TR, the Pro Controller's product id) wasn't listed at all on one system (issue #32):
 // the devices seen are logged once (VC3: "[input] Wii remote devices: ...") so a report shows why.
-struct WiiDev { std::string core, ir, name; };
+// A Nunchuk gets its own device ("Nintendo Wii Remote Nunchuk": BTN_C / BTN_Z, the stick on ABS_HAT0X/Y, -120..120,
+// up positive), paired like the IR one; it comes and goes with the plug, so run_wii looks for it again now and then.
+struct WiiDev { std::string core, ir, nunchuk, name; };
 std::vector<WiiDev> scan_wii() {
     std::vector<WiiDev> out;
     DIR* d = opendir("/dev/input");
     if (!d) return out;
     struct Node { std::string path, name, uniq, phys; };
-    std::vector<Node> cores, irs;
+    std::vector<Node> cores, irs, nunchuks;
     std::string seen_list;
     while (dirent* e = readdir(d)) {
         if (std::strncmp(e->d_name, "event", 5)) continue;
@@ -243,6 +292,8 @@ std::vector<WiiDev> scan_wii() {
         Node nd{p, n, uniq, ph};
         if (n == "Nintendo Wii Remote IR") {
             irs.push_back(nd);
+        } else if (n == "Nintendo Wii Remote Nunchuk") {
+            nunchuks.push_back(nd);
         } else {
             static const char* const kNotCore[] = {"Accelerometer", "Motion Plus", "Nunchuk", "Classic Controller",
                                                    "Balance Board", "Guitar", "Drums", "Turntable"};
@@ -280,41 +331,91 @@ std::vector<WiiDev> scan_wii() {
     if (free_cores == 1 && free_irs == 1)
         for (auto& pr : pairs)
             if (pr.second < 0) pr.second = free_core, used[size_t(free_core)] = true;
+    int paired = 0;
+    for (const auto& pr : pairs) paired += pr.second >= 0;
     for (const auto& [ir, c] : pairs) {
         if (c < 0) continue;
-        WiiDev w{cores[size_t(c)].path, ir->path, "Wiimote " + std::to_string(out.size() + 1)};
+        WiiDev w{cores[size_t(c)].path, ir->path, "", "Wiimote " + std::to_string(out.size() + 1)};
+        for (const Node& nc : nunchuks)
+            if (same_remote(nc, cores[size_t(c)])) w.nunchuk = nc.path;
+        if (w.nunchuk.empty() && paired == 1 && nunchuks.size() == 1) w.nunchuk = nunchuks[0].path;  // (one remote)
         out.push_back(w);
     }
     return out;
 }
 
 void run_wii(WiiDev w, RawState* st) {
-    int fds[2] = {open(w.core.c_str(), O_RDONLY), open(w.ir.c_str(), O_RDONLY)};
+    int fds[3] = {open(w.core.c_str(), O_RDONLY), open(w.ir.c_str(), O_RDONLY), -1};
     if (fds[0] < 0 || fds[1] < 0) {
         std::fprintf(stderr, "[input] can't open %s: add yourself to the 'input' group\n", w.name.c_str());
+        if (fds[0] >= 0) close(fds[0]);
+        if (fds[1] >= 0) close(fds[1]);
         return;
     }
     ioctl(fds[0], EVIOCGRAB, 1);
     std::fprintf(stderr, "[input] reading %s (%s + %s)\n", w.name.c_str(), w.core.c_str(), w.ir.c_str());
+    auto open_nunchuk = [&](const std::string& path) {
+        if (path.empty() || (fds[2] = open(path.c_str(), O_RDONLY)) < 0) return;
+        ioctl(fds[2], EVIOCGRAB, 1);
+        std::fprintf(stderr, "[input] %s: Nunchuk (%s)\n", w.name.c_str(), path.c_str());
+    };
+    open_nunchuk(w.nunchuk);
     int dot[4][2];
     for (auto& d : dot) d[0] = d[1] = 1023;
     float mx = 512, my = 384;
+    int stick[2] = {0, 0};  // the Nunchuk's stick (x right, y up; -120..120)
+    auto set_bit = [&](int bit, bool on) {
+        const unsigned m = 1u << bit;
+        if (on && !(st->buttons & m)) ++st->presses[bit], ++st->cap_presses[bit];
+        if (on) st->buttons |= m;
+        else st->buttons &= ~m;
+    };
+    auto stick_bits = [&] {  // the stick as four buttons (past about half way)
+        constexpr int kOn = 55;
+        set_bit(kWiiStickUp, stick[1] > kOn);
+        set_bit(kWiiStickDown, stick[1] < -kOn);
+        set_bit(kWiiStickLeft, stick[0] < -kOn);
+        set_bit(kWiiStickRight, stick[0] > kOn);
+    };
+    auto drop_nunchuk = [&] {
+        close(fds[2]);
+        fds[2] = -1;
+        stick[0] = stick[1] = 0;
+        set_bit(kWiiC, false), set_bit(kWiiZ, false), stick_bits();
+        std::fprintf(stderr, "[input] %s: Nunchuk unplugged\n", w.name.c_str());
+    };
+    Uint64 next_look = SDL_GetTicks() + 2000;
     for (;;) {
-        pollfd pf[2] = {{fds[0], POLLIN, 0}, {fds[1], POLLIN, 0}};
-        if (poll(pf, 2, -1) < 0) break;
-        for (int k = 0; k < 2; ++k) {
-            if (!(pf[k].revents & POLLIN)) continue;
+        pollfd pf[3] = {{fds[0], POLLIN, 0}, {fds[1], POLLIN, 0}, {fds[2], POLLIN, 0}};
+        if (poll(pf, fds[2] >= 0 ? 3 : 2, 1000) < 0) break;
+        if (fds[2] < 0 && SDL_GetTicks() >= next_look) {  // a Nunchuk plugged in since?
+            next_look = SDL_GetTicks() + 2000;
+            for (const WiiDev& o : scan_wii())
+                if (o.core == w.core) open_nunchuk(o.nunchuk);
+            continue;
+        }
+        for (int k = 0; k < 3; ++k) {
+            if (fds[k] < 0 || !(pf[k].revents & (POLLIN | POLLERR | POLLHUP))) continue;
             input_event ev[64];
             const ssize_t n = read(fds[k], ev, sizeof ev);
+            if (n <= 0 && k == 2) {
+                drop_nunchuk();
+                continue;
+            }
             if (n <= 0) {
                 std::fprintf(stderr, "[input] %s disconnected\n", w.name.c_str());
-                close(fds[0]);
-                close(fds[1]);
+                for (const int f : fds)
+                    if (f >= 0) close(f);
                 return;
             }
             for (ssize_t i = 0; i < n / ssize_t(sizeof(input_event)); ++i) {
                 const input_event& e = ev[i];
-                if (k == 1 && e.type == EV_ABS && e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
+                if (k == 2) {
+                    if (e.type == EV_KEY && e.code == BTN_C) set_bit(kWiiC, e.value != 0);
+                    else if (e.type == EV_KEY && e.code == BTN_Z) set_bit(kWiiZ, e.value != 0);
+                    else if (e.type == EV_ABS && (e.code == ABS_HAT0X || e.code == ABS_HAT0Y))
+                        stick[e.code == ABS_HAT0Y] = e.value, stick_bits();
+                } else if (k == 1 && e.type == EV_ABS && e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
                     const int idx = (e.code - ABS_HAT0X) / 2;
                     dot[idx][(e.code - ABS_HAT0X) & 1] = e.value;
                 } else if (k == 1 && e.type == EV_SYN) {
@@ -355,14 +456,7 @@ void run_wii(WiiDev w, RawState* st) {
                         case KEY_RIGHT: bit = 10; break;
                         default: break;
                     }
-                    if (bit >= 0) {
-                        if (e.value) {
-                            st->buttons |= 1u << bit;
-                            ++st->presses[bit];
-                        } else {
-                            st->buttons &= ~(1u << bit);
-                        }
-                    }
+                    if (bit >= 0) set_bit(bit, e.value != 0);
                 }
             }
         }
@@ -580,6 +674,11 @@ void run_wii_win(WinWii w, RawState* st, int led) {
         SDL_hid_write(d, b, 22);
         SDL_Delay(50);
     };
+    // A Nunchuk (an extension: the status report says when one is plugged or pulled) needs report 0x37 -- buttons,
+    // accelerometer, the IR dots in the 10-byte basic format and 6 extension bytes -- instead of 0x33 (12-byte extended
+    // IR dots). The extension is set up unencrypted (0x55 to 0xA400F0, 0x00 to 0xA400FB).
+    bool ext = false;
+    auto report_mode = [&] { send({0x12, 0x00, (unsigned char)(ext ? 0x37 : 0x33)}); };
     auto setup = [&] {
         send({0x11, (unsigned char)(0x10 << (led & 3))});  // player LED
         send({0x13, 0x04});                                 // IR camera on
@@ -587,11 +686,12 @@ void run_wii_win(WinWii w, RawState* st, int led) {
         write_reg(0xB00030, {0x08});
         write_reg(0xB00000, {0x02, 0x00, 0x00, 0x71, 0x01, 0x00, 0xAA, 0x00, 0x64});  // sensitivity
         write_reg(0xB0001A, {0x63, 0x03});
-        write_reg(0xB00033, {0x03});  // extended mode: x, y, size per dot
+        write_reg(0xB00033, {(unsigned char)(ext ? 0x01 : 0x03)});  // basic (x, y per dot) / extended (+ size)
         write_reg(0xB00030, {0x08});
-        send({0x12, 0x00, 0x33});  // report buttons + accelerometer + IR
+        report_mode();
     };
     setup();
+    send({0x15, 0x00});  // a status report: is a Nunchuk plugged in already?
     std::fprintf(stderr, "[input] reading %s (HID)\n", w.name.c_str());
     // Report bytes 1-2 -> the Linux button bits: 0 B, 1 A, 2 Home, 3 one, 4 two, 5 plus, 6 minus,
     // 7 up, 8 down, 9 left, 10 right.
@@ -610,7 +710,21 @@ void run_wii_win(WinWii w, RawState* st, int led) {
         if (b1 & 0x02) v |= 1u << 10;
         return v;
     };
-    unsigned last = 0;
+    // The Nunchuk's 6 bytes -> its bits: stick x / y (about 0x80 centre, up = larger), byte 5 bit 0 Z, bit 1 C (0 = down).
+    auto nunchuk_bits = [](const unsigned char* e) {
+        unsigned v = 0;
+        if (e[0] == 0xFF && e[1] == 0xFF && e[5] == 0xFF) return v;  // (not set up yet: all 0xFF)
+        constexpr int kOn = 55;
+        const int x = int(e[0]) - 128, y = int(e[1]) - 128;
+        if (!(e[5] & 0x02)) v |= 1u << kWiiC;
+        if (!(e[5] & 0x01)) v |= 1u << kWiiZ;
+        if (y > kOn) v |= 1u << kWiiStickUp;
+        if (y < -kOn) v |= 1u << kWiiStickDown;
+        if (x < -kOn) v |= 1u << kWiiStickLeft;
+        if (x > kOn) v |= 1u << kWiiStickRight;
+        return v;
+    };
+    unsigned core = 0, extra = 0, last = 0;
     for (;;) {
         unsigned char r[32];
         const int n = SDL_hid_read_timeout(d, r, sizeof r, 250);
@@ -619,26 +733,51 @@ void run_wii_win(WinWii w, RawState* st, int led) {
             break;
         }
         if (n < 3) continue;
-        if (r[0] == 0x20) send({0x12, 0x00, 0x33});  // status report (e.g. an extension plugged): resume IR reports
+        if (r[0] == 0x20 && n >= 4) {  // status report (an extension plugged / pulled): reporting stops until set again
+            const bool now_ext = (r[3] & 0x02) != 0;
+            if (now_ext != ext) {
+                ext = now_ext;
+                std::fprintf(stderr, "[input] %s: Nunchuk %s\n", w.name.c_str(), ext ? "plugged in" : "unplugged");
+                if (ext) write_reg(0xA400F0, {0x55}), write_reg(0xA400FB, {0x00});
+                extra = 0;
+                setup();  // (the IR format changes with the report)
+            } else {
+                report_mode();
+            }
+        }
+        if ((r[0] >= 0x30 && r[0] <= 0x37) || (r[0] >= 0x20 && r[0] <= 0x22)) core = bits(r[1], r[2]);
+        if (r[0] == 0x37 && n >= 22) extra = nunchuk_bits(r + 16);
         if ((r[0] >= 0x30 && r[0] <= 0x37) || (r[0] >= 0x20 && r[0] <= 0x22)) {
-            const unsigned now = bits(r[1], r[2]);
-            for (int b = 0; b < 11; ++b)
-                if ((now & ~last) >> b & 1) ++st->presses[b];
+            const unsigned now = core | extra;
+            for (int b = 0; b < 32; ++b)
+                if ((now & ~last) >> b & 1) ++st->presses[b], ++st->cap_presses[b];
             st->buttons = now;
             last = now;
         }
+        int dx[4], dy[4], dots = 0;  // the IR dots of this report (1023: not seen)
         if (r[0] == 0x33 && n >= 18) {
+            for (int i = 0; i < 4; ++i) {  // extended: 3 bytes a dot
+                const unsigned char* o = r + 6 + 3 * i;
+                dx[i] = o[0] | ((o[2] >> 4) & 3) << 8, dy[i] = o[1] | ((o[2] >> 6) & 3) << 8;
+            }
+            dots = 4;
+        } else if (r[0] == 0x37 && n >= 16) {
+            for (int i = 0; i < 2; ++i) {  // basic: 5 bytes a pair of dots
+                const unsigned char* o = r + 6 + 5 * i;
+                dx[2 * i] = o[0] | ((o[2] >> 4) & 3) << 8, dy[2 * i] = o[1] | ((o[2] >> 6) & 3) << 8;
+                dx[2 * i + 1] = o[3] | (o[2] & 3) << 8, dy[2 * i + 1] = o[4] | ((o[2] >> 2) & 3) << 8;
+            }
+            dots = 4;
+        }
+        if (dots) {
             float sx = 0, sy = 0;
             int seen = 0;
-            for (int i = 0; i < 4 && seen < 2; ++i) {  // the sensor bar: midpoint of the first two dots
-                const unsigned char* o = r + 6 + 3 * i;
-                const int x = o[0] | ((o[2] >> 4) & 3) << 8, y = o[1] | ((o[2] >> 6) & 3) << 8;
-                if (x < 1023 && y < 1023) {
-                    sx += float(x);
-                    sy += float(y);
+            for (int i = 0; i < dots && seen < 2; ++i)  // the sensor bar: midpoint of the first two dots
+                if (dx[i] < 1023 && dy[i] < 1023) {
+                    sx += float(dx[i]);
+                    sy += float(dy[i]);
                     ++seen;
                 }
-            }
             if (seen) {
                 const float mx = sx / float(seen), my = sy / float(seen);
                 constexpr float kGain = 1.4f;  // as on Linux
@@ -719,6 +858,20 @@ struct Player {
 Player g_p[2];
 float g_mouse_sens[2] = {1.0f, 1.0f};  // mouse sensitivity (main thread: update() sets, handle_event() reads)
 std::vector<SDL_Gamepad*> g_pads;  // connection order
+// Joysticks SDL doesn't know as a gamepad (light guns in joystick mode, ...), open while a player aims with one.
+// Gyro aiming: each gamepad's turn (radians) since update() last took it, summed from its sensor's samples.
+struct Gyro {
+    double yaw = 0, pitch = 0;       // taken by update()
+    float bias[3] = {0, 0, 0};       // the sensor's reading at rest (follows slow drift while the pad is held still)
+    Uint64 last_ts = 0, last_ev = 0;  // the last sample's sensor time and event time (ns)
+    Uint64 settle_until = 0;          // samples before this (event time, ns) are skipped: just switched on
+};
+std::map<SDL_JoystickID, Gyro> g_gyro;
+struct Joy {
+    SDL_Joystick* js;
+    std::string name;  // as in the aim setting "joy:NAME" ("Name #2" for a second one of the same name)
+};
+std::vector<Joy> g_joys;
 std::vector<SDL_Scancode> g_keys_down;  // keys held, by place (see parse)
 std::vector<Input> g_test_bind, g_service_bind, g_ff_bind;  // cabinet buttons (keys; gamepad 1)
 std::vector<Input> g_pause_bind;                 // the pause menu (keys; any gamepad)
@@ -729,15 +882,21 @@ Uint64 g_loop_gap_max_ns = 0;  // longest time between update() calls since the 
 bool pad_aim(const Player& p) { return p.aim == "pad" || p.aim == "pad_left"; }
 // The system mouse drives the players aiming with it; when none does, it also moves (and its
 // buttons fire for) the first player aiming with a gamepad, so mouse and stick both work.
+std::string setting(int p, const char* what);
+// A gamepad stick that moves the aim (not one in absolute mode: it sets the place every update, so the mouse
+// couldn't move it).
+bool rel_pad_aim(int i) { return pad_aim(g_p[i]) && setting(i, "pad_mode").rfind("absolute", 0) != 0; }
 bool takes_system_mouse(int i) {
     if (g_p[i].aim == "mouse") return true;
-    if (g_p[0].aim == "mouse" || g_p[1].aim == "mouse" || !pad_aim(g_p[i])) return false;
-    return i == 0 || !pad_aim(g_p[0]);
+    if (g_p[0].aim == "mouse" || g_p[1].aim == "mouse" || !rel_pad_aim(i)) return false;
+    return i == 0 || !rel_pad_aim(0);
 }
 
 // Buttons of a player's aim device. Mice: left, right, middle, x1, x2. Wiimotes: B = left,
-// A = right, Home = middle, 1 = x1, 2 = x2, plus the names plus, minus, up, down, left_d, right_d.
-const char* const kDevButtons[] = {"left", "right", "middle", "x1", "x2", "plus", "minus", "up", "down", "dleft", "dright"};
+// A = right, Home = middle, 1 = x1, 2 = x2, plus the names plus, minus, up, down, dleft, dright; a Nunchuk's C, Z and
+// its stick (nup, ndown, nleft, nright).
+const char* const kDevButtons[] = {"left", "right", "middle", "x1", "x2", "plus", "minus", "up", "down", "dleft", "dright",
+                                   "c", "z", "nup", "ndown", "nleft", "nright"};
 int mouse_bit(const std::string& n) {
     for (int i = 0; i < int(std::size(kDevButtons)); ++i)
         if (n == kDevButtons[i]) return i;
@@ -804,6 +963,48 @@ std::string setting(int p, const char* what) {
     return settings::get(key.c_str());
 }
 
+// Joysticks that aren't gamepads, by the name they get in "joy:NAME" (a second one of a name: "Name #2").
+std::vector<std::pair<SDL_JoystickID, std::string>> joystick_list() {
+    std::vector<std::pair<SDL_JoystickID, std::string>> out;
+    int n = 0;
+    if (SDL_JoystickID* ids = SDL_GetJoysticks(&n)) {
+        std::map<std::string, int> seen;
+        for (int i = 0; i < n; ++i) {
+            static const bool all = std::getenv("VC3_TEST_JOY_ALL") != nullptr;  // (testing: gamepads too)
+            if (SDL_IsGamepad(ids[i]) && !all) continue;
+            const char* nm = SDL_GetJoystickNameForID(ids[i]);
+            std::string name = nm && *nm ? nm : "Joystick";
+            if (const int k = ++seen[name]; k > 1) name += " #" + std::to_string(k);
+            out.push_back({ids[i], name});
+        }
+        SDL_free(ids);
+    }
+    return out;
+}
+
+// Open the joysticks players aim with (startup, and when one is plugged in). Each feeds the player's RawState:
+// axes 0 / 1 = the aim, 1:1 (centre = screen centre, full = the screen's edge), buttons 1, 2, 3, ... = the
+// device buttons left, right, middle, ... ("mouse:BTN" bindings, as with a separate light gun).
+void open_joysticks() {
+    for (const auto& [id, name] : joystick_list()) {
+        bool wanted = false;
+        for (int p = 0; p < 2; ++p) wanted = wanted || setting(p, "aim") == "joy:" + name;
+        if (!wanted || std::any_of(g_joys.begin(), g_joys.end(), [&](const Joy& j) { return SDL_GetJoystickID(j.js) == id; }))
+            continue;
+        if (SDL_Joystick* js = SDL_OpenJoystick(id)) {
+            g_joys.push_back({js, name});
+            std::fprintf(stderr, "[input] joystick: %s (%d axes, %d buttons)\n", name.c_str(), SDL_GetNumJoystickAxes(js),
+                         SDL_GetNumJoystickButtons(js));
+        }
+    }
+}
+SDL_Joystick* player_joystick(const Player& p) {
+    if (p.aim.rfind("joy:", 0) != 0) return nullptr;
+    for (const Joy& j : g_joys)
+        if (p.aim.compare(4, std::string::npos, j.name) == 0) return j.js;
+    return nullptr;
+}
+
 }  // namespace
 
 void apply_api_hints() {
@@ -835,18 +1036,20 @@ void init() {
             if (SDL_Gamepad* g = SDL_OpenGamepad(ids[i])) g_pads.push_back(g);
         SDL_free(ids);
     }
+    open_joysticks();
     for (int p = 0; p < 2; ++p) {
         Player& pl = g_p[p];
         pl.aim = setting(p, "aim");
         pl.pad = std::atoi(setting(p, "pad").c_str());
         for (int a = 0; a < kActionCount; ++a) pl.bind[a] = parse(setting(p, kActions[a]));
         if (pl.aim.rfind("raw:", 0) == 0) pl.raw = open_raw(pl.aim.substr(4));
+        if (pl.aim.rfind("joy:", 0) == 0) pl.raw = new RawState{.name = pl.aim.substr(4)};  // (fed by update())
         std::fprintf(stderr, "[input] player %d: aim %s, gamepad %d\n", p + 1, pl.aim.c_str(), pl.pad);
     }
     {  // separate mice / lightguns / Wiimotes available (for bug reports)
         std::string list;
         for (const Device& d : aim_devices())
-            if (d.id.rfind("raw:", 0) == 0) list += (list.empty() ? "" : ", ") + d.id.substr(4);
+            if (d.id.rfind("raw:", 0) == 0 || d.id.rfind("joy:", 0) == 0) list += (list.empty() ? "" : ", ") + d.id.substr(d.id[0] == 'j' ? 0 : 4);
         std::fprintf(stderr, "[input] separate devices: %s\n", list.empty() ? "none" : list.c_str());
     }
     g_test_bind = parse(settings::get("test"));
@@ -884,9 +1087,12 @@ void handle_event(const SDL_Event& e) {
                 if (takes_system_mouse(i)) {
                     // Mouse sensitivity 100%: the crosshair follows the cursor. Otherwise (relative mouse mode,
                     // update()) the movement, scaled.
+                    // (A player aiming with gyro: the mouse adds its movement too, so the crosshair doesn't jump to
+                    // wherever the cursor is -- e.g. when the fullscreen window appears.)
                     const float s = g_mouse_sens[i];
-                    const float nx = s == 1.0f ? e.motion.x : g_p[i].x + e.motion.xrel * s;
-                    const float ny = s == 1.0f ? e.motion.y : g_p[i].y + e.motion.yrel * s;
+                    const bool rel = s != 1.0f || (pad_aim(g_p[i]) && setting(i, "gyro") == "1");
+                    const float nx = rel ? g_p[i].x + e.motion.xrel * s : e.motion.x;
+                    const float ny = rel ? g_p[i].y + e.motion.yrel * s : e.motion.y;
                     g_p[i].x = std::clamp(nx, -io::aim_extent(), 640.0f + io::aim_extent());  // (widescreen sides)
                     g_p[i].y = std::clamp(ny, 0.0f, 480.0f);
                 }
@@ -920,6 +1126,44 @@ void handle_event(const SDL_Event& e) {
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             count_press(Input::kPad, int(e.gbutton.button), e.gbutton.timestamp, e.gbutton.which);
             break;
+        case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+            if (e.gsensor.sensor == SDL_SENSOR_GYRO) {
+                // Angular speed (rad/s) around x (pitch: + = nose up), y (yaw: + = turning left), z (roll).
+                Gyro& gy = g_gyro[e.gsensor.which];
+                if (e.gsensor.timestamp < gy.settle_until) {  // (just switched on: the first readings can jump)
+                    gy.last_ts = gy.last_ev = 0;
+                    break;
+                }
+                // Time since the last sample: the sensor's own clock, or the event's when that doesn't advance.
+                double dt = 0;
+                if (gy.last_ts && e.gsensor.sensor_timestamp > gy.last_ts) dt = double(e.gsensor.sensor_timestamp - gy.last_ts) * 1e-9;
+                if (!(dt > 0 && dt < 0.05) && gy.last_ev && e.gsensor.timestamp > gy.last_ev) dt = double(e.gsensor.timestamp - gy.last_ev) * 1e-9;
+                dt = std::clamp(dt, 0.0, 0.05);
+                gy.last_ts = e.gsensor.sensor_timestamp;
+                gy.last_ev = e.gsensor.timestamp;
+                if (static const bool tg = std::getenv("VC3_TRACE_GYRO") != nullptr; tg) {  // (testing) per second
+                    static int n = 0;
+                    static double span = 0, peak = 0;
+                    static Uint64 t0 = 0;
+                    ++n, span += dt, peak = std::max(peak, double(std::fabs(e.gsensor.data[1])));
+                    if (!t0) t0 = e.gsensor.timestamp;
+                    if (e.gsensor.timestamp - t0 >= 1000000000ull) {
+                        std::fprintf(stderr, "[gyro] %d samples covering %.3f s, peak yaw %.2f rad/s, sensor ts %llu, bias %.4f %.4f %.4f\n", n, span, peak,
+                                     (unsigned long long)e.gsensor.sensor_timestamp, gy.bias[0], gy.bias[1], gy.bias[2]);
+                        n = 0, span = peak = 0, t0 = e.gsensor.timestamp;
+                    }
+                }
+                float r[3];
+                for (int k = 0; k < 3; ++k) r[k] = e.gsensor.data[k] - gy.bias[k];
+                // At rest (barely turning): the reading is the sensor's bias -- follow it slowly.
+                if (std::fabs(r[0]) < 0.04f && std::fabs(r[1]) < 0.04f && std::fabs(r[2]) < 0.04f)
+                    for (int k = 0; k < 3; ++k) gy.bias[k] += r[k] * 0.002f;
+                // Tiny turns scaled down (hand tremor and sensor noise; no hard dead zone, so slow aiming still moves).
+                auto soft = [](float v) { return v * std::min(1.0f, std::fabs(v) / 0.03f); };
+                gy.pitch += soft(r[0]) * dt;
+                gy.yaw += soft(r[1]) * dt;
+            }
+            break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:  // analog triggers bound as buttons: count each pull
             if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
                 static std::map<std::pair<SDL_JoystickID, int>, bool> pulled;
@@ -940,6 +1184,23 @@ void handle_event(const SDL_Event& e) {
                 g_pads.push_back(g);
                 std::fprintf(stderr, "[input] gamepad connected: %s (slot %zu)\n", SDL_GetGamepadName(g), g_pads.size());
             }
+            break;
+        case SDL_EVENT_JOYSTICK_ADDED:
+            if (!SDL_IsGamepad(e.jdevice.which)) open_joysticks();
+            break;
+        case SDL_EVENT_JOYSTICK_REMOVED:
+            for (size_t i = 0; i < g_joys.size(); ++i)
+                if (SDL_GetJoystickID(g_joys[i].js) == e.jdevice.which) {
+                    std::fprintf(stderr, "[input] joystick disconnected: %s\n", g_joys[i].name.c_str());
+                    SDL_CloseJoystick(g_joys[i].js);
+                    g_joys.erase(g_joys.begin() + long(i));
+                    break;
+                }
+            break;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:  // a joystick aim device's button: a press of the player's device button
+            for (Player& p : g_p)
+                if (SDL_Joystick* js = player_joystick(p); js && p.raw && SDL_GetJoystickID(js) == e.jbutton.which && e.jbutton.button < 16)
+                    p.raw->presses[e.jbutton.button]++;
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             for (size_t i = 0; i < g_pads.size(); ++i)
@@ -985,11 +1246,126 @@ void apply_rumble() {
         static unsigned flip[2] = {};
         flip[p] ^= 1;
         const Uint16 lo = Uint16(std::max<int>(0, int(r & 0xFFFF) - int(flip[p]))), hi = Uint16((r >> 16) & 0xFFFF);
-        if (g && !SDL_RumbleGamepad(g, lo, hi, Uint32(r >> 32)) && std::getenv("VC3_TRACE_OUTPUTS"))
-            std::fprintf(stderr, "[input] P%d rumble refused: %s\n", p + 1, SDL_GetError());
+        static int refused = 0;  // (logged always, the first few: for bug reports)
+        if (g && !SDL_RumbleGamepad(g, lo, hi, Uint32(r >> 32)) && (std::getenv("VC3_TRACE_OUTPUTS") || refused++ < 5))
+            std::fprintf(stderr, "[input] P%d rumble refused by %s: %s\n", p + 1, SDL_GetGamepadName(g), SDL_GetError());
     }
 }
 }  // namespace
+
+// ---- DualSense adaptive triggers. The fire trigger resists like the weapon in hand, via SDL_SendGamepadEffect
+// with the DualSense output report's effect block (SDL's DS5EffectsState_t: byte 0 enable bits 0x04 right / 0x08
+// left trigger effect, right trigger effect at 10, left at 21, 11 bytes each). Effect formats as documented by the
+// community (Nielk1's DualSense trigger effect notes; zones 0-9 along the pull):
+//   0x05 off; 0x21 feedback (resistance from a zone on); 0x23 galloping (a repeating two-beat pulse); 0x25 weapon (a break between two zones: a trigger
+//   "click"); 0x26 vibration (from a zone on, amplitude, frequency in Hz).
+namespace {
+std::atomic<int> g_trig_type[2] = {-1, -1};
+std::atomic<bool> g_trig_empty[2] = {false, false};
+struct TrigSent { SDL_Gamepad* pad = nullptr; int key = -1000; } g_trig_sent[2];
+
+void fx_off(uint8_t* d) { d[0] = 0x05; }
+void fx_feedback(uint8_t* d, int position, int strength) {  // position 0-9, strength 1-8
+    uint32_t forces = 0;
+    uint16_t zones = 0;
+    for (int i = position; i < 10; ++i) forces |= uint32_t(strength - 1) << (3 * i), zones |= uint16_t(1u << i);
+    d[0] = 0x21, d[1] = uint8_t(zones), d[2] = uint8_t(zones >> 8);
+    d[3] = uint8_t(forces), d[4] = uint8_t(forces >> 8), d[5] = uint8_t(forces >> 16), d[6] = uint8_t(forces >> 24);
+}
+void fx_weapon(uint8_t* d, int start, int end, int strength) {  // start 2-7, end start+1..8, strength 1-8
+    const uint16_t zones = uint16_t((1u << start) | (1u << end));
+    d[0] = 0x25, d[1] = uint8_t(zones), d[2] = uint8_t(zones >> 8), d[3] = uint8_t(strength - 1);
+}
+void fx_vibration(uint8_t* d, int position, int amplitude, int hz) {  // position 0-9, amplitude 1-8
+    uint32_t amps = 0;
+    uint16_t zones = 0;
+    for (int i = position; i < 10; ++i) amps |= uint32_t(amplitude - 1) << (3 * i), zones |= uint16_t(1u << i);
+    d[0] = 0x26, d[1] = uint8_t(zones), d[2] = uint8_t(zones >> 8);
+    d[3] = uint8_t(amps), d[4] = uint8_t(amps >> 8), d[5] = uint8_t(amps >> 16), d[6] = uint8_t(amps >> 24);
+    d[9] = uint8_t(hz);
+}
+void fx_galloping(uint8_t* d, int start, int end, int first_foot, int second_foot, int hz) {
+    // a repeating two-beat pulse between zones start (0-8) and end (start+1..9); feet 0-6 / first+1..7
+    const uint16_t zones = uint16_t((1u << start) | (1u << end));
+    d[0] = 0x23, d[1] = uint8_t(zones), d[2] = uint8_t(zones >> 8);
+    d[3] = uint8_t(((second_foot & 7) << 3) | (first_foot & 7)), d[4] = uint8_t(hz);
+}
+// Weapon types (hooks.cpp): 7 handgun (6: the 99-round one), 2 G36C, 3 MP7, 4 M4 shotgun, 5 M629 magnum,
+// 9 SAM-92A missile launcher, 10 LMG249.
+void weapon_effect(uint8_t* d, int type, bool empty) {
+    if (type < 0) return fx_off(d);
+    if (empty) return fx_feedback(d, 2, 2);  // out of ammo: a soft, dead pull
+    switch (type) {
+        case 6:
+        case 7: return fx_weapon(d, 4, 6, 4);        // handgun: a light, crisp click
+        case 5: return fx_weapon(d, 3, 7, 8);        // magnum: a long, heavy break
+        case 4: return fx_weapon(d, 2, 6, 7);        // shotgun: heavy from early on
+        case 9: return fx_weapon(d, 5, 8, 8);        // missile launcher: stiff, deep
+        case 2: return fx_vibration(d, 3, 6, 11);    // G36C: rifle rattle
+        case 3: return fx_vibration(d, 2, 4, 17);    // MP7: light, fast buzz
+        case 10: return fx_vibration(d, 3, 8, 8);    // LMG249: heavy, slow hammering
+        default: return fx_off(d);
+    }
+}
+// The reload trigger, per weapon (whatever the magazine holds).
+void reload_effect(uint8_t* d, int type) {
+    switch (type) {
+        case 6:
+        case 7: return fx_weapon(d, 3, 5, 3);      // handgun: a short, light click
+        case 5: return fx_weapon(d, 2, 6, 6);      // magnum: a heavy swing-out of the cylinder
+        case 4: return fx_galloping(d, 2, 9, 1, 4, 3);  // M4 (semi-automatic): a knock per shell loaded
+        case 9: return fx_feedback(d, 1, 8);       // missile launcher: stiff from the start
+        case 2: return fx_weapon(d, 4, 7, 5);      // G36C: a magazine slap
+        case 3: return fx_weapon(d, 5, 7, 3);      // MP7: quick and light, late
+        case 10: return fx_weapon(d, 3, 8, 8);     // LMG249: a long, heavy belt change
+        default: return fx_off(d);
+    }
+}
+}  // namespace
+
+void trigger_weapon(int p, int type, bool empty) {
+    if (p < 0 || p > 1) return;
+    g_trig_type[p].store(type, std::memory_order_relaxed);
+    g_trig_empty[p].store(empty, std::memory_order_relaxed);
+}
+
+void update_triggers(bool off) {
+    const bool on = !off && settings::get("adaptive_triggers") != "0";
+    for (int p = 0; p < 2; ++p) {
+        SDL_Gamepad* g = player_pad(g_p[p]);
+        TrigSent& sent = g_trig_sent[p];
+        if (!g || SDL_GetGamepadType(g) != SDL_GAMEPAD_TYPE_PS5) {
+            sent = TrigSent{};
+            continue;
+        }
+        const int type = on ? g_trig_type[p].load(std::memory_order_relaxed) : -1;
+        const bool empty = type >= 0 && g_trig_empty[p].load(std::memory_order_relaxed);
+        // What each trigger does (Controls): firing gets the weapon's shot, reloading its reload; others stay free.
+        const std::string fire = setting(p, "trigger"), reload = setting(p, "reload");
+        auto role = [&](const char* name) {  // 2 fire, 1 reload, 0 neither
+            return fire.find(name) != std::string::npos ? 2 : reload.find(name) != std::string::npos ? 1 : 0;
+        };
+        const int rr = role("pad:righttrigger"), rl = role("pad:lefttrigger");
+        const int key = (type + 1) * 64 + (empty ? 32 : 0) + rr * 4 + rl;
+        if (g == sent.pad && key == sent.key) continue;
+        uint8_t fx[47] = {};
+        // Both trigger effects, and 0x02 (audio haptics off: the motors). Without 0x02 a DualSense on Windows (USB)
+        // went back to audio haptics and the rumble stopped for good (Linux was fine); rumble values / lights untouched.
+        fx[0] = 0x04 | 0x08 | 0x02;
+        for (int t = 0; t < 2; ++t) {
+            uint8_t* d = fx + (t == 0 ? 10 : 21);
+            const int r = t == 0 ? rr : rl;
+            if (r == 2) weapon_effect(d, type, empty);
+            else if (r == 1 && type >= 0) reload_effect(d, type);
+            else fx_off(d);
+        }
+        const bool ok = SDL_SendGamepadEffect(g, fx, sizeof fx);
+        if (std::getenv("VC3_TRACE_OUTPUTS") || !ok)
+            std::fprintf(stderr, "[input] P%d adaptive triggers: weapon %d%s%s%s\n", p + 1, type, empty ? " (empty)" : "",
+                         ok ? "" : " -- refused: ", ok ? "" : SDL_GetError());
+        sent = {g, key};
+    }
+}
 
 // Mouse sensitivity per player: separate mice scale their movement; the system mouse at other than 100% is read in
 // relative mode -- not while the pause menu is open (its cursor). Every main-loop pass, paused too: update() isn't
@@ -1035,11 +1411,22 @@ void update() {
             if (!SDL_GetWindowMouseGrab(w)) SDL_SetWindowMouseGrab(w, true);
         }
 #endif
+    // Joystick aim devices -> their players' RawState (aim 1:1, buttons held).
+    for (Player& p : g_p)
+        if (SDL_Joystick* js = player_joystick(p); js && p.raw) {
+            auto axis = [&](int a) { return std::clamp(float(SDL_GetJoystickAxis(js, a)) / 32767.0f, -1.0f, 1.0f); };
+            p.raw->x = 320.0f + axis(0) * (320.0f + io::aim_extent());
+            p.raw->y = 240.0f + axis(1) * 240.0f;
+            unsigned b = 0;
+            for (int k = 0; k < std::min(16, SDL_GetNumJoystickButtons(js)); ++k)
+                if (SDL_GetJoystickButton(js, k)) b |= 1u << k;
+            p.raw->buttons = b;
+        }
     // Presses on raw devices (counted by their reader threads), taken once per device.
-    int raw_presses[2][16] = {};
+    int raw_presses[2][32] = {};
     for (int i = 0; i < 2; ++i)
         if (RawState* r = g_p[i].raw; r && !(i == 1 && g_p[0].raw == r))
-            for (int b = 0; b < 16; ++b) raw_presses[i][b] = r->presses[b].exchange(0);
+            for (int b = 0; b < 32; ++b) raw_presses[i][b] = r->presses[b].exchange(0);
     for (int i = 0; i < 2; ++i) {
         Player& p = g_p[i];
         // Aim
@@ -1049,29 +1436,91 @@ void update() {
         } else if (p.aim == "pad" || p.aim == "pad_left") {
             if (SDL_Gamepad* g = player_pad(p)) {
                 const bool left = p.aim == "pad_left";
-                // (settings read each update: the pause menu can change them while playing)
-                const float dz = std::clamp(float(std::atof(setting(i, "pad_deadzone").c_str())), 0.0f, 0.5f);
-                const bool precise = setting(i, "pad_curve") == "precise";
-                auto axis = [&](SDL_GamepadAxis a) {
-                    const float v = float(SDL_GetGamepadAxis(g, a)) / 32767.0f;
-                    if (std::fabs(v) < dz) return 0.0f;
-                    float m = std::min(1.0f, (std::fabs(v) - dz) / (1.0f - dz));
-                    if (precise) m = m * m;  // slower near the centre, the same at full tilt
-                    return std::copysign(m, v);
-                };
-                const float sens = [&] {
-                    const float v = float(std::atof(setting(i, "pad_sensitivity").c_str()));
-                    return v > 0.05f ? v : 1.0f;
-                }();
-                const float kSpeed = 700.0f * sens;  // game pixels per second at full tilt
-                p.x = std::clamp(p.x + axis(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX) * kSpeed * dt, -io::aim_extent(),
-                                 640.0f + io::aim_extent());
-                p.y = std::clamp(p.y + axis(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY) * kSpeed * dt, 0.0f, 480.0f);
+                if (const std::string mode = setting(i, "pad_mode"); mode.rfind("absolute", 0) == 0) {
+                    // The stick's position is the aim: centre = screen centre, full tilt = the screen's edge (with
+                    // widescreen, the wide picture's edge).
+                    float x = std::clamp(float(SDL_GetGamepadAxis(g, left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX)) / 32767.0f, -1.0f, 1.0f);
+                    float y = std::clamp(float(SDL_GetGamepadAxis(g, left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY)) / 32767.0f, -1.0f, 1.0f);
+                    if (mode == "absolute_stick") {
+                        // A gamepad's thumbstick: a small centre snap (drift), full edge from ~92% tilt (sticks rarely
+                        // reach 100% every way), and its round range stretched to the screen's square so the corners
+                        // can be reached. (Light gun mode stays 1:1: a gun reports the square itself, exactly.)
+                        constexpr float kSnap = 0.05f, kEdge = 0.92f;
+                        const float r = std::hypot(x, y);
+                        if (r < kSnap) {
+                            x = y = 0;
+                        } else {
+                            const float m = std::min(1.0f, (r - kSnap) / (kEdge - kSnap));
+                            const float ux = x / r, uy = y / r, sq = 1.0f / std::max(std::fabs(ux), std::fabs(uy));
+                            x = std::clamp(ux * m * sq, -1.0f, 1.0f);
+                            y = std::clamp(uy * m * sq, -1.0f, 1.0f);
+                        }
+                    }
+                    p.x = 320.0f + x * (320.0f + io::aim_extent());
+                    p.y = 240.0f + y * 240.0f;
+                } else {
+                    // (settings read each update: the pause menu can change them while playing)
+                    const float dz = std::clamp(float(std::atof(setting(i, "pad_deadzone").c_str())), 0.0f, 0.5f);
+                    const bool precise = setting(i, "pad_curve") == "precise";
+                    auto axis = [&](SDL_GamepadAxis a) {
+                        const float v = float(SDL_GetGamepadAxis(g, a)) / 32767.0f;
+                        if (std::fabs(v) < dz) return 0.0f;
+                        float m = std::min(1.0f, (std::fabs(v) - dz) / (1.0f - dz));
+                        if (precise) m = m * m;  // slower near the centre, the same at full tilt
+                        return std::copysign(m, v);
+                    };
+                    const float sens = [&] {
+                        const float v = float(std::atof(setting(i, "pad_sensitivity").c_str()));
+                        return v > 0.05f ? v : 1.0f;
+                    }();
+                    const float kSpeed = 700.0f * sens;  // game pixels per second at full tilt
+                    p.x = std::clamp(p.x + axis(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX) * kSpeed * dt, -io::aim_extent(),
+                                     640.0f + io::aim_extent());
+                    p.y = std::clamp(p.y + axis(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY) * kSpeed * dt, 0.0f, 480.0f);
+                    // Gyro aiming (setting gyro): turning the pad moves the crosshair, like a mouse; the stick still works.
+                    const bool gyro = setting(i, "gyro") == "1" && SDL_GamepadHasSensor(g, SDL_SENSOR_GYRO);
+                    if (gyro != SDL_GamepadSensorEnabled(g, SDL_SENSOR_GYRO)) {
+                        SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_GYRO, gyro);
+                        if (gyro) {  // the crosshair starts in the middle; the sensor's first 0.25 s are skipped
+                            Gyro& gy = g_gyro[SDL_GetGamepadID(g)];
+                            gy.settle_until = SDL_GetTicksNS() + 250000000ull;
+                            gy.yaw = gy.pitch = 0;
+                            p.x = 320, p.y = 240;
+                        }
+                        std::fprintf(stderr, "[input] P%d gyro aiming %s (%s)\n", i + 1, gyro ? "on" : "off", SDL_GetGamepadName(g));
+                    }
+                    // A player who starts playing (Start: a new game or a continue) starts with the crosshair in the middle.
+                    static bool was_playing[2] = {false, false};
+                    const bool playing = g_trig_type[i].load(std::memory_order_relaxed) >= 0;
+                    if (gyro && playing && !was_playing[i]) p.x = 320, p.y = 240;
+                    was_playing[i] = playing;
+                    // The Recenter button (gyro aiming): the crosshair to the middle, once per press.
+                    static bool was_recenter[2] = {false, false};
+                    bool recenter = false;
+                    for (const Input& in : p.bind[10]) recenter = recenter || held(p, in);
+                    if (gyro && recenter && !was_recenter[i]) {
+                        p.x = 320, p.y = 240;
+                        std::fprintf(stderr, "[input] %.2f s: P%d recenter\n", double(now) / 1e9, i + 1);
+                    }
+                    was_recenter[i] = recenter;
+                    if (gyro) {
+                        Gyro& gy = g_gyro[SDL_GetGamepadID(g)];
+                        const float gs = [&] {
+                            const float v = float(std::atof(setting(i, "gyro_sensitivity").c_str()));
+                            return v > 0.05f ? v : 1.0f;
+                        }();
+                        // 100%: a 30 degree turn crosses the 640-pixel picture.
+                        const float kPerRad = 640.0f / 0.5236f * gs;
+                        p.x = std::clamp(p.x - float(gy.yaw) * kPerRad, -io::aim_extent(), 640.0f + io::aim_extent());
+                        p.y = std::clamp(p.y - float(gy.pitch) * kPerRad, 0.0f, 480.0f);
+                    }
+                    if (auto it = g_gyro.find(SDL_GetGamepadID(g)); it != g_gyro.end()) it->second.yaw = it->second.pitch = 0;
+                }
             }
         }
-        // Aim bindings (keys / buttons): aim "keys", or alongside a gamepad stick. Slow at first for
+        // Aim bindings (keys / buttons): aim "keys", or alongside a relative gamepad stick. Slow at first for
         // fine aiming, full speed after ~0.4 s held.
-        if (p.aim == "keys" || pad_aim(p)) {
+        if (p.aim == "keys" || rel_pad_aim(i)) {
             auto down = [&](int a) {
                 for (const Input& in : p.bind[a])
                     if (held(p, in)) return true;
@@ -1107,7 +1556,7 @@ void update() {
             p.presses[a] = 0;
             for (const Input& in : p.bind[a]) {
                 st[a] = st[a] || held(p, in);
-                if (in.kind == Input::kMouse && p.raw && in.code < 16) pr[a] += raw_presses[i][in.code];
+                if (in.kind == Input::kMouse && p.raw && in.code < 32) pr[a] += raw_presses[i][in.code];
             }
         }
         // Reload = the gun's screen sensor reading "off screen"; the game reloads from that
@@ -1176,10 +1625,26 @@ bool crosshair(int p, float& x, float& y) {
 }
 
 
+bool pad_lacks_gyro(int p) {
+    SDL_Gamepad* g = player_pad(g_p[p & 1]);
+    return g && !SDL_GamepadHasSensor(g, SDL_SENSOR_GYRO);
+}
+int raw_device_press(const std::string& aim) {
+    // (Wiimotes only: their buttons reach no SDL event. Opening one here starts its reader; the game keeps it.)
+    if (aim.rfind("raw:Wiimote", 0) != 0) return -1;
+    RawState* st = open_raw(aim.substr(4));
+    int first = -1;
+    for (int b = 0; b < int(std::size(kDevButtons)); ++b)
+        if (st->cap_presses[b].exchange(0) > 0 && first < 0) first = b;
+    return first;
+}
+const char* device_button_name(int n) { return n >= 0 && n < int(std::size(kDevButtons)) ? kDevButtons[n] : nullptr; }
+
 std::vector<Device> aim_devices() {
     std::vector<Device> d = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"},
                              {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
+    for (const auto& j : joystick_list()) d.push_back({"joy:" + j.second, j.second + " (joystick, absolute)"});
 #ifdef __linux__
     for (const WiiDev& w : scan_wii()) d.push_back({"raw:" + w.name, w.name + " (IR pointer, sensor bar)"});
 #endif
@@ -1187,6 +1652,15 @@ std::vector<Device> aim_devices() {
     for (const WinWii& w : scan_wii_win()) d.push_back({"raw:" + w.name, w.name + " (IR pointer, sensor bar; experimental)"});
 #endif
     return d;
+}
+
+std::vector<std::string> unopenable_devices() {
+#ifdef __linux__
+    std::lock_guard lk(g_denied_m);
+    return g_denied;
+#else
+    return {};
+#endif
 }
 
 std::vector<std::string> raw_device_names(bool* access_ok) {

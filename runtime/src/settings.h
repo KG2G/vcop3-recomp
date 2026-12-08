@@ -35,8 +35,14 @@ std::string get(const char* key);
 void set(const char* key, const std::string& value);
 // The environment already sets this option (it can't be changed from the launcher).
 bool overridden(const char* key);
+// Crosshair rows that don't apply now (launcher and pause menu): all of them with the crosshair off,
+// the colors unless the style is Standard (the image files: the launcher shows them only for Custom).
+bool crosshair_row_hidden(const char* key);
 // Exports every option that isn't overridden as its environment variable.
 void apply();
+// Undo apply()'s variables (not the ones set before starting): before starting the program again, so its
+// launcher reads settings.ini instead of seeing every option as set from outside.
+void unexport();
 std::string file_path();
 
 }  // namespace vc3::settings

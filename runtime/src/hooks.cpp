@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <cstring>
+#include <mutex>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -38,9 +39,10 @@ namespace gpu { extern std::atomic<bool> g_fast_stop; }
 // settings reload can't undo it. (Addresses of the vc3.xbe the code is recompiled from;
 // the installer checks its SHA-1.)
 // ---- Test-menu GAME ASSIGNMENTS from the launcher (VC3_DIFFICULTY, VC3_LIFE, VC3_COLLISION,
-// VC3_GUN_LOOSENESS, VC3_ADVERTISE_SOUND; unset or "menu" = the test menu's own setting).
+// VC3_GUN_LOOSENESS, VC3_ADVERTISE_SOUND, VC3_REGION; unset or "menu" = the test menu's own setting).
 // The game's live settings: 13 dwords at 0x3A64DC ("VC3X", then difficulty 0-4, life 1-9,
-// advertise sound, 2 unknown, calibration, gun looseness 0-9, 3 unknown, collision 1-5, cabinet
+// advertise sound, country, language = the launcher's Region (0 Japan, 1 export: fn_00028480; picks the subtitles
+// capdat_j/e, the explanation and tutorial pictures, ...), calibration, gun looseness 0-9, 3 unknown, collision 1-5, cabinet
 // type, ...), read in play through fn_000282E0 (most callers use the returned pointer, so the
 // launcher's values go into the block itself, every vblank, like free play). The block's real
 // values -- whatever the game itself writes there (backup load, test menu, BACKUP DATA CLEAR) --
@@ -51,7 +53,8 @@ namespace {
 constexpr uint32_t kGameSettings = 0x003A64DC;
 struct Assignment { const char* env; uint32_t off; int lo, hi; int want = -1; uint32_t real = 0, written = 0; bool known = false; };
 Assignment g_assign[] = {{"VC3_DIFFICULTY", 0x04, 0, 4}, {"VC3_LIFE", 0x08, 1, 9}, {"VC3_ADVERTISE_SOUND", 0x0C, 0, 1},
-                         {"VC3_GUN_LOOSENESS", 0x1C, 0, 9}, {"VC3_COLLISION", 0x2C, 1, 5}};
+                         {"VC3_REGION", 0x14, 0, 1}, {"VC3_GUN_LOOSENESS", 0x1C, 0, 9},
+                         {"VC3_COLLISION", 0x2C, 1, 5}};
 bool assignments_on() {
     static const bool on = [] {
         if (const char* tm = std::getenv("VC3_TEST_MODE"); tm && std::atoi(tm)) return false;
@@ -70,8 +73,18 @@ bool assignments_on() {
     return on;
 }
 bool settings_block_ready() { return rd<uint32_t>(kGameSettings) == 0x58334356; }  // "VC3X"
+// After a restore the game copies the block right away (its save / the test menu): no override for
+// a few vblanks, so one can't slip in between the restore and the copy (and end up saved).
+std::mutex g_assign_m;
+int g_assign_hold = 0;
 void apply_assignments() {
-    if (!assignments_on() || !settings_block_ready()) return;
+    if (!assignments_on()) return;
+    std::lock_guard lk(g_assign_m);
+    if (g_assign_hold > 0) {
+        --g_assign_hold;
+        return;
+    }
+    if (!settings_block_ready()) return;
     for (Assignment& a : g_assign) {
         if (a.want < 0) continue;
         const uint32_t now = rd<uint32_t>(kGameSettings + a.off);
@@ -82,7 +95,10 @@ void apply_assignments() {
     }
 }
 void restore_assignments() {
-    if (!assignments_on() || !settings_block_ready()) return;
+    if (!assignments_on()) return;
+    std::lock_guard lk(g_assign_m);
+    g_assign_hold = 3;
+    if (!settings_block_ready()) return;
     for (Assignment& a : g_assign)
         if (a.want >= 0 && a.known && rd<uint32_t>(kGameSettings + a.off) == a.written) {
             wr<uint32_t>(kGameSettings + a.off, a.real);
@@ -247,6 +263,7 @@ void game_outputs() {
         // Gamepad rumble (setting "rumble", off by default): a light pulse per shot, a strong one when hit.
         if (shot) io::input::rumble(p, 0.25f, 0.55f, 80);
         if (hit) io::input::rumble(p, 0.9f, 0.6f, 250);
+        io::input::trigger_weapon(p, playing ? type : -1, playing && mag == 0);  // (DualSense adaptive triggers)
         o::set(id(o::P1_CtmRecoil), s.recoil > 0);
         o::set(id(o::P1_Damaged), s.damaged > 0);
         o::set(id(o::P1_Ammo), mag);
@@ -378,7 +395,7 @@ void per_vblank() {
         if (d >= 0 && d < 3) ++n[d];
         else ++n[3];
         if (++total % 300 == 0) {
-            std::fprintf(stderr, "[gamestep] last 300 vblanks: +0 %lu, +1 %lu, +2 %lu, other %lu (stage frame %d)\n", n[0], n[1], n[2], n[3], f);
+            std::fprintf(stderr, "[gamestep] %.2f s: last 300 vblanks: +0 %lu, +1 %lu, +2 %lu, other %lu (stage frame %d)\n", log::uptime(), n[0], n[1], n[2], n[3], f);
             n[0] = n[1] = n[2] = n[3] = 0;
         }
     }

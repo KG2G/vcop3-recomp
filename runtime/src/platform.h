@@ -43,7 +43,7 @@ void wait_event(void* e, unsigned ms);
 // Returns only if the restart failed.
 void set_args(int argc, char** argv);
 std::vector<std::string> args();
-void relaunch(bool test_mode);
+void relaunch(bool test_mode, bool launcher = false);  // launcher: show it first (else straight into the game)
 // The calling thread's scheduling priority: kTimeCritical for the small threads whose timing the
 // game depends on (its vblank timer, the USB controller's 1 ms frames), kBackground for helpers
 // that may wait (shader compile workers). Windows only; elsewhere the defaults stay (raising needs
