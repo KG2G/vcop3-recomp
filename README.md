@@ -1,4 +1,4 @@
-# vcop3-recomp
+# Virtua Cop 3 Recompiled
 
 A static recompilation of **Virtua Cop 3** (Sega Chihiro arcade, 2003) to native x86-64 code,
 with a small runtime that stands in for the Chihiro hardware: the Xbox kernel, the NV2A GPU
