@@ -51,6 +51,8 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_RUMBLE` | Rumble (a pulse at each shot, a stronger one when hit) | `0` off (default), `1` on |
 | `VC3_ADAPTIVE_TRIGGERS` | Adaptive triggers (DualSense: the fire and reload triggers resist like the weapon in hand) | `1` on (default), `0` off |
 | `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
+| `VC3_RECOIL_MS` | Recoil pulse length: how long `P1/P2_CtmRecoil` stays on per shot (Controls tab) | milliseconds, `50` default (in steps of a game frame, 1/60 s) |
+| `VC3_DAMAGE_MS` | Damage pulse length: how long `P1/P2_Damaged` stays on when hit (Controls tab) | milliseconds, `250` default |
 | `VC3_CHECK_UPDATES` | Check for updates | `1`, `0` |
 | `VC3_FREEPLAY` | Free play | `1`, `0` |
 | `VC3_DIFFICULTY` | Difficulty (test menu GAME ASSIGNMENTS) | `menu` (the test menu selection), `0` very easy ... `2` normal ... `4` very hard |
@@ -82,11 +84,11 @@ so recoil guns, rumble and lamp tools can react:
 
 | Output | Value |
 |---|---|
-| `P1_CtmRecoil`, `P2_CtmRecoil` | `1` for about 50 ms at each shot fired, then `0` |
+| `P1_CtmRecoil`, `P2_CtmRecoil` | `1` at each shot fired for the Recoil pulse length (50 ms by default), then `0` |
 | `P1_Ammo`, `P2_Ammo` | rounds in the magazine |
 | `P1_Clip`, `P2_Clip` | `1` rounds left, `0` empty |
 | `P1_Life`, `P2_Life` | lives left (`0` when not playing) |
-| `P1_Damaged`, `P2_Damaged` | `1` for about 250 ms when hit |
+| `P1_Damaged`, `P2_Damaged` | `1` when hit, for the Damage pulse length (250 ms by default) |
 | `P1_LmpStart`, `P2_LmpStart` | the start button lamps (blinking when the player can start) |
 | `Lamp2`, `Lamp3`, `Lamp5`, `Lamp6` | the cabinet's other lamp outputs (lit normally, flashing when a player is hit) |
 | `pause` | `1` while the pause menu is open |

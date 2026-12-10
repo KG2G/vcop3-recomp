@@ -237,6 +237,17 @@ const std::vector<Option> kOptions = {
      "_LmpStart, under the game name \"vcop3\". Windows: MAME's window messages; all systems: TCP "
      "port 8000, reachable from this PC only.",
      {{"1", "On"}, {"0", "Off"}}, "1"},
+    {"recoil_ms", "VC3_RECOIL_MS", "Controls", "Recoil pulse length",
+     "How long P1/P2_CtmRecoil stays on at each shot (the outputs above). Longer suits rumble motors or a weak "
+     "solenoid; shorter, a strong solenoid. With a machine gun a new shot can come sooner: each shot still gets "
+     "its own pulse. (Steps of a game frame, 1/60 s.)",
+     {{"17", "17 ms (1 frame)"}, {"33", "33 ms"}, {"50", "50 ms (default)"}, {"67", "67 ms"}, {"83", "83 ms"},
+      {"100", "100 ms"}, {"150", "150 ms"}, {"200", "200 ms"}}, "50"},
+    {"damage_ms", "VC3_DAMAGE_MS", "Controls", "Damage pulse length",
+     "How long P1/P2_Damaged stays on when you're hit (the outputs above): for rumble, lights or effects "
+     "that need a longer or shorter signal.",
+     {{"100", "100 ms"}, {"167", "167 ms"}, {"250", "250 ms (default)"}, {"500", "500 ms"}, {"750", "750 ms"},
+      {"1000", "1 s"}, {"1500", "1.5 s"}, {"2000", "2 s"}}, "250"},
     {"p1_aim", nullptr, "Controls", "", "", {}, "mouse"},
     {"p1_pad", nullptr, "Controls", "", "", {}, "1"},
     {"p1_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},

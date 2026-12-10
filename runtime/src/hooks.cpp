@@ -234,10 +234,16 @@ struct OutPlayer {
     bool recoil_again = false;
 };
 OutPlayer g_out[2];
-constexpr int kRecoilVblanks = 3, kDamageVblanks = 15;
+// Pulse lengths (settings recoil_ms, damage_ms; issue #36): in game frames, at least one.
+int pulse_vblanks(const char* env, int def_ms) {
+    const char* e = std::getenv(env);
+    const int ms = e && std::atoi(e) > 0 ? std::atoi(e) : def_ms;
+    return std::clamp(int(std::lround(ms * 60.0 / 1000.0)), 1, 600);
+}
 
 void game_outputs() {
     namespace o = io::outputs;
+    static const int kRecoilVblanks = pulse_vblanks("VC3_RECOIL_MS", 50), kDamageVblanks = pulse_vblanks("VC3_DAMAGE_MS", 250);
     for (int p = 0; p < 2; ++p) {
         OutPlayer& s = g_out[p];
         const auto id = [p](o::Id p1) { return o::Id(p1 + p); };  // P1_x, P2_x are next to each other
