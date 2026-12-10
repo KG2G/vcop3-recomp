@@ -137,7 +137,7 @@ OpenGL 4.5, and needs Windows 10 version 1803 or newer.
 
 ## Credits
 
-* **Special thanks to [hotd3-recomp](https://github.com/Kerubu/hotd3-recomp)**: the inspiration behind many features
+* **Special thanks to [hotd3-recomp](https://github.com/Kerubu/hotd3-recomp)**: the inspiration behind many features; netplay and the deterministic mode it runs on are adapted from its code
 * **Claude (Anthropic)**: the recompiler, the runtime and most of the code
 * **Players who report issues and test builds**: thank you
 * **Sega**: the original game. Please support official releases.
