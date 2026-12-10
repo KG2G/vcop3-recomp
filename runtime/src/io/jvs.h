@@ -38,6 +38,7 @@ bool change_taken(int p);
 //   aim1|aim2 <x 0..1> <y 0..1>
 // Called once per vblank from the video timing thread.
 void script_tick(uint64_t vblank);
+void det_latch(uint64_t vblank);  // deterministic mode: the controls the game sees from this vblank on
 CabinetState state();  // thread-safe snapshot (buttons: what the game is being shown)
 // The game polls the controls (one I/O board message).
 void begin_poll();

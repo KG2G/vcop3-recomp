@@ -1,3 +1,4 @@
+#include "det.h"
 #include "log.h"
 #include "io/jvs.h"
 #include "io/input.h"
@@ -298,6 +299,17 @@ void note_frame() {
 std::atomic<s64> g_flip_write_ns{0};  // when the latest FLIP_INCREMENT_WRITE was processed (VC3_TRACE_GAMESTEP)
 s64 to_ns(Clock::time_point t);
 const bool g_flip_stall = !(std::getenv("VC3_FLIP_STALL") && !std::strcmp(std::getenv("VC3_FLIP_STALL"), "0"));
+// Deterministic mode (det.h, netplay): the GPU runs only while the guest waits for it (det_drain), so everything
+// it writes to guest memory lands at fixed points. A FLIP_STALL that would block parks it (the guest carries on;
+// the vblank handler frees it, and the next drain runs on). (From hotd3-recomp.)
+std::condition_variable_any g_drain_cv;  // (with g.m)
+bool g_det_flip_parked = false;
+bool g_det_draining = false;     // (under g.m) the GPU may run only while a drain waits for it
+bool g_det_trap_parked = false;  // (under g.m) stalled at a software method until the ISR acknowledges
+// The GPU's own clock (report time stamps, the scanline): virtual in deterministic mode.
+s64 gpu_clock_ns() {
+    return det::g_on ? det::now_ns() : s64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_epoch).count());
+}
 void kelvin_method(u32 method, u32 data) {
     g.kelvin[method / 4] = data;
     pgraph::method(method, data);
@@ -319,7 +331,14 @@ void kelvin_method(u32 method, u32 data) {
         }
         case 0x0130: {  // FLIP_STALL
             std::unique_lock lk(g.m);
-            if (g.flip_modulo && g_flip_stall) {
+            if (det::g_on && g.flip_modulo) {
+                if (g.flip_read == g.flip_write) {
+                    g_det_flip_parked = true;
+                    g_drain_cv.notify_all();
+                    g.cv.wait(lk, [] { return g.flip_read != g.flip_write && g_det_draining; });
+                    g_det_flip_parked = false;
+                }
+            } else if (g.flip_modulo && g_flip_stall) {
                 const auto w0 = Clock::now();
                 const bool ok = g.cv.wait_for(lk, std::chrono::milliseconds(100), [] { return g.flip_read != g.flip_write; });
                 g_gpu_wait_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
@@ -338,7 +357,7 @@ void kelvin_method(u32 method, u32 data) {
         case 0x17CC: break;                      // SET_ZPASS_PIXEL_COUNT_ENABLE
         case 0x17D0: {                           // GET_REPORT(offset | type << 24): {u64 time, u32 value, u32 status=0}
             const u32 addr = (dma_base(g.kelvin[0x01A8 / 4]) + (data & 0xFFFFFF)) & (mem::kRamSize - 1);
-            const u64 ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_epoch).count());
+            const u64 ns = u64(gpu_clock_ns());
             wr<u64>(addr, ns);
             wr<u32>(addr + 8, g.report_value);  // z-pass pixel count (no rasteriser yet: 0)
             wr<u32>(addr + 12, 0);
@@ -389,8 +408,16 @@ void method(int subch, u32 m, u32 data) {
         g.regs[PGRAPH + 0x108] = 1;                        // NSOURCE: notification
         g.pgraph_intr |= 1u << 20;                         // INTR_ERROR
         update_irq();
+        auto acked = [] { return !(g.pgraph_intr & (1u << 20)) && g.fifo_access; };
+        if (det::g_on && !acked()) {  // (deterministic mode: parked until the ISR answers and a drain lets it go on)
+            g_det_trap_parked = true;
+            g_drain_cv.notify_all();
+            g.cv.wait(lk, [&] { return acked() && g_det_draining; });
+            g_det_trap_parked = false;
+            return;
+        }
         const auto w0 = Clock::now();
-        g.cv.wait(lk, [] { return !(g.pgraph_intr & (1u << 20)) && g.fifo_access; });
+        g.cv.wait(lk, acked);
         g_gpu_wait_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
         return;
     }
@@ -474,7 +501,8 @@ void gpu_thread() {
         {
             std::unique_lock lk(g.m);
             // Wake at least every millisecond to finish pending surface write-backs.
-            while (!g.cv.wait_for(lk, std::chrono::milliseconds(1), [] { return g.dma_get.load() != g.dma_put.load(); })) {
+            while (!g.cv.wait_for(lk, std::chrono::milliseconds(1), [] { return g.dma_get.load() != g.dma_put.load() && (!det::g_on || g_det_draining); })) {
+                if (det::g_on) continue;  // (deterministic mode: write-backs finish inside a drain, below)
                 lk.unlock();
                 pgraph::glb::poll();
                 lk.lock();
@@ -494,7 +522,9 @@ void gpu_thread() {
         const auto t0 = Clock::now();
         g_pusher_busy = true;
         run_pusher(base);
+        if (det::g_on) pgraph::glb::poll();  // (pending surface write-backs to guest memory: at a fixed point)
         g_pusher_busy = false;
+        if (det::g_on) { std::lock_guard lk(g.m); g_drain_cv.notify_all(); }
         const u64 busy_ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         g_gpu_busy_ns += busy_ns;
         g_gpu_busy_total_ns += busy_ns;
@@ -583,6 +613,107 @@ u32 g_display_start = 0;             // under g.m
 
 s64 to_ns(Clock::time_point t) { return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count(); }
 
+// One guest vblank: the display latches its picture, the game's vblank interrupt, per-vblank work.
+void vblank_tick() {
+    g_tick_ns.store(to_ns(Clock::now()), std::memory_order_relaxed);
+    std::lock_guard lk(g.m);
+    ++g.frames;
+    g_display_start = g.pcrtc_start;
+    g_display_seq.fetch_add(1, std::memory_order_release);
+    g_tick_cv.notify_all();
+    {
+        // VC3_TRACE_HITCH: the picture changed this vblank if the game switched
+        // display buffers or a frame was written into one (copy-swap scenes).
+        static u32 last_start = 0;
+        static u64 last_writes = 0;
+        const u64 w = pgraph::glb::ram_writes();
+        if (g.pcrtc_start != last_start || w != last_writes) note_frame();
+        last_start = g.pcrtc_start;
+        last_writes = w;
+    }
+    {
+        static u64 last_flips = 0;
+        const u64 f = g.flips.load();
+        if (f == last_flips) ++(g_pusher_busy ? g_vb_missed_busy : g_vb_missed_idle);
+        // VC3_TRACE_GAMESTEP (testing): guest flips per vblank -- 0 then 2 is a picture shown twice, then one skipped.
+        if (static const bool gs = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; gs) {
+            static unsigned long h[3] = {}, n = 0, pairs = 0;
+            static u64 prev_d = 1;
+            const u64 d = f - last_flips;
+            ++h[std::min<u64>(d, 2)];
+            if (prev_d == 0 && d >= 2) ++pairs;
+            prev_d = d;
+            if (++n % 300 == 0) {
+                std::fprintf(stderr, "[gamestep] flips per vblank: 0 %lu, 1 %lu, 2+ %lu (0-then-2 %lu)\n", h[0], h[1], h[2], pairs);
+                h[0] = h[1] = h[2] = pairs = 0;
+            }
+        }
+        last_flips = f;
+    }
+    static const bool by_flip = std::getenv("VC3_SCRIPT_BY_FLIP") != nullptr;
+    if (!by_flip) io::script_tick(g.frames);
+    vc3::per_vblank();
+    profiler::vblank(long(g.frames));
+    maybe_screenshot();
+    static const bool fps = std::getenv("VC3_FPS") != nullptr;
+    if (fps && g.frames % 300 == 0) {
+        static u64 last = 0;
+        const u64 f = g.flips.load();
+        std::fprintf(stderr, "[nv2a] %.1f fps, gpu thread busy %.0f%%, missed vblanks: gpu busy %llu / idle %llu (%s per 5 s) put=%08x get=%08x pmc=%08x/%08x pgraph=%08x/%08x pcrtc=%x/%x\n",
+                     double(f - last) / 5.0, double(g_gpu_busy_ns.exchange(0)) / 5e7, (unsigned long long)g_vb_missed_busy,
+                     (unsigned long long)g_vb_missed_idle, pgraph::profile_report().c_str(), g.dma_put.load(), g.dma_get.load(),
+                     g.pmc_intr, g.pmc_intr_en, g.pgraph_intr, g.pgraph_intr_en, g.pcrtc_intr, g.pcrtc_intr_en);
+        last = f;
+        g_vb_missed_busy = g_vb_missed_idle = 0;
+    }
+    g.pcrtc_intr |= 1;
+    update_irq();
+    if (trace() && g.frames % 3000 == 0) {
+        std::fprintf(stderr, "[nv2a] frame %llu: put=%08x get=%08x methods:", (unsigned long long)g.frames, g.dma_put.load(), g.dma_get.load());
+        std::lock_guard clk(g.counts_m);
+        for (const auto& [k, v] : g.method_counts)
+            std::fprintf(stderr, " %02x:%04x=%llu", k.first, k.second, (unsigned long long)v);
+        std::fprintf(stderr, "\n");
+    }
+}
+
+// Deterministic mode: the GPU catches up with the guest's commands (see g_drain_cv).
+void det_drain() {
+    std::unique_lock lk(g.m);
+    if (g.dma_get.load() == g.dma_put.load() && !g_pusher_busy) return;
+    auto stalled = [] {  // (waiting on the guest: the vblank handler's flip, or the ISR's answer to a trap)
+        return (g_det_flip_parked && g.flip_read == g.flip_write) || (g_det_trap_parked && ((g.pgraph_intr & (1u << 20)) || !g.fifo_access));
+    };
+    if (stalled()) return;
+    g_det_draining = true;
+    g.cv.notify_all();
+    auto done = [&] { return (g.dma_get.load() == g.dma_put.load() && !g_pusher_busy) || stalled(); };
+    while (!g_drain_cv.wait_for(lk, std::chrono::seconds(2), done))
+        std::fprintf(stderr, "[det] GPU drain waiting: get %08x put %08x busy %d parked %d read %u write %u modulo %u\n", g.dma_get.load(),
+                     g.dma_put.load(), int(g_pusher_busy.load()), int(g_det_flip_parked), g.flip_read, g.flip_write, g.flip_modulo);
+    g_det_draining = false;
+}
+void det_drain_hook() { det_drain(); }
+void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
+    det::schedule(s64(n * 1'000'000'000ull / 60), [n] {
+        det_drain();
+        io::det_latch(n);  // the controls the game sees this frame (netplay: both players', may wait)
+        vblank_tick();
+        // VC3_DET_HASH=N (testing): every N vblanks, a hash of guest RAM without the GPU's pages (two runs
+        // with the same inputs must print the same).
+        if (static const u64 every = std::getenv("VC3_DET_HASH") ? std::strtoull(std::getenv("VC3_DET_HASH"), nullptr, 10) : 0; every && n % every == 0) {
+            u64 h = 1469598103934665603ull;
+            for (u32 pg = 0; pg < (mem::kRamSize >> 12); ++pg) {
+                if (det::gpu_page(pg)) continue;
+                const u64* q = reinterpret_cast<const u64*>(host_ptr(pg << 12));
+                for (int i = 0; i < 512; ++i) h = (h ^ q[i]) * 1099511628211ull;
+            }
+            std::fprintf(stderr, "[det] vblank %llu ticks %llu hash %016llx\n", (unsigned long long)n, (unsigned long long)det::g_ticks, (unsigned long long)h);
+        }
+        det_vblank(n + 1);
+    });
+}
+
 void vblank_thread() {
     platform::set_thread_priority(platform::Priority::kTimeCritical);  // a late tick is a late game frame
     constexpr double kPeriod = 1e9 / 60.0;
@@ -658,72 +789,13 @@ void vblank_thread() {
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
         platform::sleep_until(next);
-        g_tick_ns.store(to_ns(Clock::now()), std::memory_order_relaxed);
-        std::lock_guard lk(g.m);
-        ++g.frames;
-        g_display_start = g.pcrtc_start;
-        g_display_seq.fetch_add(1, std::memory_order_release);
-        g_tick_cv.notify_all();
-        {
-            // VC3_TRACE_HITCH: the picture changed this vblank if the game switched
-            // display buffers or a frame was written into one (copy-swap scenes).
-            static u32 last_start = 0;
-            static u64 last_writes = 0;
-            const u64 w = pgraph::glb::ram_writes();
-            if (g.pcrtc_start != last_start || w != last_writes) note_frame();
-            last_start = g.pcrtc_start;
-            last_writes = w;
-        }
-        {
-            static u64 last_flips = 0;
-            const u64 f = g.flips.load();
-            if (f == last_flips) ++(g_pusher_busy ? g_vb_missed_busy : g_vb_missed_idle);
-            // VC3_TRACE_GAMESTEP (testing): guest flips per vblank -- 0 then 2 is a picture shown twice, then one skipped.
-            if (static const bool gs = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; gs) {
-                static unsigned long h[3] = {}, n = 0, pairs = 0;
-                static u64 prev_d = 1;
-                const u64 d = f - last_flips;
-                ++h[std::min<u64>(d, 2)];
-                if (prev_d == 0 && d >= 2) ++pairs;
-                prev_d = d;
-                if (++n % 300 == 0) {
-                    std::fprintf(stderr, "[gamestep] flips per vblank: 0 %lu, 1 %lu, 2+ %lu (0-then-2 %lu)\n", h[0], h[1], h[2], pairs);
-                    h[0] = h[1] = h[2] = pairs = 0;
-                }
-            }
-            last_flips = f;
-        }
-        static const bool by_flip = std::getenv("VC3_SCRIPT_BY_FLIP") != nullptr;
-        if (!by_flip) io::script_tick(g.frames);
-        vc3::per_vblank();
-        profiler::vblank(long(g.frames));
-        maybe_screenshot();
-        static const bool fps = std::getenv("VC3_FPS") != nullptr;
-        if (fps && g.frames % 300 == 0) {
-            static u64 last = 0;
-            const u64 f = g.flips.load();
-            std::fprintf(stderr, "[nv2a] %.1f fps, gpu thread busy %.0f%%, missed vblanks: gpu busy %llu / idle %llu (%s per 5 s) put=%08x get=%08x pmc=%08x/%08x pgraph=%08x/%08x pcrtc=%x/%x\n",
-                         double(f - last) / 5.0, double(g_gpu_busy_ns.exchange(0)) / 5e7, (unsigned long long)g_vb_missed_busy,
-                         (unsigned long long)g_vb_missed_idle, pgraph::profile_report().c_str(), g.dma_put.load(), g.dma_get.load(),
-                         g.pmc_intr, g.pmc_intr_en, g.pgraph_intr, g.pgraph_intr_en, g.pcrtc_intr, g.pcrtc_intr_en);
-            last = f;
-            g_vb_missed_busy = g_vb_missed_idle = 0;
-        }
-        g.pcrtc_intr |= 1;
-        update_irq();
-        if (trace() && g.frames % 3000 == 0) {
-            std::fprintf(stderr, "[nv2a] frame %llu: put=%08x get=%08x methods:", (unsigned long long)g.frames, g.dma_put.load(), g.dma_get.load());
-            std::lock_guard clk(g.counts_m);
-            for (const auto& [k, v] : g.method_counts)
-                std::fprintf(stderr, " %02x:%04x=%llu", k.first, k.second, (unsigned long long)v);
-            std::fprintf(stderr, "\n");
-        }
+        vblank_tick();
     }
 }
 
 // ------------------------------------------------------------------ registers
 u32 scanline() {
-    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - g_epoch).count();
+    const auto us = gpu_clock_ns() / 1000;
     return u32((us % 16667) * 525 / 16667);  // 525 lines per frame, vblank after line 480
 }
 
@@ -778,7 +850,21 @@ u32 reg_read(void*, u32 addr, unsigned size) {
     return v;
 }
 
-void reg_write(void*, u32 addr, u32 v, unsigned size) {
+bool g_det_put = false;  // (under g.m) the guest moved PUT: drain once the register write is done
+void reg_write_locked(void*, u32 addr, u32 v, unsigned size);
+void reg_write(void* p, u32 addr, u32 v, unsigned size) {
+    reg_write_locked(p, addr, v, size);
+    if (det::g_on) {
+        bool put;
+        {
+            std::lock_guard lk(g.m);
+            put = g_det_put;
+            g_det_put = false;
+        }
+        if (put) det_drain();
+    }
+}
+void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
     std::lock_guard lk(g.m);
     const u32 off = addr - kBase;
     const u32 r = off & ~3u;
@@ -794,7 +880,7 @@ void reg_write(void*, u32 addr, u32 v, unsigned size) {
         case PMC + 0x200:  // ENABLE: resetting PFIFO/PGRAPH clears the get pointer
             if (v & 0x1100) g.dma_get = 0;
             break;
-        case PFIFO + 0x1240: g.dma_put = v; g.cv.notify_all(); break;
+        case PFIFO + 0x1240: g.dma_put = v; g.cv.notify_all(); if (det::g_on) g_det_put = true; break;
         case PFIFO + 0x1244: g.dma_get = v; break;
         case PGRAPH + 0x100: g.pgraph_intr &= ~v; update_irq(); g.cv.notify_all(); break;
         case PGRAPH + 0x140: g.pgraph_intr_en = v; update_irq(); break;
@@ -856,7 +942,8 @@ void init_hardware() {
     pgraph::init(pgraph::Host{g.kelvin.data(), [](u32 inst) { return dma_base(inst); },
                               [](u32 inst) { return inst ? ramin32(inst + 4) + 1 : 0u; }});
     std::thread(gpu_thread).detach();
-    std::thread(vblank_thread).detach();
+    if (det::g_on) { det_vblank(1); det::set_post_hook(det_drain_hook); }
+    else std::thread(vblank_thread).detach();
 }
 
 void set_scanout(u32 addr) {

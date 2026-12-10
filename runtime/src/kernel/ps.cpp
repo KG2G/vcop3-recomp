@@ -16,6 +16,7 @@
 #include "mm.h"
 #include "objects.h"
 #include "scheduler.h"
+#include "det.h"
 
 namespace vc3::kernel::ps {
 
@@ -43,6 +44,8 @@ struct GuestThread {
     std::atomic<int> priority{8};
     int increment = 0;
     int cs_held = 0;  // critical sections currently owned (a suspension waits for 0)
+    void* det = nullptr;      // deterministic mode: the scheduler's handle (sched::det_*)
+    bool det_parked = false;  // deterministic mode: parked while suspended (NtResumeThread readies it)
     // Stall reports (note_kernel_call): the current / last kernel call, its first stack
     // argument and the stack pointer at the call; calls since the last dump.
     std::atomic<const char*> kcall{nullptr};
@@ -96,6 +99,7 @@ GuestThread& create_thread(u32 stack_size, u32 tls_size, u32 start, u32 context,
     t.context = context;
     t.system_routine = system_routine;
     t.suspend_count = suspended ? 1 : 0;
+    if (det::g_on) t.det = sched::det_new_thread(&t.priority);
     ++g_live;
     return t;
 }
@@ -110,6 +114,7 @@ GuestThread* find_by_kthread(u32 kt) {
 void thread_main(GuestThread* t) {
     t_self = t;
     sched::set_priority_source(&t->priority);
+    if (t->det) sched::det_attach(t->det);
     sched::gil_acquire();  // parks here while created suspended (acquire hook)
     _mm_setcsr(0x1F80);  // host MXCSR = guest reset value
 
@@ -133,7 +138,8 @@ void thread_main(GuestThread* t) {
 
     wr<u32>(t->kthread + kExitStatus, status);  // (before the object is signalled: GetExitCodeThread)
     signal_object(t->kthread, 1);
-    sched::gil_release();
+    if (det::g_on) sched::det_exit();
+    else sched::gil_release();
     std::lock_guard lk(g_threads_m);
     --g_live;
     g_threads_cv.notify_all();
@@ -157,6 +163,13 @@ void park_if_suspended() {
     in_park = true;
     if (g_trace_threads && t->suspend_count > 0) std::fprintf(stderr, "[thr] %u parks (count %d)\n", t->id, t->suspend_count);
     struct Reset { ~Reset() { in_park = false; } } reset;
+    if (det::g_on) {  // (no pause menu in deterministic mode)
+        while (t->suspend_count > 0) {
+            t->det_parked = true;
+            sched::det_block();  // NtResumeThread makes it ready again
+        }
+        return;
+    }
     std::unique_lock lk(g_threads_m);
     while (t->suspend_count > 0 || g_paused.load()) {
         lk.unlock();
@@ -311,6 +324,10 @@ KEXPORT(NtResumeThread) {
     // A resumed thread that outranks us runs right away on the real kernel. CRI
     // relies on it: it boosts a new thread, resumes it and suspends it again, which
     // must not catch the thread halfway through XAPI's startup (holding its lock).
+    if (resumed && t->det_parked) {
+        t->det_parked = false;
+        sched::det_ready(t->det);
+    }
     if (resumed && t != t_self) sched::preempt_for(t->priority.load());
     return STATUS_SUCCESS;
 }
@@ -340,6 +357,10 @@ KEXPORT(KeDelayExecutionThread) {
     if (rel >= 1000000 && std::getenv("VC3_TRACE_WAITS"))  // (100 ms or more)
         std::fprintf(stderr, "[wait] %.1f s: thread %u sleeps %lld ms; from%s\n", log::uptime(), t_self ? t_self->id : 0,
                      (long long)(rel / 10000), current_stack().c_str());
+    if (det::g_on) {  // a wait on nothing, on the virtual clock
+        wait_for_objects({}, false, s64(-rel));
+        return STATUS_SUCCESS;
+    }
     sched::Unlocked unlocked;
     platform::sleep_for(std::chrono::nanoseconds(rel * 100));
     return STATUS_SUCCESS;
@@ -372,7 +393,13 @@ KEXPORT(KeSetBasePriorityThread) {
     // threads' shared priority on every unlock, thousands of times a second: handing
     // over there let one server thread run inside another's loop (and free a stream it
     // was walking -- a crash right as a mission starts).
-    if (t == t_self && sched::preempted()) sched::yield_preempted();
+    if (det::g_on) {
+        // (Deterministic mode: the same rule on the virtual scheduler; a thread a lock holder resumed at
+        // priority 15 otherwise waited until every thread above it blocked.)
+        sched::det_check_preempt();
+    } else if (t == t_self && sched::preempted()) {
+        sched::yield_preempted();
+    }
     return u32(old);
 }
 KEXPORT(KeSetDisableBoostThread) { return 0; }

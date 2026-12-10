@@ -48,6 +48,7 @@ int ftruncate(int fd, long long size) { return vc3::platform::set_file_size(fd, 
 #include <vector>
 
 #include "scheduler.h"
+#include "det.h"
 #include "io.h"
 #include "kernel.h"
 #include "objects.h"
@@ -308,6 +309,9 @@ void write_iosb(u32 iosb, u32 status, u32 info) {
 }
 
 s64 to_filetime(const struct stat& st) {
+    // Netplay (deterministic mode): one fixed date for every file (each PC's install date differs, and the game
+    // keeps the dates in memory).
+    if (det::g_on) return 134116992000000000LL;  // 1 Jan 2026
 #ifdef _WIN32
     return s64(st.st_mtime) * 10000000 + 116444736000000000LL;
 #else

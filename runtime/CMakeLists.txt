@@ -25,6 +25,7 @@ add_library(vc3_runtime STATIC
   src/dispatch.cpp
   src/loader.cpp
   src/scheduler.cpp
+  src/det.cpp
   src/profiler.cpp
   src/hooks.cpp
   src/mmio.cpp

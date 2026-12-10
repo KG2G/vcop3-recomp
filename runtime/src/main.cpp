@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "det.h"
 #include "profiler.h"
 #include "audio/apu.h"
 #include "gpu/gl_backend.h"
@@ -263,6 +264,8 @@ int main(int argc, char** argv) {
         io::input::apply_api_hints();
         io::input::init();
     }
+    det::init();  // (VC3_DETERMINISTIC=1: netplay, or a test)
+    if (det::g_on) io::ohci::start_det();
     audio::apu::init(!headless);
     gpu::init_hardware();
     log::header();

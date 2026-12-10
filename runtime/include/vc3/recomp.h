@@ -91,11 +91,20 @@ void yield_point(Cpu& c);
 
 }  // namespace vc3
 
+// Deterministic mode (runtime/src/det.h, netplay): every back-edge counts; det::tick runs every few hundred
+// (never when the mode is off: g_next stays at its maximum).
+namespace vc3::det {
+extern uint64_t g_ticks, g_next;
+void tick(Cpu& c);
+}  // namespace vc3::det
+
 #define VC3_UNIMPLEMENTED(c, addr) ::vc3::unimplemented((c), (addr), __FILE__, __LINE__)
 #define VC3_BACKEDGE(c)                                                                  \
     do {                                                                                 \
         if (__builtin_expect(::vc3::g_yield_request.load(std::memory_order_relaxed), 0)) \
             ::vc3::yield_point(c);                                                       \
+        if (__builtin_expect(++::vc3::det::g_ticks >= ::vc3::det::g_next, 0))            \
+            ::vc3::det::tick(c);                                                         \
     } while (0)
 
 // Provided by the generated code (or runtime/src/generated_stub.cpp).

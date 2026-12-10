@@ -1,3 +1,4 @@
+#include "det.h"
 #include "platform.h"
 #include "apu.h"
 #include "log.h"
@@ -1059,6 +1060,25 @@ void output(const float* buf, int frames) {
 
 std::atomic<bool> g_quit{false}, g_thread_done{false};
 std::atomic<bool> g_paused{false};  // the pause menu
+// Deterministic mode (det.h): one chunk of voice processing per 256 samples of virtual time, run as an event on
+// the guest-lock owner (no waiting for DSOUND's voice locks: their owner can't run meanwhile). (From hotd3-recomp.)
+void det_chunk(uint64_t n) {
+    det::schedule(int64_t(n * 256'000'000'000ull / 48000), [n] {
+        static float buf[kFrame * kFramesPerChunk * 2];
+        {
+            std::lock_guard lk(g_m);
+            trap_next_idle();
+            gp_mailbox();
+            for (int f = 0; f < kFramesPerChunk; ++f)
+                if (!run_frame(buf + f * kFrame * 2)) std::memset(buf + f * kFrame * 2, 0, sizeof(float) * kFrame * 2);
+        }
+        aci::tick(kFrame * kFramesPerChunk);
+        // (the sound device's queue: drop a chunk rather than let latency build up)
+        if (!g_stream || SDL_GetAudioStreamQueued(g_stream) < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
+        det_chunk(n + 1);
+    });
+}
+
 void frame_thread() {
     constexpr auto kChunk = std::chrono::microseconds(1000000 * kFrame * kFramesPerChunk / 48000);
     auto next = Clock::now();
@@ -1158,7 +1178,7 @@ void frame_thread() {
 uint32_t read(void*, uint32_t addr, unsigned size) {
     const uint32_t off = addr - kBase;
     if ((off & ~3u) == XGSCNT) {
-        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - g_epoch).count();
+        const auto us = det::g_on ? det::now_ns() / 1000 : std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - g_epoch).count();
         return uint32_t(us * 48 / 1000);
     }
     if ((off & ~3u) == 0x20010 || (off & ~3u) == 0x30010) return 0x80;  // FIFO free space
@@ -1293,6 +1313,11 @@ void init(bool play) {
             if (!g_stream) std::fprintf(stderr, "[apu] no audio device: %s\n", SDL_GetError());
             else SDL_ResumeAudioStreamDevice(g_stream);
         }
+    }
+    if (det::g_on) {
+        det_chunk(1);
+        g_thread_done = true;
+        return;
     }
     std::thread(frame_thread).detach();
 }

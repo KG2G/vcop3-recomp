@@ -1,3 +1,4 @@
+#include "det.h"
 #include "vc3/recomp.h"
 #include <atomic>
 namespace vc3::gpu { extern std::atomic<bool> g_fast_stop; }
@@ -443,6 +444,22 @@ dev::Tex bind_zeta(const Surface& s, int gw, int gh) {
 
 // Bind the render target for `s`; returns the colour surface (nullptr if none).
 ColorSurface* bind_target(const Surface& s, bool any_layout = false) {
+    // (render targets: renderer-dependent memory, out of the netplay desync fingerprint; from hotd3-recomp)
+    if (det::g_on && s.width > 0 && s.height > 0) {
+        // (Marks are never taken back: a range marked a moment ago needn't be marked again.)
+        static u32 marked[8][2];
+        static unsigned next = 0;
+        auto mark = [](u32 base, u32 bytes) {
+            for (const auto& m : marked)
+                if (m[0] == base && m[1] == bytes) return;
+            det::mark_gpu(base, bytes);
+            marked[next][0] = base;
+            marked[next][1] = bytes;
+            next = (next + 1) % 8;
+        };
+        mark(s.color_base, s.swizzled ? u32(s.width * s.height * s.color_bpp()) : s.color_pitch * u32(s.height));
+        if (s.zeta_base) mark(s.zeta_base, s.swizzled ? u32(s.width * s.height * 4) : std::max(s.zeta_pitch, u32(s.width * 4)) * u32(s.height));
+    }
     if (s.width <= 0 || s.height <= 0) return nullptr;
     ColorSurface& cs = bind_color(s, any_layout);
     const dev::Tex z = bind_zeta(s, cs.gw, cs.gh);

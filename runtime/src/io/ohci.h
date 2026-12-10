@@ -12,4 +12,5 @@ bool overlaps_descriptors(uint32_t lo, uint32_t hi);
 // The descriptor range seen so far ([lo, hi); lo >= hi: none yet), for the log.
 void descriptor_range(uint32_t& lo, uint32_t& hi);
 
+void start_det();  // deterministic mode: frames from the virtual clock (det.h) instead of the thread
 }  // namespace vc3::io::ohci

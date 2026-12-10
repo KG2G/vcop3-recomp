@@ -6,6 +6,7 @@
 // to the done queue, which is written back to the HCCA with a WDH interrupt.
 // Descriptors live in guest physical memory (== guest address in low RAM).
 #include "platform.h"
+#include "det.h"
 #include "ohci.h"
 
 #include <atomic>
@@ -360,11 +361,18 @@ void init() {
         for (;;) {
             next += std::chrono::milliseconds(1);
             platform::sleep_until(next);
+            if (det::g_on) return;  // deterministic mode: frames come from start_det's events
             // Like real hardware, the controller runs independently of the CPU
             // (it must not need the guest lock: drivers spin on it at raised IRQL).
             for (auto& h : g_hc) h.run_frame();
         }
     }).detach();
+}
+
+// Deterministic mode (turned on before the guest starts): a USB frame every virtual millisecond.
+void start_det() {
+    struct F { static void at(uint64_t n) { det::schedule(int64_t(n) * 1'000'000, [n] { for (auto& h : g_hc) h.run_frame(); at(n + 1); }); } };
+    F::at(1);
 }
 
 }  // namespace vc3::io::ohci

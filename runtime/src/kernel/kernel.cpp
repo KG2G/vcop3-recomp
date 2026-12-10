@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "ps.h"
+#include "det.h"
 
 #include <chrono>
 #include <cstdio>
@@ -137,6 +138,11 @@ void call(Cpu& c, uint32_t ordinal) {
         std::fprintf(stderr, ") from %08x\n", rd<u32>(c.esp));
     }
     ps::note_kernel_call(e->name, c.esp, true);
+    // Deterministic mode: a system call takes virtual time too (about what it took on the Xbox), not only the
+    // guest's loops (hotd3-recomp: loading enters and leaves a critical section tens of thousands of times a frame
+    // with few back-edges between, and the virtual clock crawled).
+    static const uint64_t det_call_ticks = std::getenv("VC3_DET_CALL_TICKS") ? uint64_t(std::atoi(std::getenv("VC3_DET_CALL_TICKS"))) : 10;
+    if (det::g_on) det::g_ticks += det_call_ticks;
     const u32 ret = h(c, a);
     ps::note_kernel_call(e->name, c.esp, false);
     c.eax = ret;
@@ -175,6 +181,8 @@ s64 now_100ns() {
 
 s64 system_time_100ns() {
     using namespace std::chrono;
+    // Deterministic mode: a fixed date (1 Jan 2026) plus virtual time, the same on both PCs.
+    if (det::g_on) return 134116992000000000LL + det::now_ns() / 100;
     const s64 unix_100ns = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count() / 100;
     return unix_100ns + 116444736000000000LL;
 }

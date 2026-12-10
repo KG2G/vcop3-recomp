@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "det.h"
 #include "kernel/ke.h"
 #include "kernel/kernel.h"
 #include "vc3/helpers.h"
@@ -87,6 +88,12 @@ void rdtsc(Cpu& c) {
     kernel::ke::note_clock_read("rdtsc", rd<u32>(c.esp));  // (VC3_TRACE_CLOCKS: the caller of the rdtsc helper)
     // Chihiro's Pentium III runs at 733 MHz. The host TSC rate is unrelated, so
     // derive a 733 MHz counter from the monotonic clock.
+    if (det::g_on) {  // the virtual clock (det.h)
+        const u64 t = u64((unsigned __int128)u64(det::now_ns()) * 733333333ull / 1000000000ull);
+        c.eax = u32(t);
+        c.edx = u32(t >> 32);
+        return;
+    }
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     u64 t = u64(ts.tv_sec) * 733333333ull + u64(ts.tv_nsec) * 733333333ull / 1000000000ull;

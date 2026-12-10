@@ -1,3 +1,4 @@
+#include "det.h"
 #include "gpu/gl_backend.h"
 #include "jvs.h"
 
@@ -117,10 +118,11 @@ static bool turbo_on() {
     static const bool on = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) != 0;
     return on;
 }
-static bool trigger_held(int p) { return scripted() ? g_state.gun[p].trigger : g_q.trigger[p].shown(); }
+static CabinetState g_det_state;  // (det_latch)
+static bool trigger_held(int p) { return det::g_on ? g_det_state.gun[p].trigger : scripted() ? g_state.gun[p].trigger : g_q.trigger[p].shown(); }
 
-CabinetState state() {
-    std::lock_guard lk(g_m);
+// The controls as they are now, taps included (g_m held).
+static CabinetState live_state() {
     CabinetState st = g_state;
     if (!scripted())  // (test scripts set exact levels per vblank)
         for (int p = 0; p < 2; ++p) {
@@ -130,6 +132,12 @@ CabinetState state() {
             st.gun[p].start = g_q.start[p].shown();
             st.coin[p] = g_q.coin[p].shown();
         }
+    return st;
+}
+
+CabinetState state() {
+    std::lock_guard lk(g_m);
+    CabinetState st = det::g_on ? g_det_state : live_state();
     if (turbo_on())
         for (int p = 0; p < 2; ++p)
             if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 4 < 2;
@@ -149,6 +157,15 @@ std::string timing_report() {
     return buf;
 }
 
+// Deterministic mode: once per vblank (a det event) the controls are latched for the game; a tap shows in
+// that one frame.
+void det_latch(uint64_t) {
+    std::lock_guard lk(g_m);
+    g_det_state = live_state();
+    for (int p = 0; p < 2; ++p)
+        for (LiveButton* b : {&g_q.trigger[p], &g_q.pedal[p], &g_q.change[p], &g_q.start[p], &g_q.coin[p]}) b->tap = false;
+}
+
 void begin_poll() {
     ++g_polls;
     std::lock_guard lk(g_m);
@@ -165,6 +182,7 @@ void begin_poll() {
     }
     for (int p = 0; p < 2; ++p) {
         g_turbo_polls[p] = trigger_held(p) ? g_turbo_polls[p] + 1 : 0;
+        if (det::g_on) continue;  // (taps are latched per frame instead: det_latch)
         g_q.trigger[p].poll();
         g_q.pedal[p].poll();
         g_q.change[p].poll();
