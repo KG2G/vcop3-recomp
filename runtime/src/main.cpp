@@ -528,7 +528,7 @@ int main(int argc, char** argv) {
         netplay::disconnect();
         std::_Exit(0);
     }
-    if (pause_menu::launcher_requested()) {  // start again with the launcher (settings as saved)
+    if (pause_menu::launcher_requested() || test_to_launcher) {  // start again with the launcher (settings as saved)
         log::end("closed for the launcher");
         settings::unexport();
         platform::relaunch(false, true);
