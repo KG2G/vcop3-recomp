@@ -52,7 +52,7 @@ constexpr uint8_t kProto = 1;
 // (Read once: the network thread must not call getenv while the main thread sets variables.)
 bool g_trace_on() { static const bool on = std::getenv("VC3_NETPLAY_TRACE") != nullptr; return on; }
 int g_test_latency() { static const int ms = std::getenv("VC3_NETPLAY_TEST_LATENCY") ? std::atoi(std::getenv("VC3_NETPLAY_TEST_LATENCY")) : 0; return ms; }
-enum Type : uint8_t { kHello = 1, kWelcome, kDeny, kLobby, kRequest, kReady, kPing, kPong, kBye, kSyncIn, kSyncHash };
+enum Type : uint8_t { kHello = 1, kWelcome, kDeny, kLobby, kRequest, kReady, kPing, kPong, kBye, kSyncIn, kSyncHash, kReturn };
 
 constexpr auto kResend = std::chrono::milliseconds(400);  // hello / lobby / ping repeats
 constexpr auto kJoinTimeout = std::chrono::seconds(15);   // no answer from the host
@@ -68,6 +68,8 @@ Status g_st;
 std::atomic<bool> g_in_game{false};
 std::atomic<int> g_ping_dev{0};  // the round trip's typical deviation from its average (ms, smoothed)
 sockaddr_in g_peer{};
+uint16_t g_host_port = kDefaultPort;  // (host) the port hosted on, to host again after a game
+std::string g_join_address;           // (guest) the address joined, to join again after a game
 sock_t g_sock = kNoSock;
 std::thread g_thread;
 std::atomic<bool> g_run{false};
@@ -162,6 +164,7 @@ void send_lobby_locked() {  // (host)
 }
 
 void sync_lost(const char* why);  // (lockstep: ends the game)
+void sync_back_to_lobby();        // (lockstep: the other player went back to the lobby)
 void lose(const char* why) {      // (g_mu held)
     std::fprintf(stderr, "[netplay] %s\n", why);
     if (g_in_game) sync_lost(why);
@@ -299,6 +302,11 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
         const int ms = int((now - stamp + 500) / 1000);
         if (g_st.ping_ms >= 0) g_ping_dev = (g_ping_dev.load() * 3 + std::abs(ms - g_st.ping_ms) + 2) / 4;
         g_st.ping_ms = g_st.ping_ms < 0 ? ms : (g_st.ping_ms * 3 + ms + 2) / 4;
+    } else if (t == kReturn && from_peer && g_in_game) {
+        static bool told = false;  // (the notice comes a few times)
+        if (!told) std::fprintf(stderr, "[netplay] the other player went back to the lobby\n");
+        told = true;
+        sync_back_to_lobby();
     } else if (t == kBye && from_peer) {
         lose(g_st.is_host ? "The other player left" : "The host closed the lobby");
     }
@@ -452,18 +460,30 @@ void load_saved(Lobby& l) {
                        (settings::get("cheat_slowmo") == "1" ? kCheatSlowmo : 0) | (settings::get("cheat_final") == "1" ? kCheatFinal : 0) |
                        (settings::get("cheat_turbo") == "1" ? kCheatTurbo : 0));
     l.weapon = uint8_t(std::atoi(settings::get("cheat_weapon").c_str()));
-    // The lobby's own: "slot,auto,frames".
-    unsigned o[3] = {0, 1, 2};
+    // The lobby's own: "slot,auto,frames" and, once the host changed them in a lobby, its game settings
+    // ("...,difficulty,life,collision,looseness,region,cheats,weapon").
+    unsigned o[10] = {0, 1, 2};
     const std::string t = settings::get("netplay_lobby");
-    if (!t.empty()) std::sscanf(t.c_str(), "%u,%u,%u", &o[0], &o[1], &o[2]);
+    const int n = t.empty() ? 0 : std::sscanf(t.c_str(), "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", &o[0], &o[1], &o[2], &o[3], &o[4], &o[5], &o[6], &o[7],
+                                             &o[8], &o[9]);
     l.host_slot = uint8_t(std::min(o[0], 1u));
     l.delay_auto = uint8_t(std::min(o[1], 1u));
     l.delay_frames = uint8_t(std::clamp(o[2], 1u, 10u));
+    if (n >= 10) {
+        l.difficulty = game_value(uint8_t(std::min(o[3], 255u)), 0, 4);
+        l.life = game_value(uint8_t(std::min(o[4], 255u)), 1, 9);
+        l.collision = game_value(uint8_t(std::min(o[5], 255u)), 1, 5);
+        l.looseness = game_value(uint8_t(std::min(o[6], 255u)), 0, 9);
+        l.region = game_value(uint8_t(std::min(o[7], 255u)), 0, 1);
+        l.cheats = uint8_t(o[8] & 31);
+        l.weapon = uint8_t(std::min(o[9], 255u));
+    }
 }
 
 static void save_lobby(const Lobby& l) {
-    char t[32];
-    std::snprintf(t, sizeof t, "%u,%u,%u", l.host_slot, l.delay_auto, l.delay_frames);
+    char t[96];
+    std::snprintf(t, sizeof t, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", l.host_slot, l.delay_auto, l.delay_frames, l.difficulty, l.life, l.collision,
+                  l.looseness, l.region, l.cheats, l.weapon);
     if (settings::get("netplay_lobby") == t) return;
     settings::set("netplay_lobby", t);
     settings::save();
@@ -472,6 +492,7 @@ static void save_lobby(const Lobby& l) {
 bool host(const std::string& name, uint16_t port, std::string& err) {
     disconnect();
     if (!open_socket(port, err)) return false;
+    g_host_port = port;
     {
         std::lock_guard lk(g_mu);
         g_st = Status{};
@@ -507,6 +528,7 @@ bool join(const std::string& name, const std::string& address, std::string& err)
     freeaddrinfo(res);
     to.sin_port = htons(port);
     if (!open_socket(0, err)) return false;
+    g_join_address = address;
     {
         std::lock_guard lk(g_mu);
         g_st = Status{};
@@ -701,6 +723,10 @@ bool g_sync_on = false;
 int g_delay = 2;
 std::string g_end_msg;
 bool g_peer_started = false;  // the other side's game sent its first frame (the synced start)
+bool g_back_to_lobby = false;  // the session ends with both players back in the lobby
+// The game frozen for good (the session is over): the game thread stays in sync_frame (park), so nothing of the
+// game runs while the program closes (the sound already gone: a crash).
+std::atomic<bool> g_freeze{false}, g_parked{false};
 std::map<uint32_t, uint64_t> g_fp_mine, g_fp_theirs;
 uint32_t g_desync_cycle = kNone;
 
@@ -809,6 +835,17 @@ void sync_lost(const char* why) {  // (g_mu held)
     if (g_end_msg.empty()) g_end_msg = why;
     g_sy_cv.notify_all();
 }
+void sync_back_to_lobby() {  // (g_mu held)
+    std::lock_guard lk(g_sy_mu);
+    if (g_end_msg.empty()) g_end_msg = "The other player went back to the lobby", g_back_to_lobby = true;
+    g_sy_cv.notify_all();
+}
+[[noreturn]] void park(std::unique_lock<std::mutex>& lk) {  // (g_sy_mu held) the game thread stops here for good
+    std::fprintf(stderr, "[netplay] the game is stopped (the session is over)\n");
+    g_parked = true;
+    g_sy_cv.notify_all();
+    for (;;) g_sy_cv.wait(lk);
+}
 
 // Every 10 s of play, how long this PC waited for the other one (the log shows a slow connection or PC).
 int64_t g_wait_ns = 0, g_wait_max_ns = 0;
@@ -861,7 +898,7 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
     const int me = g_my_player, other = me ^ 1;
     const io::PadFrame local = pads[me], neutral{};
     std::unique_lock lk(g_sy_mu);
-    if (!g_end_msg.empty()) { pads[0] = pads[1] = neutral; return; }  // (the session is over: the game closes)
+    if (!g_end_msg.empty() || g_freeze) park(lk);  // (the session is over: the game stops here, the program closes)
     auto wait_for = [&](auto ready) {
         auto last_send = Clock::now();
         struct Skip {  // (waiting for the other PC: virtual time doesn't rush to catch up afterwards)
@@ -877,7 +914,7 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
         flush_outbox();
         lk.lock();
         while (!ready()) {
-            if (!g_end_msg.empty()) return false;
+            if (!g_end_msg.empty() || g_freeze) park(lk);
             g_sy_cv.wait_for(lk, std::chrono::milliseconds(5));
             if (Clock::now() - last_send > std::chrono::milliseconds(30)) {  // (the other side may be waiting on a lost packet)
                 send_mine();
@@ -966,6 +1003,41 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
     fingerprint_step(n);
 }
 
+bool sync_back_to_lobby_due() {
+    std::lock_guard lk(g_sy_mu);
+    return g_back_to_lobby;
+}
+
+void freeze_game() {
+    if (!g_sync_on) return;
+    g_freeze = true;
+    std::unique_lock lk(g_sy_mu);
+    g_sy_cv.notify_all();
+    g_sy_cv.wait_for(lk, std::chrono::milliseconds(500), [] { return g_parked.load(); });  // (the next frame at most)
+}
+
+void back_to_lobby(bool tell_other, const std::string& message) {
+    std::string resume;
+    {
+        std::lock_guard lk(g_mu);
+        if (tell_other && g_st.state == State::Connected) {
+            const Buf b = packet(kReturn);
+            for (int i = 0; i < 5; ++i) send_peer(b);  // (no answer awaited: sent a few times)
+        }
+        resume = g_game_host ? "host:" + std::to_string(g_host_port) : "join:" + g_join_address;
+        platform::set_env("VC3_NETPLAY_NAME", g_st.my_name.c_str());
+    }
+    stop_thread();  // (frees the port for the new run; no goodbye)
+    clear_game_env();
+    // The host hosts again; the guest joins again (only when both went back together -- after the other player
+    // quit, the guest's Netplay page just says so).
+    if (g_game_host || g_back_to_lobby || tell_other) platform::set_env("VC3_NETPLAY_RESUME", resume.c_str());
+    if (!message.empty()) platform::set_env("VC3_NETPLAY_MESSAGE", message.c_str());
+    std::fprintf(stderr, "[netplay] back to the lobby (%s)\n", resume.c_str());
+    platform::relaunch(false, true);
+    std::_Exit(0);
+}
+
 std::string title_note() {
     const Status s = status();
     std::string t = "Netplay: Player " + std::to_string(g_my_player + 1) + " with " + (s.peer_name.empty() ? "?" : s.peer_name);
@@ -978,17 +1050,13 @@ std::string title_note() {
     return t;
 }
 
-void end_to_launcher() {
-    disconnect();
+void clear_game_env() {
     settings::unexport();
     for (const char* e : {"VC3_DETERMINISTIC", "VC3_HDD_DIR", "VC3_WIDESCREEN", "VC3_DIFFICULTY", "VC3_LIFE", "VC3_COLLISION",
                           "VC3_GUN_LOOSENESS", "VC3_REGION", "VC3_FREEPLAY", "VC3_ADVERTISE_SOUND", "VC3_CHEAT_AMMO", "VC3_CHEAT_LIVES",
                           "VC3_CHEAT_SLOWMO", "VC3_CHEAT_FINAL", "VC3_CHEAT_TURBO", "VC3_CHEAT_WEAPON", "VC3_CHEAT_FAST_FORWARD"})
         platform::unset_env(e);
     platform::set_env("VC3_NETPLAY_PAGE", "1");  // (the launcher opens on its Netplay page)
-    std::fprintf(stderr, "[netplay] session over: back to the launcher\n");
-    platform::relaunch(false, true);
-    std::_Exit(0);
 }
 
 std::string local_addresses() {

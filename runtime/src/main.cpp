@@ -288,11 +288,15 @@ int main(int argc, char** argv) {
 
     if (const char* fs = std::getenv("VC3_FULLSCREEN"); fs && std::strcmp(fs, "0")) gpu::toggle_fullscreen();
     SDL_HideCursor();  // no system cursor over the game (the crosshair shows the aim)
-    bool running = true;
+    bool running = true, test_to_launcher = false;
     // VC3_QUIT_AFTER=S (testing): quit the normal way (as closing the window does) after S seconds.
     const double quit_after = std::getenv("VC3_QUIT_AFTER") ? std::atof(std::getenv("VC3_QUIT_AFTER")) : 0;
     const Uint64 started = SDL_GetTicks();
     while (running) {
+        // VC3_TEST_TO_LAUNCHER=S (testing): at S seconds, as the pause menu's Exit to launcher.
+        if (static const double tl = std::getenv("VC3_TEST_TO_LAUNCHER") ? std::atof(std::getenv("VC3_TEST_TO_LAUNCHER")) : 0;
+            tl > 0 && running && double(SDL_GetTicks() - started) >= tl * 1000)
+            running = false, test_to_launcher = true, std::fprintf(stderr, "[main] quitting: VC3_TEST_TO_LAUNCHER\n");
         if (quit_after > 0 && double(SDL_GetTicks() - started) >= quit_after * 1000) running = false, std::fprintf(stderr, "[main] quitting: VC3_QUIT_AFTER\n");
         // VC3_TEST_F11_AT=S1,S2,... (testing): toggle fullscreen at those seconds, as F11 would.
         if (static const char* f11 = std::getenv("VC3_TEST_F11_AT"); f11) {
@@ -479,17 +483,9 @@ int main(int argc, char** argv) {
                 last_title = SDL_GetTicks();
                 SDL_SetWindowTitle(win, ("Virtua Cop 3 (recomp) - " + netplay::title_note()).c_str());
             }
-            if (const std::string why = netplay::sync_end_message(); !why.empty()) {
+            if (const std::string why = netplay::sync_end_message(); !why.empty() && running) {
+                running = false;  // (back to the lobby below)
                 std::fprintf(stderr, "[main] netplay session over: %s\n", why.c_str());
-                audio::apu::shutdown();
-                if (quit_after > 0) {  // (testing: no message, no launcher)
-                    log::end("netplay session over");
-                    std::_Exit(0);
-                }
-                if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(win, false);
-                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Netplay", why.c_str(), win);
-                log::end("netplay session over");
-                netplay::end_to_launcher();
             }
         }
         lap("title / updater");
@@ -510,14 +506,25 @@ int main(int argc, char** argv) {
     // detached and keep running until the process ends, so destroying the Vulkan device or
     // the GL context under them can crash. Only the audio thread is stopped (it polls the
     // SDL audio stream), and fullscreen is left so a changed display mode is restored.
+    netplay::freeze_game();  // (netplay: the game stops first -- it must not run on with the sound gone)
     audio::apu::shutdown();
     io::input::update_triggers(true);  // (a DualSense's triggers back to normal)
     SDL_SetWindowFullscreen(win, false);
     SDL_SyncWindow(win);
     io::outputs::stop();
-    if (netplay::in_game()) {  // (netplay: the other player is told; back to the launcher's Netplay page)
-        log::end(pause_menu::launcher_requested() ? "closed for the launcher (netplay)" : "closed normally (netplay)");
-        if (pause_menu::launcher_requested()) netplay::end_to_launcher();
+    if (netplay::in_game()) {
+        // Netplay: back to the lobby -- this player chose it (the other one is told and follows), the other one
+        // did, or the other player left (the Netplay page says so). Closing the window ends it for both.
+        const std::string why = netplay::sync_end_message();
+        if (!why.empty()) {
+            log::end("netplay session over");
+            netplay::back_to_lobby(false, netplay::sync_back_to_lobby_due() ? "" : why);
+        }
+        if (pause_menu::launcher_requested() || test_to_launcher) {
+            log::end("closed for the netplay lobby");
+            netplay::back_to_lobby(true);
+        }
+        log::end("closed normally (netplay)");
         netplay::disconnect();
         std::_Exit(0);
     }

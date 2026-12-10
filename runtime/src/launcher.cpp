@@ -850,6 +850,42 @@ void np_lobby(float label_w) {
     }
 }
 
+std::string g_np_note;  // why the last netplay session ended (VC3_NETPLAY_MESSAGE), on the Netplay page
+
+// Back from a netplay game (VC3_NETPLAY_RESUME, set by the game): the host hosts again, the guest joins again
+// (retried while the host's program is still coming back), with the same name, port and address.
+void netplay_resume() {
+    static std::string resume, name;
+    static bool init = false;
+    static int tries = 0;
+    static double next_try = 0;
+    if (!init) {
+        init = true;
+        if (const char* e = std::getenv("VC3_NETPLAY_RESUME")) resume = e;
+        if (const char* e = std::getenv("VC3_NETPLAY_NAME")) name = e;
+        if (const char* e = std::getenv("VC3_NETPLAY_MESSAGE")) g_np_note = e;
+        for (const char* e : {"VC3_NETPLAY_RESUME", "VC3_NETPLAY_NAME", "VC3_NETPLAY_MESSAGE"}) platform::unset_env(e);
+        if (name.empty()) name = settings::get("netplay_name");
+    }
+    if (resume.empty() || ImGui::GetTime() < next_try) return;
+    std::string err;
+    if (resume.rfind("host:", 0) == 0) {
+        if (!netplay::host(name, uint16_t(std::atoi(resume.c_str() + 5)), err)) {
+            if (++tries < 10) { next_try = ImGui::GetTime() + 1.0; return; }  // (the port may still be closing)
+            g_np_note = "Couldn't host again: " + err;
+        }
+        resume.clear();
+    } else if (resume.rfind("join:", 0) == 0) {
+        if (netplay::status().state != netplay::State::Idle) return;
+        if (netplay::status().state == netplay::State::Idle && tries > 0 && tries >= 4) { resume.clear(); return; }
+        ++tries;
+        next_try = ImGui::GetTime() + 2.0;
+        if (!netplay::join(name, resume.substr(5), err)) g_np_note = "Couldn't join again: " + err, resume.clear();
+    } else {
+        resume.clear();
+    }
+}
+
 void netplay_page(float label_w) {
     namespace np = netplay;
     const np::Status st = np::status();
@@ -864,8 +900,15 @@ void netplay_page(float label_w) {
         if (const int p = std::atoi(settings::get("netplay_port").c_str()); p > 0 && p < 65536) port = p;
     }
     if (st.state == np::State::Connected) {
+        g_np_note.clear();
         np_lobby(label_w);
         return;
+    }
+    if (!g_np_note.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", g_np_note.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 4));
     }
     auto save = [&] {
         settings::set("netplay_name", name);
@@ -1462,9 +1505,10 @@ bool run() {
                 g_press_main = true;
             }
         }
+        netplay_resume();
         // VC3_NETPLAY_HOST=port / VC3_NETPLAY_JOIN=address (testing): host, or join that host, at frame 3;
         // VC3_NETPLAY_AUTOSTART=1: ready as soon as connected, and the host starts when both are.
-        if (ImGui::GetFrameCount() == 3) {
+        if (ImGui::GetFrameCount() == 3 && !std::getenv("VC3_NETPLAY_PAGE")) {  // (not again after a game: resumed)
             std::string e;
             if (const char* nh = std::getenv("VC3_NETPLAY_HOST")) netplay::host("Host", uint16_t(std::atoi(nh)), e);
             if (const char* nj = std::getenv("VC3_NETPLAY_JOIN")) netplay::join("Guest", nj, e);

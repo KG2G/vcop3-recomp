@@ -90,8 +90,16 @@ std::string sync_end_message();
 std::string sync_desync_note();
 // In game, for the window title: "Netplay: <name>, 40 ms, 2f delay".
 std::string title_note();
-// The session is over: back to the launcher (its Netplay page), without the netplay game's set-up. Doesn't return.
-void end_to_launcher();
+// The other player went back to the lobby (this side follows).
+bool sync_back_to_lobby_due();
+// The session is over: the game stops where it is (waits for it, briefly), before the program closes.
+void freeze_game();
+// Back to the launcher's Netplay lobby, without the netplay game's set-up: the host hosts again, the guest joins
+// again (tell_other: this player chose to go back -- the other one is told and follows). `message`: shown on the
+// Netplay page. Doesn't return.
+void back_to_lobby(bool tell_other, const std::string& message = {});
+// The launcher: the netplay game's set-up removed from the environment.
+void clear_game_env();
 
 // This PC's local network address (for the host to tell the other player).
 std::string local_addresses();
