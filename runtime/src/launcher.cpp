@@ -1229,7 +1229,7 @@ bool run() {
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2;
         // LB / RB: the tab before / after (going round); Start: focus on PLAY.
-        constexpr int kTabCount = 7;  // the settings pages, Controls, Game files, Netplay
+        constexpr int kTabCount = 7;  // the settings pages, Controls, Netplay, Game files
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) g_tab_want = (g_tab_cur + 1) % kTabCount;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) g_tab_want = (g_tab_cur + kTabCount - 1) % kTabCount;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) g_focus_play = true;
@@ -1358,6 +1358,20 @@ bool run() {
             ImGui::EndTabItem();
         }
         {
+            // (VC3_NETPLAY_PAGE: back from a netplay game -- this tab first)
+            static const bool np_first = std::getenv("VC3_NETPLAY_PAGE") || (std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "netplay"));
+            const bool np_open = ImGui::BeginTabItem("Netplay", nullptr, (np_first && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(5));
+            if (ImGui::IsItemFocused()) g_tab_focus_now = true;
+            if (np_open) {
+                g_tab_cur = 5;
+                ImGui::BeginChild("netplay", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+                if (g_tab_arrived) ImGui::SetScrollY(0);
+                netplay_page(label_w);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+        }
+        {
             static bool first = true;
             const bool missing = first && !install::installed();
             first = false;
@@ -1367,28 +1381,14 @@ bool run() {
             const bool show_failure = failed && !failed_shown;
             failed_shown = failed;
             const bool files_open =
-                ImGui::BeginTabItem("Game files", nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(5));
+                ImGui::BeginTabItem("Game files", nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
             if (ImGui::IsItemFocused()) g_tab_focus_now = true;
             if (files_open) {
-                g_tab_cur = 5;
+                g_tab_cur = 6;
                 ImGui::BeginChild("files", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
                 if (g_tab_arrived) ImGui::SetScrollY(0);
                 if (std::getenv("VC3_LAUNCHER_SCROLL") && ImGui::GetFrameCount() > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());
                 game_files_page(win, label_w);
-                ImGui::EndChild();
-                ImGui::EndTabItem();
-            }
-        }
-        {
-            // (VC3_NETPLAY_PAGE: back from a netplay game -- this tab first)
-            static const bool np_first = std::getenv("VC3_NETPLAY_PAGE") || (std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "netplay"));
-            const bool np_open = ImGui::BeginTabItem("Netplay", nullptr, (np_first && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
-            if (ImGui::IsItemFocused()) g_tab_focus_now = true;
-            if (np_open) {
-                g_tab_cur = 6;
-                ImGui::BeginChild("netplay", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
-                if (g_tab_arrived) ImGui::SetScrollY(0);
-                netplay_page(label_w);
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
