@@ -2,6 +2,7 @@
 // x87 stack, SSE/MMX lanes. Everything here must stay header-only so the
 // optimizer can fold it into the generated functions.
 #pragma once
+#include "vc3pm.h"
 #include <emmintrin.h>
 #include <xmmintrin.h>
 
@@ -214,6 +215,14 @@ inline V4 shufps(const V4& d, const V4& s, u8 imm) {
     return V4{{d.f[imm & 3], d.f[(imm >> 2) & 3], s.f[(imm >> 4) & 3], s.f[(imm >> 6) & 3]}};
 }
 inline float rsqrt(float x) { return 1.0f / std::sqrt(x); }
+// The x87 transcendental instructions: one portable implementation (third_party/portable_libm, musl's) so the
+// Windows and Linux builds give bit-identical results (netplay keeps both games identical).
+inline double x87_sin(double x) { return vc3pm_sin(x); }
+inline double x87_cos(double x) { return vc3pm_cos(x); }
+inline double x87_tan(double x) { return vc3pm_tan(x); }
+inline double x87_atan2(double y, double x) { return vc3pm_atan2(y, x); }
+inline double x87_log2(double x) { return vc3pm_log2(x); }
+inline double x87_exp2(double x) { return vc3pm_exp2(x); }
 
 // Mirror the guest MXCSR onto the host thread (exceptions stay masked) so lifted
 // SSE arithmetic uses the guest's rounding mode and FTZ/DAZ settings.

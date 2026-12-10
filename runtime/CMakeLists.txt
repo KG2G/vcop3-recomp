@@ -82,7 +82,7 @@ else()
   target_sources(vc3_runtime PRIVATE src/gpu/vk_device_stub.cpp)
   message(STATUS "vc3: Vulkan headers or shaderc not found - building without the Vulkan renderer")
 endif()
-target_link_libraries(vc3_runtime PUBLIC vc3_common SDL3::SDL3 Zydis PkgConfig::EPOXY vc3_imgui miniz chdr-static)
+target_link_libraries(vc3_runtime PUBLIC vc3_common SDL3::SDL3 Zydis PkgConfig::EPOXY vc3_imgui miniz chdr-static vc3_portable_libm)
 
 # SMAA: SMAA.hlsl embedded as a string (chunks of adjacent raw literals: MSVC limits each
 # literal's length), the lookup tables included from the checkout.
@@ -104,7 +104,7 @@ target_compile_options(vc3_runtime PRIVATE -Wall -Wextra)
 
 # Generated code is huge and machine-written: build it separately, without warnings.
 add_library(vc3_generated OBJECT ${VC3_GENERATED})
-target_include_directories(vc3_generated PRIVATE include ${PROJECT_SOURCE_DIR}/generated)
+target_include_directories(vc3_generated PRIVATE include ${PROJECT_SOURCE_DIR}/generated ${PROJECT_SOURCE_DIR}/third_party/portable_libm)
 target_compile_options(vc3_generated PRIVATE -w)
 
 add_executable(vc3 src/main.cpp $<TARGET_OBJECTS:vc3_generated>)

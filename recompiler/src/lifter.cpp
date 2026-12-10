@@ -971,21 +971,21 @@ private:
             case ZYDIS_MNEMONIC_FCHS: out_ += stx(0) + " = -" + stx(0) + ";"; return 1;
             case ZYDIS_MNEMONIC_FABS: out_ += stx(0) + " = std::fabs(" + stx(0) + ");"; return 1;
             case ZYDIS_MNEMONIC_FSQRT: out_ += stx(0) + " = std::sqrt(" + stx(0) + ");"; return 1;
-            case ZYDIS_MNEMONIC_FSIN: out_ += stx(0) + " = std::sin(" + stx(0) + "); c.fpu_sw &= ~0x0400;"; return 1;
-            case ZYDIS_MNEMONIC_FCOS: out_ += stx(0) + " = std::cos(" + stx(0) + "); c.fpu_sw &= ~0x0400;"; return 1;
+            case ZYDIS_MNEMONIC_FSIN: out_ += stx(0) + " = vc3::x87_sin(" + stx(0) + "); c.fpu_sw &= ~0x0400;"; return 1;
+            case ZYDIS_MNEMONIC_FCOS: out_ += stx(0) + " = vc3::x87_cos(" + stx(0) + "); c.fpu_sw &= ~0x0400;"; return 1;
             case ZYDIS_MNEMONIC_FSINCOS:
-                out_ += "const double v = " + stx(0) + "; " + stx(0) + " = std::sin(v); vc3::fpush(c, std::cos(v)); c.fpu_sw &= ~0x0400;";
+                out_ += "const double v = " + stx(0) + "; " + stx(0) + " = vc3::x87_sin(v); vc3::fpush(c, vc3::x87_cos(v)); c.fpu_sw &= ~0x0400;";
                 return 1;
             case ZYDIS_MNEMONIC_FPTAN:
-                out_ += stx(0) + " = std::tan(" + stx(0) + "); vc3::fpush(c, 1.0); c.fpu_sw &= ~0x0400;";
+                out_ += stx(0) + " = vc3::x87_tan(" + stx(0) + "); vc3::fpush(c, 1.0); c.fpu_sw &= ~0x0400;";
                 return 1;
             case ZYDIS_MNEMONIC_FPATAN:
-                out_ += stx(1) + " = std::atan2(" + stx(1) + ", " + stx(0) + "); vc3::fpop(c);";
+                out_ += stx(1) + " = vc3::x87_atan2(" + stx(1) + ", " + stx(0) + "); vc3::fpop(c);";
                 return 1;
             case ZYDIS_MNEMONIC_FYL2X:
-                out_ += stx(1) + " = " + stx(1) + " * std::log2(" + stx(0) + "); vc3::fpop(c);";
+                out_ += stx(1) + " = " + stx(1) + " * vc3::x87_log2(" + stx(0) + "); vc3::fpop(c);";
                 return 1;
-            case ZYDIS_MNEMONIC_F2XM1: out_ += stx(0) + " = std::exp2(" + stx(0) + ") - 1.0;"; return 1;
+            case ZYDIS_MNEMONIC_F2XM1: out_ += stx(0) + " = vc3::x87_exp2(" + stx(0) + ") - 1.0;"; return 1;
             case ZYDIS_MNEMONIC_FSCALE:
                 out_ += stx(0) + " = std::ldexp(" + stx(0) + ", int(std::trunc(" + stx(1) + ")));";
                 return 1;
