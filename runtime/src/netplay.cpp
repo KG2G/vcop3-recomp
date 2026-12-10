@@ -59,8 +59,9 @@ constexpr auto kJoinTimeout = std::chrono::seconds(15);   // no answer from the 
 constexpr auto kLostTimeout = std::chrono::seconds(15);   // nothing heard while connected
 using Clock = std::chrono::steady_clock;
 
-// What both sides must match: this build's version and when it was compiled.
-std::string build_id() { return updater::current_version() + " " __DATE__ " " __TIME__; }
+// What both sides must match: the release (not when it was compiled: the Windows and Linux builds of a
+// release are compiled apart, and play together).
+std::string build_id() { return updater::current_version(); }
 
 std::mutex g_mu;
 Status g_st;
@@ -202,6 +203,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
                 b.str("Different version");
                 send_to(b, from);
                 g_st.message = name + " tried to join with a different version";
+                std::fprintf(stderr, "[netplay] a player tried to join with version %s\n", build.c_str());
                 return;
             }
             if (g_in_game && !from_peer) return;  // (in game: nobody new)
@@ -264,6 +266,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
         if (t == kDeny) {
             std::string why = r.str();
             if (why.rfind("Different version", 0) == 0) why = "The host is running a different version of the game: use the same release";
+            std::fprintf(stderr, "[netplay] the host said no: %s\n", why.c_str());
             g_st.message = why;
             g_st.state = State::Idle;
             g_run = false;
