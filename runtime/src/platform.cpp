@@ -10,6 +10,7 @@
 #include <vector>
 #include <string>
 #ifndef _WIN32
+#include <dirent.h>
 #include <unistd.h>
 #endif
 
@@ -292,6 +293,20 @@ void relaunch(bool test_mode, bool launcher) {
         std::_Exit(0);
     }
 #else
+    // Nothing of this run passes to the next: execv keeps every open file, socket and mapping that isn't marked
+    // close-on-exec (the guest RAM, the GPU's devices, the hard-disk files, the outputs port...). Each relaunch
+    // (Exit to launcher, the test menu) added ~340 open files: after a few, files failed to open -- the base board's
+    // save ("can't write"), and the game's own reads (the attract crash at 0xDEADBEFC, both right after Exit to
+    // launcher on Linux). Only stdin / stdout / stderr stay.
+    {
+        std::vector<int> fds;
+        if (DIR* d = opendir("/proc/self/fd")) {
+            while (const dirent* e = readdir(d))
+                if (e->d_name[0] >= '0' && e->d_name[0] <= '9' && std::atoi(e->d_name) > 2) fds.push_back(std::atoi(e->d_name));
+            closedir(d);
+        }
+        for (const int fd : fds) close(fd);
+    }
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);
