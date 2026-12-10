@@ -54,19 +54,22 @@ void load_eeproms() {
 constexpr size_t kSramSize = 0x20000;
 std::vector<uint8_t> g_sram(kSramSize, 0);
 bool g_backup_ready = false;
-const char* const kSramFile = "work/hdd/baseboard_sram.bin";
-const char* const kEepromFile = "work/hdd/baseboard_eeprom.bin";  // g_region as the game last wrote it
+// (VC3_HDD_DIR: another data folder -- netplay plays from a fresh one, the same on both PCs.)
+std::string hdd_dir() { const char* e = std::getenv("VC3_HDD_DIR"); return e && *e ? e : "work/hdd"; }
+std::string g_sram_file, g_eeprom_file;  // (ensure_backup)
 
 void ensure_backup() {
     if (g_backup_ready) return;
     g_backup_ready = true;
     std::error_code ec;
-    std::filesystem::create_directories("work/hdd", ec);
-    if (std::FILE* f = std::fopen(kSramFile, "rb")) {
+    g_sram_file = hdd_dir() + "/baseboard_sram.bin";
+    g_eeprom_file = hdd_dir() + "/baseboard_eeprom.bin";  // g_region as the game last wrote it
+    std::filesystem::create_directories(hdd_dir(), ec);
+    if (std::FILE* f = std::fopen(g_sram_file.c_str(), "rb")) {
         if (std::fread(g_sram.data(), 1, g_sram.size(), f)) {}
         std::fclose(f);
     }
-    if (std::FILE* f = std::fopen(kEepromFile, "rb")) {
+    if (std::FILE* f = std::fopen(g_eeprom_file.c_str(), "rb")) {
         std::vector<uint8_t> v(g_region.size());
         if (std::fread(v.data(), 1, v.size(), f) == v.size()) g_region = v;
         std::fclose(f);
@@ -367,11 +370,11 @@ private:
         if (trace()) std::fprintf(stderr, "[an2131qc] write %zu bytes at %#zx (EP%d)\n", w.data.size(), w.addr, ep);
         if (ep == 3) {
             for (size_t i = 0; i < w.data.size() && w.addr + i < kSramSize; ++i) g_sram[w.addr + i] = w.data[i];
-            save_file(kSramFile, g_sram);
+            save_file(g_sram_file.c_str(), g_sram);
         } else {
             const size_t base = ep == 1 ? 0x0000 : 0x2000, size = ep == 1 ? 0x2000 : 0x80;
             for (size_t i = 0; i < w.data.size() && w.addr + i < size; ++i) g_region[base + w.addr + i] = w.data[i];
-            save_file(kEepromFile, g_region);
+            save_file(g_eeprom_file.c_str(), g_region);
         }
         w = {};
     }

@@ -2,6 +2,7 @@
 #include "platform.h"
 #include "launcher.h"
 #include "log.h"
+#include "netplay.h"
 #include "privacy.h"
 
 #include <SDL3/SDL.h>
@@ -726,6 +727,219 @@ void game_files_page(SDL_Window* win, float label_w) {
 // ---------------------------------------------------------------- updates
 // A newer version on GitHub (updater.h): its changes, then the choice to update. Only the program
 // file is replaced; the installed game, settings and saves stay.
+// ---- Netplay: host or join; once two players are connected, the lobby (the host's settings for both games).
+const ImVec4 kNpMuted(0.62f, 0.66f, 0.74f, 1.0f), kNpGood(0.45f, 0.85f, 0.45f, 1.0f), kNpBad(1.0f, 0.45f, 0.4f, 1.0f);
+
+// A row with a combo of a settings option's choices, for a lobby value (kMenu = "menu").
+bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
+    const settings::Option* opt = nullptr;
+    for (const auto& o : settings::options())
+        if (!std::strcmp(o.key, key)) opt = &o;
+    if (!opt) return false;
+    const std::string cur = v == netplay::kMenu ? "menu" : std::to_string(v);
+    std::string cur_label = cur;
+    for (const auto& c : opt->choices)
+        if (cur == c.value) cur_label = c.label;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(opt->label);
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(-1.0f);
+    bool changed = false;
+    ImGui::BeginDisabled(!enabled);
+    if (ImGui::BeginCombo((std::string("##np_") + key).c_str(), cur_label.c_str())) {
+        for (const auto& c : opt->choices) {
+            const bool sel = cur == c.value;
+            if (ImGui::Selectable(c.label, sel)) {
+                v = !std::strcmp(c.value, "menu") ? netplay::kMenu : uint8_t(std::atoi(c.value));
+                changed = true;
+            }
+            if (sel) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (*opt->help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", opt->help);
+    return changed;
+}
+
+void np_lobby(float label_w) {
+    namespace np = netplay;
+    const np::Status st = np::status();
+    np::Lobby l = st.lobby;
+    const bool host = st.is_host;
+    ImGui::TextColored(kNpGood, "%s %s", host ? "Hosting for" : "Connected to", st.peer_name.c_str());
+    ImGui::SameLine();
+    if (st.ping_ms >= 0) ImGui::TextColored(kNpMuted, "  round trip %d ms", st.ping_ms);
+    else ImGui::TextColored(kNpMuted, "  measuring the connection...");
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(kNpMuted, host ? "You choose the settings for both games. When you're both ready, press Start."
+                                      : "The host chooses the settings for both games. Press Ready when you are.");
+    ImGui::PopTextWrapPos();
+    bool changed = false;
+    const bool can = host && !l.starting;
+    ImGui::SeparatorText("Players");
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Player 1 (left)");
+        ImGui::SameLine(label_w);
+        const char* names[2] = {host ? "You" : st.peer_name.c_str(), host ? st.peer_name.c_str() : "You"};
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::BeginDisabled(!can);
+        const int p1 = l.host_slot;  // 0: the host is Player 1
+        if (ImGui::BeginCombo("##np_slot", names[p1])) {
+            for (int i = 0; i < 2; ++i)
+                if (ImGui::Selectable(names[i], p1 == i)) l.host_slot = uint8_t(i), changed = true;
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+    }
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Input delay");
+        ImGui::SameLine(label_w);
+        std::string cur = l.delay_auto ? "Automatic (now " + std::to_string(np::input_delay_frames(st)) + " frames)"
+                                       : std::to_string(l.delay_frames) + (l.delay_frames == 1 ? " frame" : " frames");
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::BeginCombo("##np_delay", cur.c_str())) {
+            if (ImGui::Selectable("Automatic (from the connection)", l.delay_auto)) l.delay_auto = 1, changed = true;
+            for (int f = 1; f <= 10; ++f) {
+                const std::string t = std::to_string(f) + (f == 1 ? " frame" : " frames");
+                if (ImGui::Selectable(t.c_str(), !l.delay_auto && l.delay_frames == f)) l.delay_auto = 0, l.delay_frames = uint8_t(f), changed = true;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            tooltip("Your shots and moves take effect this many frames later, on both screens alike (one frame is 1/60 s).\n"
+                    "Automatic follows the connection: more for a slower one.");
+    }
+    ImGui::SeparatorText("Game");
+    changed |= np_option_row("difficulty", l.difficulty, label_w, can);
+    changed |= np_option_row("life", l.life, label_w, can);
+    changed |= np_option_row("collision", l.collision, label_w, can);
+    changed |= np_option_row("gun_looseness", l.looseness, label_w, can);
+    changed |= np_option_row("region", l.region, label_w, can);
+    ImGui::SeparatorText("Cheats");
+    struct Bit { const char* key; uint8_t bit; };
+    for (const Bit& b : {Bit{"cheat_ammo", np::kCheatAmmo}, Bit{"cheat_lives", np::kCheatLives}, Bit{"cheat_slowmo", np::kCheatSlowmo},
+                         Bit{"cheat_final", np::kCheatFinal}, Bit{"cheat_turbo", np::kCheatTurbo}}) {
+        uint8_t v = (l.cheats & b.bit) ? 1 : 0;
+        if (np_option_row(b.key, v, label_w, can)) l.cheats = uint8_t(v == 1 ? (l.cheats | b.bit) : (l.cheats & ~b.bit)), changed = true;
+    }
+    changed |= np_option_row("cheat_weapon", l.weapon, label_w, can);
+    if (changed) np::change_settings(l);
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::Separator();
+    const bool my_ready = host ? l.host_ready : l.guest_ready, their_ready = host ? l.guest_ready : l.host_ready;
+    if (l.starting) {
+        ImGui::TextColored(kNpGood, "Starting...");
+    } else {
+        if (ImGui::Button(my_ready ? "Not ready" : "Ready")) np::set_ready(!my_ready);
+        ImGui::SameLine();
+        ImGui::TextColored(my_ready ? kNpGood : kNpMuted, my_ready ? "You're ready." : "You're not ready.");
+        ImGui::SameLine();
+        ImGui::TextColored(their_ready ? kNpGood : kNpMuted, "%s %s ready.", st.peer_name.c_str(), their_ready ? "is" : "isn't");
+        if (host) {
+            ImGui::BeginDisabled(!(my_ready && their_ready));
+            if (ImGui::Button("Start")) np::start();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+        }
+        if (ImGui::Button("Leave")) np::disconnect();
+    }
+}
+
+void netplay_page(float label_w) {
+    namespace np = netplay;
+    const np::Status st = np::status();
+    static char name[13] = "", address[80] = "";  // (names: 12 characters at most)
+    static int port = np::kDefaultPort;
+    static bool init = false;
+    static std::string err;
+    if (!init) {
+        init = true;
+        std::snprintf(name, sizeof name, "%s", settings::get("netplay_name").c_str());
+        std::snprintf(address, sizeof address, "%s", settings::get("netplay_address").c_str());
+        if (const int p = std::atoi(settings::get("netplay_port").c_str()); p > 0 && p < 65536) port = p;
+    }
+    if (st.state == np::State::Connected) {
+        np_lobby(label_w);
+        return;
+    }
+    auto save = [&] {
+        settings::set("netplay_name", name);
+        settings::set("netplay_address", address);
+        settings::set("netplay_port", std::to_string(port));
+        settings::save();
+    };
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(kNpMuted, "Play together over a home network or the internet. One player hosts, the other joins with the "
+                                 "host's address. Both need the same version of this program.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 4));
+    const bool busy = st.state != np::State::Idle;
+    ImGui::BeginDisabled(busy);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Your name");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name)) save();
+    ImGui::EndDisabled();
+
+    ImGui::SeparatorText("Host a game");
+    ImGui::BeginDisabled(busy);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Port (UDP)");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(140);
+    if (ImGui::InputInt("##npport", &port, 0, 0)) port = std::clamp(port, 1, 65535), save();
+    ImGui::SameLine();
+    if (ImGui::Button("Host")) {
+        save();
+        err.clear();
+        if (!np::host(name, uint16_t(port), err)) err = "Couldn't host: " + err;
+    }
+    ImGui::EndDisabled();
+    {
+        static const std::string mine = np::local_addresses();
+        ImGui::PushTextWrapPos(0.0f);
+        if (!mine.empty())
+            ImGui::TextColored(kNpMuted, "This PC on your network: %s (for a player on the same network). Over the internet, the "
+                                         "other player needs your public IP address, and UDP port %d forwarded to this PC on your router.",
+                               mine.c_str(), port);
+        else
+            ImGui::TextColored(kNpMuted, "Over the internet, the other player needs your public IP address, and UDP port %d forwarded "
+                                         "to this PC on your router.", port);
+        ImGui::PopTextWrapPos();
+    }
+
+    ImGui::SeparatorText("Join a game");
+    ImGui::BeginDisabled(busy);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Host's address");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(-90);
+    const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemDeactivatedAfterEdit()) save();
+    ImGui::SameLine();
+    if (ImGui::Button("Join", ImVec2(-1, 0)) || enter) {
+        save();
+        err.clear();
+        if (!np::join(name, address, err)) err = "Couldn't join: " + err;
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushTextWrapPos(0.0f);
+    if (!err.empty()) ImGui::TextColored(kNpBad, "%s", err.c_str());
+    else if (!st.message.empty()) ImGui::TextColored(busy ? ImVec4(1, 1, 1, 1) : kNpMuted, "%s", st.message.c_str());
+    ImGui::PopTextWrapPos();
+    if (st.state == np::State::Hosting || st.state == np::State::Joining) {
+        if (ImGui::Button(st.state == np::State::Hosting ? "Stop hosting" : "Cancel")) np::disconnect();
+    }
+}
+
 bool g_update_dismissed = false, g_update_opened = false;
 void update_window() {
     using updater::State;
@@ -972,7 +1186,7 @@ bool run() {
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2;
         // LB / RB: the tab before / after (going round); Start: focus on PLAY.
-        constexpr int kTabCount = 6;  // the settings pages, Controls, Game files
+        constexpr int kTabCount = 7;  // the settings pages, Controls, Game files, Netplay
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) g_tab_want = (g_tab_cur + 1) % kTabCount;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) g_tab_want = (g_tab_cur + kTabCount - 1) % kTabCount;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) g_focus_play = true;
@@ -1122,8 +1336,36 @@ bool run() {
                 ImGui::EndTabItem();
             }
         }
+        {
+            // (VC3_NETPLAY_PAGE: back from a netplay game -- this tab first)
+            static const bool np_first = std::getenv("VC3_NETPLAY_PAGE") || (std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "netplay"));
+            const bool np_open = ImGui::BeginTabItem("Netplay", nullptr, (np_first && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
+            if (ImGui::IsItemFocused()) g_tab_focus_now = true;
+            if (np_open) {
+                g_tab_cur = 6;
+                ImGui::BeginChild("netplay", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+                if (g_tab_arrived) ImGui::SetScrollY(0);
+                netplay_page(label_w);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+        }
         ImGui::EndTabBar();
         g_tab_want = -1;
+        // Netplay: the host started (both ready): both launchers close into the game, a moment later (for the
+        // other side to hear Start too).
+        {
+            const netplay::Status ns = netplay::status();
+            if (ns.state == netplay::State::Connected && ns.lobby.starting && install::installed()) {
+                static Uint64 seen = 0;
+                if (!seen) seen = SDL_GetTicks();
+                if (SDL_GetTicks() - seen > 600) {
+                    netplay::begin_game();
+                    play = true;
+                    done = true;
+                }
+            }
+        }
 
         ImGui::Spacing();
         const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
@@ -1147,11 +1389,13 @@ bool run() {
             if (ready) g_just_installed = g_show_settings = true;
         }
         char label[96];
-        if (ready) std::snprintf(label, sizeof label, "PLAY");
+        const bool in_lobby = netplay::status().state == netplay::State::Connected;
+        if (ready && in_lobby) std::snprintf(label, sizeof label, "PLAY (netplay: the host starts)");
+        else if (ready) std::snprintf(label, sizeof label, "PLAY");
         else if (installing) std::snprintf(label, sizeof label, "Installing... %d%%", int(ipr.fraction * 100.0f));
         else if (can_install) std::snprintf(label, sizeof label, "INSTALL");
         else std::snprintf(label, sizeof label, "PLAY (pick your game files first)");
-        ImGui::BeginDisabled(!ready && !can_install);
+        ImGui::BeginDisabled((!ready && !can_install) || in_lobby);
         const bool pressed = ImGui::Button(label, ImVec2(bw, 0)) || (g_press_main && (ready || can_install));
         g_press_main = false;
         if (pressed) {
@@ -1218,6 +1462,21 @@ bool run() {
                 g_press_main = true;
             }
         }
+        // VC3_NETPLAY_HOST=port / VC3_NETPLAY_JOIN=address (testing): host, or join that host, at frame 3;
+        // VC3_NETPLAY_AUTOSTART=1: ready as soon as connected, and the host starts when both are.
+        if (ImGui::GetFrameCount() == 3) {
+            std::string e;
+            if (const char* nh = std::getenv("VC3_NETPLAY_HOST")) netplay::host("Host", uint16_t(std::atoi(nh)), e);
+            if (const char* nj = std::getenv("VC3_NETPLAY_JOIN")) netplay::join("Guest", nj, e);
+            if (!e.empty()) std::fprintf(stderr, "[netplay] %s\n", e.c_str());
+        }
+        if (std::getenv("VC3_NETPLAY_AUTOSTART") && ImGui::GetFrameCount() % 30 == 0) {
+            const netplay::Status ns = netplay::status();
+            if (ns.state == netplay::State::Connected && ns.ping_ms >= 0) {
+                if (!(ns.is_host ? ns.lobby.host_ready : ns.lobby.guest_ready)) netplay::set_ready(true);
+                else if (ns.is_host && ns.lobby.guest_ready) netplay::start();
+            }
+        }
         // VC3_LAUNCHER_AUTOPLAY=N (testing): press PLAY after N frames, as a player would.
         if (const char* ap = std::getenv("VC3_LAUNCHER_AUTOPLAY"); ap && ImGui::GetFrameCount() >= std::atoi(ap) &&
                                                                   install::progress().state != 1 && install::installed()) {
@@ -1260,6 +1519,8 @@ bool run() {
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
     if (play && !settings::save()) std::fprintf(stderr, "[launcher] could not save the settings file\n");
+    if (!netplay::in_game()) netplay::disconnect();  // (a lobby left open: closed, the other player told)
+    platform::unset_env("VC3_NETPLAY_PAGE");
     return play;
 }
 

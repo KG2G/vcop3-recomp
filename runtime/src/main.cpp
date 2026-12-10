@@ -40,6 +40,7 @@
 #include "install.h"
 #include "updater.h"
 #include "pause.h"
+#include "netplay.h"
 #include "pause_menu.h"
 #include "log.h"
 #include "privacy.h"
@@ -180,6 +181,7 @@ int main(int argc, char** argv) {
             if (!settings::get("install_dir").empty()) install::use_location(settings::get("install_dir"));
         }
         settings::apply();
+        netplay::force_game_settings();  // (a netplay game: the lobby's settings, the same on both PCs)
         // Launcher skipped: still look for an update (the window title tells about one).
         if (!headless && settings::get("check_updates") != "0") updater::start_check();
     }
@@ -266,6 +268,7 @@ int main(int argc, char** argv) {
     }
     det::init();  // (VC3_DETERMINISTIC=1: netplay, or a test)
     if (det::g_on) io::ohci::start_det();
+    netplay::sync_begin();  // (a netplay game: lockstep controls)
     audio::apu::init(!headless);
     gpu::init_hardware();
     log::header();
@@ -468,6 +471,27 @@ int main(int argc, char** argv) {
                 SDL_SetWindowTitle(win, t.c_str());
             }
         }
+        // Netplay: the session's state in the title; the session over (the other player left): say why, then
+        // back to the launcher.
+        if (netplay::sync_active()) {
+            static Uint64 last_title = 0;
+            if (SDL_GetTicks() - last_title > 1000) {
+                last_title = SDL_GetTicks();
+                SDL_SetWindowTitle(win, ("Virtua Cop 3 (recomp) - " + netplay::title_note()).c_str());
+            }
+            if (const std::string why = netplay::sync_end_message(); !why.empty()) {
+                std::fprintf(stderr, "[main] netplay session over: %s\n", why.c_str());
+                audio::apu::shutdown();
+                if (quit_after > 0) {  // (testing: no message, no launcher)
+                    log::end("netplay session over");
+                    std::_Exit(0);
+                }
+                if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(win, false);
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Netplay", why.c_str(), win);
+                log::end("netplay session over");
+                netplay::end_to_launcher();
+            }
+        }
         lap("title / updater");
         // A present blocks for the display refresh (vsync); with no new frame, poll again shortly.
         const bool presented = gpu::present();
@@ -491,6 +515,12 @@ int main(int argc, char** argv) {
     SDL_SetWindowFullscreen(win, false);
     SDL_SyncWindow(win);
     io::outputs::stop();
+    if (netplay::in_game()) {  // (netplay: the other player is told; back to the launcher's Netplay page)
+        log::end(pause_menu::launcher_requested() ? "closed for the launcher (netplay)" : "closed normally (netplay)");
+        if (pause_menu::launcher_requested()) netplay::end_to_launcher();
+        netplay::disconnect();
+        std::_Exit(0);
+    }
     if (pause_menu::launcher_requested()) {  // start again with the launcher (settings as saved)
         log::end("closed for the launcher");
         settings::unexport();

@@ -175,7 +175,8 @@ void init_namespace() {
     done_for = cwd;
     const char* root = std::getenv("VC3_GAME_DIR");
     const fs::path game = root ? root : "work/fs";
-    const fs::path hdd = "work/hdd";
+    const char* hdd_env = std::getenv("VC3_HDD_DIR");  // (netplay: a fresh folder, the same on both PCs)
+    const fs::path hdd = hdd_env && *hdd_env ? hdd_env : "work/hdd";
     // Not where the game isn't (yet): the launcher can still switch to another folder.
     if (!root && !fs::exists(game)) {
         done_for.clear();
