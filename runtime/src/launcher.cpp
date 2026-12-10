@@ -916,6 +916,19 @@ void netplay_page(float label_w) {
         settings::set("netplay_port", std::to_string(port));
         settings::save();
     };
+    // B / Esc on a text field gives back the text from before the edit (ImGui's cancel): keep what was typed instead, and
+    // save it right away (the field also loses focus when an on-screen keyboard opens).
+    static std::string typed_name, typed_address;
+    auto keep_typed = [&](char* buf, size_t size, std::string& typed) {
+        if (ImGui::IsItemActive()) {
+            if (typed != buf) typed = buf, save();
+        } else if (ImGui::IsItemDeactivated() && typed != buf) {
+            std::snprintf(buf, size, "%s", typed.c_str());
+            save();
+        } else {
+            typed = buf;
+        }
+    };
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kNpMuted, "Play together over a home network or the internet. One player hosts, the other joins with the "
                                  "host's address. Both need the same version of this program.");
@@ -927,7 +940,8 @@ void netplay_page(float label_w) {
     ImGui::TextUnformatted("Your name");
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name)) save();
+    ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name);
+    keep_typed(name, sizeof name, typed_name);
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Host a game");
@@ -964,9 +978,26 @@ void netplay_page(float label_w) {
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(-90);
     const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address, ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::IsItemDeactivatedAfterEdit()) save();
+    keep_typed(address, sizeof address, typed_address);
     ImGui::SameLine();
-    if (ImGui::Button("Join", ImVec2(-1, 0)) || enter) {
+    bool join = ImGui::Button("Join", ImVec2(-1, 0)) || enter;
+    {
+        // A keypad for the address: typing with a gamepad or a touch screen (Steam Deck) without an on-screen keyboard.
+        ImGui::Dummy(ImVec2(label_w - ImGui::GetStyle().ItemSpacing.x, 0));
+        static const char* const kKeys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":"};
+        const float w = ImGui::GetFrameHeight() * 1.1f;
+        bool changed = false;
+        for (const char* k : kKeys) {
+            ImGui::SameLine();
+            if (ImGui::Button(k, ImVec2(w, 0)) && std::strlen(address) + 1 < sizeof address) std::strcat(address, k), changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Del") && address[0]) address[std::strlen(address) - 1] = 0, changed = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Clear") && address[0]) address[0] = 0, changed = true;
+        if (changed) typed_address = address, save();
+    }
+    if (join) {
         save();
         err.clear();
         if (!np::join(name, address, err)) err = "Couldn't join: " + err;

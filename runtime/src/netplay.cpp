@@ -17,6 +17,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -142,8 +143,16 @@ Lobby get_lobby(Reader& r) {
 }
 
 void send_to(const Buf& b, const sockaddr_in& to) {
-    if (g_sock != kNoSock)
-        sendto(g_sock, reinterpret_cast<const char*>(b.b), int(b.n), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    if (g_sock == kNoSock) return;
+    if (sendto(g_sock, reinterpret_cast<const char*>(b.b), int(b.n), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to) < 0) {
+        static int told = 0;  // (a few lines only: this runs every frame in a game)
+#ifdef _WIN32
+        const int e = WSAGetLastError();
+#else
+        const int e = errno;
+#endif
+        if (told < 5) ++told, std::fprintf(stderr, "[netplay] sending failed (error %d)\n", e);
+    }
 }
 void send_peer(const Buf& b) { send_to(b, g_peer); }
 
@@ -216,6 +225,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
                 g_st.peer_name = name.empty() ? "Player" : name.substr(0, 12);
                 g_st.peer_address = addr_text(from);
                 g_st.message = g_st.peer_name + " joined";
+                std::fprintf(stderr, "[netplay] a player joined from %s\n", g_st.peer_address.c_str());
                 g_st.lobby = Lobby{};
                 load_saved(g_st.lobby);
                 g_st.lobby.seq = 1;
@@ -262,6 +272,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
                 g_st.peer_name = name.empty() ? "Host" : name.substr(0, 12);
                 g_st.peer_address = addr_text(from);
                 g_st.message.clear();
+                std::fprintf(stderr, "[netplay] connected to the host at %s\n", g_st.peer_address.c_str());
             }
             g_last_heard = Clock::now();
             return;
@@ -350,7 +361,9 @@ void loop() {
             continue;
         }
         if (g_st.state == State::Joining && now - g_started > kJoinTimeout) {
-            g_st.message = "No answer from the host (check the address, the port, and the host's port forwarding)";
+            g_st.message = "No answer from the host. Check the address and the port; the host's firewall must allow UDP on that port "
+                           "(and over the internet, the host's router must forward it).";
+            std::fprintf(stderr, "[netplay] no answer from %s\n", addr_text(g_peer).c_str());
             g_st.state = State::Idle;
             g_run = false;
             break;
@@ -502,6 +515,7 @@ bool host(const std::string& name, uint16_t port, std::string& err) {
         load_saved(g_st.lobby);
         g_st.message = "Waiting for the other player on port " + std::to_string(port);
     }
+    std::fprintf(stderr, "[netplay] hosting on UDP port %u\n", unsigned(port));
     start_thread();
     return true;
 }
@@ -536,6 +550,7 @@ bool join(const std::string& name, const std::string& address, std::string& err)
         g_st.is_host = false;
         g_st.my_name = name.empty() ? "Player" : name.substr(0, 12);
         g_st.message = "Connecting to " + addr_text(to) + "...";
+        std::fprintf(stderr, "[netplay] joining %s\n", addr_text(to).c_str());
         g_peer = to;
         g_pending = false;
         g_want_ready = false;
