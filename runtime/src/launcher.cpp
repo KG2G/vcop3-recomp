@@ -235,7 +235,7 @@ struct Capture {
 constexpr Uint64 kCaptureMs = 5000;
 std::string capture_prompt() {
     const Uint64 left = kCaptureMs - std::min(kCaptureMs, SDL_GetTicks() - g_cap.since);
-    return "Press a key, mouse or gamepad button... (" + std::to_string((left + 999) / 1000) + ")";
+    return "Press a key, mouse or gamepad button (cancels in " + std::to_string((left + 999) / 1000) + " s)";
 }
 std::vector<SDL_Gamepad*> g_pads;
 
