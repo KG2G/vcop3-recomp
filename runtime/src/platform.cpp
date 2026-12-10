@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 
@@ -261,7 +263,26 @@ void init_process() {
 }
 
 std::vector<std::string> g_args;
-void set_args(int argc, char** argv) { g_args.assign(argv, argv + argc); }
+#ifndef _WIN32
+std::vector<int> g_start_fds;  // open when the program started (relaunch keeps them)
+std::vector<int> open_fds() {
+    std::vector<int> fds;
+    if (DIR* d = opendir("/proc/self/fd")) {
+        const int own = dirfd(d);
+        while (const dirent* e = readdir(d))
+            if (e->d_name[0] >= '0' && e->d_name[0] <= '9' && std::atoi(e->d_name) > 2 && std::atoi(e->d_name) != own)
+                fds.push_back(std::atoi(e->d_name));
+        closedir(d);
+    }
+    return fds;
+}
+#endif
+void set_args(int argc, char** argv) {
+    g_args.assign(argv, argv + argc);
+#ifndef _WIN32
+    g_start_fds = open_fds();
+#endif
+}
 std::vector<std::string> args() { return g_args; }
 
 void relaunch(bool test_mode, bool launcher) {
@@ -297,20 +318,16 @@ void relaunch(bool test_mode, bool launcher) {
     // close-on-exec (the guest RAM, the GPU's devices, the hard-disk files, the outputs port...). Each relaunch
     // (Exit to launcher, the test menu) added ~340 open files: after a few, files failed to open -- the base board's
     // save ("can't write"), and the game's own reads (the attract crash at 0xDEADBEFC, both right after Exit to
-    // launcher on Linux). Only stdin / stdout / stderr stay.
-    {
-        std::vector<int> fds;
-        if (DIR* d = opendir("/proc/self/fd")) {
-            while (const dirent* e = readdir(d))
-                if (e->d_name[0] >= '0' && e->d_name[0] <= '9' && std::atoi(e->d_name) > 2) fds.push_back(std::atoi(e->d_name));
-            closedir(d);
-        }
-        for (const int fd : fds) close(fd);
-    }
+    // launcher on Linux). Only what this process was started with stays: stdin / stdout / stderr, and what the
+    // starter passed on (an AppImage's keep-mounted pipe: closing it unmounts the AppImage, and execv then fails).
+    for (const int fd : open_fds())
+        if (std::find(g_start_fds.begin(), g_start_fds.end(), fd) == g_start_fds.end()) close(fd);
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);
-    execv(exe_path().c_str(), argv.data());  // (inside an AppImage: its mounted binary, still mounted)
+    const std::filesystem::path exe = exe_path();
+    execv(exe.c_str(), argv.data());  // (inside an AppImage: its mounted binary, still mounted)
+    std::fprintf(stderr, "[main] couldn't restart the program (error %d)\n", errno);
 #endif
 }
 

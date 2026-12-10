@@ -36,7 +36,7 @@ struct Lobby {
     uint8_t starting = 0;       // the host pressed Start with both ready
     // Fixed by the host at START:
     uint8_t delay_fixed = 2;    // the input delay in frames for this game
-    uint16_t aspect_milli = 0;  // the host's picture shape (width/height x1000; 0: 4:3), "Match display" resolved
+    uint16_t aspect_milli = 0;  // the picture shape on both PCs: the narrower screen (width/height x1000; 0: 4:3), "Match display" resolved
 };
 
 struct Status {

@@ -71,6 +71,9 @@ std::atomic<int> g_ping_dev{0};  // the round trip's typical deviation from its 
 sockaddr_in g_peer{};
 uint16_t g_host_port = kDefaultPort;  // (host) the port hosted on, to host again after a game
 std::string g_join_address;           // (guest) the address joined, to join again after a game
+constexpr uint16_t kAspectUnknown = 0xffff;
+uint16_t g_my_aspect = 0;                // (guest) this PC's picture shape, told to the host
+uint16_t g_guest_aspect = kAspectUnknown;  // (host) the guest's
 sock_t g_sock = kNoSock;
 std::thread g_thread;
 std::atomic<bool> g_run{false};
@@ -204,6 +207,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
         if (t == kHello) {
             const std::string name = r.str(), build = r.str();
             if (!r.ok) return;
+            const uint16_t aspect = r.u16();
             if (g_st.state == State::Connected && !from_peer) {
                 Buf b = packet(kDeny);
                 b.str("The host already has a player");
@@ -222,6 +226,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
             if (g_st.state != State::Connected) {
                 g_peer = from;
                 g_st.state = State::Connected;
+                g_guest_aspect = r.ok ? aspect : kAspectUnknown;
                 g_st.peer_name = name.empty() ? "Player" : name.substr(0, 12);
                 g_st.peer_address = addr_text(from);
                 g_st.message = g_st.peer_name + " joined";
@@ -374,6 +379,7 @@ void loop() {
             Buf b = packet(kHello);
             b.str(g_st.my_name);
             b.str(build_id());
+            b.u16(g_my_aspect);
             send_peer(b);
         } else if (g_st.state == State::Connected) {
             Buf ping = packet(kPing);
@@ -502,6 +508,8 @@ static void save_lobby(const Lobby& l) {
     settings::save();
 }
 
+uint16_t my_aspect_milli();
+
 bool host(const std::string& name, uint16_t port, std::string& err) {
     disconnect();
     if (!open_socket(port, err)) return false;
@@ -543,6 +551,7 @@ bool join(const std::string& name, const std::string& address, std::string& err)
     to.sin_port = htons(port);
     if (!open_socket(0, err)) return false;
     g_join_address = address;
+    g_my_aspect = my_aspect_milli();
     {
         std::lock_guard lk(g_mu);
         g_st = Status{};
@@ -625,6 +634,22 @@ void set_ready(bool ready) {
     }
 }
 
+// This PC's picture shape in thousandths (0: 4:3), from its Widescreen setting ("Match display": the screen).
+uint16_t my_aspect_milli() {
+    const std::string ws = settings::get("widescreen");
+    double a = 4.0 / 3.0;
+    if (ws == "auto") {
+        SDL_InitSubSystem(SDL_INIT_VIDEO);
+        const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        if (m && m->h > 0) a = double(m->w) / double(m->h);
+    } else if (const size_t c = ws.find(':'); c != std::string::npos) {
+        a = std::atof(ws.c_str()) / std::max(0.1, std::atof(ws.c_str() + c + 1));
+    } else if (std::atof(ws.c_str()) > 1.34) {
+        a = std::atof(ws.c_str());
+    }
+    return a < 1.34 ? 0 : uint16_t(std::lround(std::min(a, 4.0) * 1000.0));
+}
+
 int input_delay_frames(const Status& s) {
     if (!s.lobby.delay_auto) return s.lobby.delay_frames;
     if (s.ping_ms < 0) return 2;
@@ -637,20 +662,11 @@ void start() {
     if (g_st.state != State::Connected || !g_st.is_host || !l.host_ready || !l.guest_ready || l.starting) return;
     l.starting = 1;
     l.delay_fixed = uint8_t(input_delay_frames(g_st));
-    // The host's picture shape ("Match display": this PC's screen): the game's view and aiming depend on it.
+    // One picture shape on both PCs (the game's view and aiming into the sides depend on it): the narrower of the two
+    // players' screens, so neither picture is cropped and the bars stay as small as they can.
     {
-        const std::string ws = settings::get("widescreen");
-        double a = 4.0 / 3.0;
-        if (ws == "auto") {
-            SDL_InitSubSystem(SDL_INIT_VIDEO);
-            const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-            if (m && m->h > 0) a = double(m->w) / double(m->h);
-        } else if (const size_t c = ws.find(':'); c != std::string::npos) {
-            a = std::atof(ws.c_str()) / std::max(0.1, std::atof(ws.c_str() + c + 1));
-        } else if (std::atof(ws.c_str()) > 1.34) {
-            a = std::atof(ws.c_str());
-        }
-        l.aspect_milli = a < 1.34 ? 0 : uint16_t(std::lround(std::min(a, 4.0) * 1000.0));
+        const uint16_t mine = my_aspect_milli(), theirs = g_guest_aspect;
+        l.aspect_milli = theirs == kAspectUnknown ? mine : std::min(mine, theirs);
     }
     ++l.seq;
     send_lobby_locked();
