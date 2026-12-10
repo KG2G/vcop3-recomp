@@ -22,6 +22,7 @@ struct Context {
     VkPhysicalDeviceProperties props{};
     VkPhysicalDeviceMemoryProperties mem{};
     bool bc = false;                  // BC1-3 textures
+    bool depth_clamp = false;         // depthClamp feature (see Device::depth_clamp)
     bool custom_border = false;       // VK_EXT_custom_border_color
     bool aniso = false;               // samplerAnisotropy enabled
     bool swapchain = false;           // VK_KHR_swapchain enabled

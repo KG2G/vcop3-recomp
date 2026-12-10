@@ -19,7 +19,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <memory>
 #include <thread>
+#include <vector>
 
 struct SDL_Window;
 
@@ -175,6 +177,9 @@ public:
     virtual ~Device() = default;
     virtual const char* name() const = 0;
     virtual bool supports_bc() const = 0;  // DXT textures can be uploaded as is
+    // Depth clamped per pixel instead of clipped at the near/far planes (as the NV2A does);
+    // without it the shaders clamp per vertex (wrong across triangles reaching behind the eye).
+    virtual bool depth_clamp() const = 0;
 
     // ---- textures
     virtual Tex create_texture(int w, int h, int levels, Fmt fmt, bool cube = false) = 0;
@@ -230,6 +235,32 @@ struct OverlayImage {
     const uint32_t* px;
     int slot;
     uint64_t version;
+};
+
+// A user interface drawn over everything on the GPU (the pause menu): ImGui's triangles, already in window pixels
+// (top-left origin). Made on the main thread whenever the menu's picture changes; the renderer (OpenGL draw_picture,
+// Vulkan presenter) takes the newest one at each present. The menu was drawn in software before: ~55 ms for a scroll
+// step at 1440p, more at 4K (the menu stuttered while scrolling).
+struct UiVert {  // = ImDrawVert: position, texture coordinate, colour (bytes R, G, B, A)
+    float x, y, u, v;
+    uint32_t col;
+};
+struct UiCmd {
+    float clip[4];  // x0, y0, x1, y1 (window pixels)
+    int tex;        // UiTexture::id
+    uint32_t idx_off, idx_count, vtx_off;
+};
+struct UiTexture {  // RGBA bytes, rows top-down
+    int id = 0, w = 0, h = 0;
+    std::vector<uint32_t> px;
+    uint64_t version = 0;
+};
+struct UiDraw {
+    std::vector<UiVert> vtx;
+    std::vector<uint16_t> idx;
+    std::vector<UiCmd> cmds;
+    std::vector<std::shared_ptr<const UiTexture>> textures;  // every texture the commands may use
+    uint64_t version = 0;
 };
 
 // The GPU thread's device (created on that thread by the renderer). nullptr until then.

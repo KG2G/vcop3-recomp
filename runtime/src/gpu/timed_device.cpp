@@ -30,6 +30,7 @@ public:
     explicit TimedDevice(Device* d) : d_(d) {}
     const char* name() const override { return d_->name(); }
     bool supports_bc() const override { return d_->supports_bc(); }
+    bool depth_clamp() const override { return d_->depth_clamp(); }
     Tex create_texture(int w, int h, int levels, Fmt fmt, bool cube) override {
         Timer t(kTexture);
         return d_->create_texture(w, h, levels, fmt, cube);

@@ -269,6 +269,7 @@ bool init(SDL_Window* window) {
     on.features.samplerAnisotropy = f2.features.samplerAnisotropy;  // VC3_ANISOTROPIC
     c.aniso = f2.features.samplerAnisotropy;
     c.bc = f2.features.textureCompressionBC && !std::getenv("VC3_NO_S3TC");
+    on.features.depthClamp = c.depth_clamp = f2.features.depthClamp && !std::getenv("VC3_NO_DEPTH_CLAMP");
     const float prio = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = c.queue_family;
@@ -470,11 +471,13 @@ public:
             workers_.start(n);
             std::fprintf(stderr, "[vk] new shaders compile %s (%d workers)\n", async_ ? "in the background" : "immediately", n);
         }
+        shader_store::set_linear_z(c_.depth_clamp);
         warm_up();
     }
 
     const char* name() const override { return "Vulkan"; }
     bool supports_bc() const override { return c_.bc; }
+    bool depth_clamp() const override { return c_.depth_clamp; }
     size_t ubo_align() const override {
         return std::max<size_t>(16, size_t(c_.props.limits.minUniformBufferOffsetAlignment));
     }
@@ -1348,6 +1351,19 @@ private:
         std::vector<std::pair<std::string, std::string>> all;
         shader_store::for_each([&](const std::string& vs, const std::string& fs) { all.emplace_back(vs, fs); });
         load_recipes();
+        if (!shader_store::migrated().empty()) {  // recipes of rewritten sources: to their new program
+            std::unordered_map<u64, u64> moved;
+            for (const auto& [old_vs, vs, fs] : shader_store::migrated())
+                moved[fnv(fs.data(), fs.size(), fnv(old_vs.data(), old_vs.size()))] = fnv(fs.data(), fs.size(), fnv(vs.data(), vs.size()));
+            const size_t n = recipes_.size();
+            for (size_t i = 0; i < n; ++i)
+                if (auto it = moved.find(recipes_[i].prog_key); it != moved.end()) {
+                    const PipeKey k = recipes_[i].key;
+                    const size_t known = known_recipes_.size();
+                    record_recipe(k, it->second);  // (stored for later runs too)
+                    if (known_recipes_.size() != known) recipes_.push_back(Recipe{it->second, k});
+                }
+        }
         const char* pc = std::getenv("VC3_SHADER_PRECOMPILE");
         if (pc && !std::strcmp(pc, "0")) return;
         pause::hold(true);  // the game stands still meanwhile (see pause.h)
@@ -1473,6 +1489,7 @@ private:
         vp.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.depthClampEnable = c_.depth_clamp;
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;

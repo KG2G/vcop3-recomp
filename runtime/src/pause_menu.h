@@ -1,7 +1,6 @@
 // The pause menu (Resume / Options / Exit to desktop): opened by the pause key or button (setting
-// "pause"; Esc and the gamepad's guide button by default). Drawn with Dear ImGui into a picture on
-// the CPU and shown over the frozen game like the custom crosshairs, so it works the same with
-// both renderers. Options change live and are saved to settings.ini.
+// "pause"; Esc and the gamepad's guide button by default). Laid out with Dear ImGui; its triangles
+// are drawn over the frozen game by the renderer on the GPU (OpenGL and Vulkan alike). Options change live and are saved to settings.ini.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -13,8 +12,8 @@ namespace vc3::pause_menu {
 bool handle_event(SDL_Window* win, const SDL_Event& e);
 // Once per window-loop pass: lays out and draws the menu while paused.
 void frame(SDL_Window* win);
-// The menu's picture to draw over the game (nullptr when not paused). Window pixels.
-const vc3::gpu::dev::OverlayImage* image();
+// The menu to draw over the game (nullptr when not shown): triangles in window pixels, drawn by the renderer on the GPU.
+std::shared_ptr<const vc3::gpu::dev::UiDraw> ui();
 // "Exit to desktop" was chosen.
 bool exit_requested();
 bool launcher_requested();  // "Exit to launcher": close the game and start the launcher

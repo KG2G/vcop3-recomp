@@ -31,6 +31,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_RES_SCALE` | Resolution | `auto` (match display), `1`, `2`, `3`, `4`, `6`, `8` (times 640x480) |
 | `VC3_WIDESCREEN` | Aspect ratio | `auto` (match display), `0` (4:3), `16:9`, `16:10`, `21:9` |
 | `VC3_WIDE_HUD` | HUD in widescreen | `1` at the screen edges, `0` in place |
+| `VC3_HAZE` | Haze / blur effect (section 2 of the normal and hard missions; on = arcade accurate) | `0` off (default), `1` on |
 | `VC3_ANISOTROPIC` | Anisotropic filtering | `1` (off), `2`, `4`, `8`, `16` |
 | `VC3_SMAA` | Anti-aliasing (SMAA) | `off`, `low`, `medium`, `high`, `ultra` |
 | `VC3_SHADER_CACHE` | Shader cache | `1` on (default): shaders are kept in `work/shadercache` (about 50 MB; it doesn't grow: older cache versions, a graphics driver's copy unused for 30 days and duplicate entries are removed at startup) and built at startup; `0` off: nothing is kept or precompiled, every shader builds when first needed -- **the game stutters** whenever something new appears, every run. Off also sets `MESA_SHADER_CACHE_DISABLE=true` and `__GL_SHADER_DISK_CACHE=0` (unless already set) so Mesa and NVIDIA drivers keep no cache either; the AMD Windows driver's cache can only be limited or cleared in AMD Software |
@@ -40,12 +41,14 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_CROSSHAIR` | Crosshair | `on`, `off` |
 | `VC3_CROSSHAIR_STYLE` | Crosshair style | `standard` (default), `game` (the game's own cursor rings from its menus; P1 cyan, P2 red), `custom` (the images below; unset with images set = `custom`) |
 | `VC3_CROSSHAIR_SIZE` | Crosshair size | `0.5` - `3` (1 = 5% of the screen height) |
+| `VC3_CROSSHAIR_COLOR_P1`, `VC3_CROSSHAIR_COLOR_P2` | P1 / P2 crosshair color (Standard style) | a hex colour `rrggbb`, e.g. `ff2828` (red, P1 default), `288cff` (blue, P2 default) |
 | `VC3_SINDEN_BORDER` | Sinden lightgun border | `0` off, or its thickness in percent of the screen height (`1` - `7`) |
 | `VC3_VSYNC` | Vertical sync | `1`, `0` |
 | `VC3_AUDIO` | Sound | `1`, `0` |
 | `VC3_VOLUME` | Master volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
 | `VC3_MUSIC_VOLUME` | Music volume (music and movie sound), times the master volume | `1` (100%) down to `0` (off) |
 | `VC3_SFX_VOLUME` | Sound effects volume (effects and voices), times the master volume | `1` (100%) down to `0` (off) |
+| `VC3_RUMBLE` | Rumble (a pulse at each shot, a stronger one when hit) | `0` off (default), `1` on |
 | `VC3_ADAPTIVE_TRIGGERS` | Adaptive triggers (DualSense: the fire and reload triggers resist like the weapon in hand) | `1` on (default), `0` off |
 | `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
 | `VC3_CHECK_UPDATES` | Check for updates | `1`, `0` |

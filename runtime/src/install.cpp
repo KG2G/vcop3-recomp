@@ -22,6 +22,11 @@ namespace fs = std::filesystem;
 
 namespace vc3::install {
 namespace {
+// Picked paths are UTF-8 (file dialog, launcher); a std::string path would be read in the ANSI
+// code page on Windows and fail for names outside it, so convert explicitly.
+fs::path u8path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+std::string u8str(const fs::path& p) { const std::u8string u = p.u8string(); return {u.begin(), u.end()}; }
+std::string file_name(const std::string& p) { return u8str(u8path(p).filename()); }
 
 using u8 = uint8_t;
 using u32 = uint32_t;
@@ -92,7 +97,7 @@ struct Sha1 {
 };
 std::string sha1_of(const void* p, size_t n) { Sha1 s; s.update(p, n); return s.hex(); }
 std::string sha1_file(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(u8path(path), std::ios::binary);
     if (!f) return "";
     Sha1 s;
     std::vector<char> buf(1 << 20);
@@ -201,13 +206,15 @@ bool read_pic(const std::string& path, std::vector<u8>& out, std::string& err) {
     std::string low = path;
     std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     if (low.size() >= 5 && low.substr(low.size() - 5) == ".data") {
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(u8path(path), std::ios::binary);
         out.assign(std::istreambuf_iterator<char>(f), {});
-        return !out.empty() || (err = "can't read " + fs::path(path).filename().string(), false);
+        return !out.empty() || (err = "can't read " + file_name(path), false);
     }
     mz_zip_archive z{};
-    if (!mz_zip_reader_init_file(&z, path.c_str(), 0)) {
-        err = fs::path(path).filename().string() + " is not a zip file (7z isn't supported: repack it as zip)";
+    if (!mz_zip_reader_init_file(&z, path.c_str(), 0)) {  // (miniz opens UTF-8 paths itself)
+        err = mz_zip_get_last_error(&z) == MZ_ZIP_FILE_OPEN_FAILED
+                  ? "can't open " + file_name(path)
+                  : file_name(path) + " is not a zip file (7z isn't supported: repack it as zip)";
         return false;
     }
     bool ok = false;
@@ -226,7 +233,7 @@ bool read_pic(const std::string& path, std::vector<u8>& out, std::string& err) {
         break;
     }
     mz_zip_reader_end(&z);
-    if (!ok) err = fs::path(path).filename().string() + " doesn't contain " + kPicName + " (the vcop3 set from MAME)";
+    if (!ok) err = file_name(path) + " doesn't contain " + kPicName + " (the vcop3 set from MAME)";
     return ok;
 }
 
@@ -238,7 +245,11 @@ struct Disc {
     u32 hd_lba = 45000;    // its disc LBA
     std::vector<u8> hunk;
     u32 cur_hunk = ~0u;
-    ~Disc() { if (chd) chd_close(chd); }
+    std::FILE* file = nullptr;  // (Windows: opened here, libchdr's fopen can't take UTF-8 paths)
+    ~Disc() {
+        if (chd) chd_close(chd);
+        if (file) std::fclose(file);
+    }
     // 2048 user bytes of the Mode 1 sector at disc LBA `lba` (high-density area).
     bool sector(u32 lba, u8* out) {
         const u32 frame = hd_chd_frame + (lba - hd_lba);
@@ -264,15 +275,25 @@ struct Disc {
 };
 
 bool open_disc(const std::string& path, Disc& d, std::string& err) {
-    if (chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &d.chd) != CHDERR_NONE) {
-        err = "can't open " + fs::path(path).filename().string() + " as a CHD";
+#ifdef _WIN32
+    d.file = _wfopen(u8path(path).c_str(), L"rb");
+    const chd_error e = d.file ? chd_open_file(d.file, CHD_OPEN_READ, nullptr, &d.chd) : CHDERR_FILE_NOT_FOUND;
+#else
+    const chd_error e = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &d.chd);
+#endif
+    if (e != CHDERR_NONE) {
+        if (e == CHDERR_FILE_NOT_FOUND) {
+            err = "can't open " + file_name(path);
+            return false;
+        }
+        err = "can't open " + file_name(path) + " as a CHD (" + chd_error_string(e) + ")";
         return false;
     }
     const chd_header* h = chd_get_header(d.chd);
     char sha[41];
     for (int i = 0; i < 20; ++i) std::snprintf(sha + 2 * i, 3, "%02x", h->sha1[i]);
     if (std::string(sha) != kChdSha1) {
-        err = fs::path(path).filename().string() + ": SHA-1 " + sha + " is not the Virtua Cop 3 GD-ROM (gdx-0003b, expected " + kChdSha1 + ")";
+        err = file_name(path) + ": SHA-1 " + sha + " is not the Virtua Cop 3 GD-ROM (gdx-0003b, expected " + kChdSha1 + ")";
         return false;
     }
     d.hunk_bytes = h->hunkbytes;
@@ -294,13 +315,13 @@ bool open_disc(const std::string& path, Disc& d, std::string& err) {
         chd_frame += u32((frames + 3) & ~3);
     }
     if (hd == ~0u) {
-        err = fs::path(path).filename().string() + ": no GD-ROM track table";
+        err = file_name(path) + ": no GD-ROM track table";
         return false;
     }
     d.hd_chd_frame = hd;
     u8 pvd[2048];
     if (!d.sector(d.hd_lba + 16, pvd) || std::memcmp(pvd + 1, "CD001", 5)) {
-        err = fs::path(path).filename().string() + ": no ISO 9660 volume in the high-density area";
+        err = file_name(path) + ": no ISO 9660 volume in the high-density area";
         return false;
     }
     return true;
@@ -440,7 +461,7 @@ std::string location() {
     const std::string s = settings::get("install_dir");
     return s.empty() ? default_location() : s;
 }
-std::string program_dir() { return exe_dir().string(); }
+std::string program_dir() { return u8str(exe_dir()); }
 
 std::string g_default_loc;
 void set_default_location(const std::string& dir) { g_default_loc = dir; }
@@ -468,10 +489,10 @@ Files find() {
     for (const auto& d : dirs) {
         std::error_code ec;
         if (out.pic.empty()) {
-            if (fs::exists(d / "vcop3.zip", ec)) out.pic = (d / "vcop3.zip").string();
-            else if (fs::exists(d / kPicName, ec)) out.pic = (d / kPicName).string();
+            if (fs::exists(d / "vcop3.zip", ec)) out.pic = u8str(d / "vcop3.zip");
+            else if (fs::exists(d / kPicName, ec)) out.pic = u8str(d / kPicName);
         }
-        if (out.chd.empty() && fs::exists(d / kChdName, ec)) out.chd = (d / kChdName).string();
+        if (out.chd.empty() && fs::exists(d / kChdName, ec)) out.chd = u8str(d / kChdName);
     }
     return out;
 }
@@ -510,14 +531,14 @@ bool run(const Files& files) {
         if (t.crypt(0x85E813540F0AB405ull, true) != 0x0123456789ABCDEFull) return fail("internal error: DES self-test failed");
     }
     // 1. PIC data
-    set_status("Checking " + fs::path(files.pic).filename().string(), 0.0f);
+    set_status("Checking " + file_name(files.pic), 0.0f);
     std::vector<u8> pic;
     std::string err;
     if (!read_pic(files.pic, pic, err)) return fail(err);
     if (const std::string s = sha1_of(pic.data(), pic.size()); s != kPicSha1)
         return fail(std::string(kPicName) + " has SHA-1 " + s + ", expected " + kPicSha1 + " (wrong or bad dump)");
     // 2. Disc
-    set_status("Checking " + fs::path(files.chd).filename().string(), 0.01f);
+    set_status("Checking " + file_name(files.chd), 0.01f);
     Disc disc;
     if (!open_disc(files.chd, disc, err)) return fail(err);
     auto iso = iso_root(disc);
@@ -546,7 +567,7 @@ bool run(const Files& files) {
         std::vector<u8> buf(kChunk);
         for (u64 off = 0; off < gf.size; off += kChunk) {
             const u64 n = std::min<u64>(kChunk, gf.size - off);
-            if (!disc.read(gf.lba, off, n, buf.data())) return fail("read error in " + fs::path(files.chd).filename().string());
+            if (!disc.read(gf.lba, off, n, buf.data())) return fail("read error in " + file_name(files.chd));
             for (u64 i = 0; i + 8 <= n; i += 8) {
                 u64 v = 0;
                 for (int b = 0; b < 8; ++b) v |= u64(buf[i + b]) << (8 * b);  // little-endian block

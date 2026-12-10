@@ -1762,6 +1762,47 @@ bool try_draw_ff_gpu() {
         d.own_target_bounds(own.data(), own.size());
     }
     glb::set_trace_vb(arr.attr[0].base);
+    // VC3_DUMP_VB=hex (testing, with VC3_DRAW_TRACE_AUTO): that array's screen-space vertices in auto-traced frames.
+    static const std::vector<u32> dump_vbs = [] {
+        std::vector<u32> v;
+        if (const char* e = std::getenv("VC3_DUMP_VB"))
+            for (const char* p = e; *p;) { v.push_back(u32(std::strtoul(p, const_cast<char**>(&p), 16))); if (*p == ',') ++p; else break; }
+        return v;
+    }();
+    if (const u32 dump_vb = arr.attr[0].base; std::find(dump_vbs.begin(), dump_vbs.end(), dump_vb) != dump_vbs.end() && glb::auto_full_now()) {
+        std::filesystem::create_directories("work/drawtrace");
+        static int nd = 0;
+        char name[96];
+        std::snprintf(name, sizeof name, "work/drawtrace/vb_%08x_%02d.txt", dump_vb, nd++);
+        if (std::FILE* f = std::fopen(name, "w")) {
+            std::fprintf(f, "# prim %u idx %zu program %d zminmax %08x clip %08x %08x stride %u fmt %x epoch-file\n", d.gl_prim, idx.size(),
+                         int(g_ff.program), k(0x1D78), k(0x394), k(0x398), arr.attr[0].stride, arr.attr[0].fmt);
+            for (int r = 0; r < 4; ++r)
+                std::fprintf(f, "# comp%d %.6f %.6f %.6f %.6f\n", r, g_ff.composite[r][0], g_ff.composite[r][1], g_ff.composite[r][2],
+                             g_ff.composite[r][3]);
+            for (size_t t = 0; t < idx.size(); ++t) {
+                const Vertex v = fetch_array_vertex(idx[t]);
+                std::fprintf(f, "%u %.4f %.4f %.10g %.9g\n", idx[t], v.x, v.y, v.z, v.w);
+            }
+            std::fclose(f);
+        }
+    }
+    if (static const char* bb = std::getenv("VC3_DBG_BOUNDS"); bb && !idx.empty()) {  // (dev) model-space bbox of a VB's draws
+        static std::set<std::pair<u32, u32>> seen;
+        const u32 base = arr.attr[0].base;
+        bool want = false;
+        for (const char* p = bb; *p;) { if (u32(std::strtoul(p, const_cast<char**>(&p), 16)) == base) want = true; if (*p == ',') ++p; else break; }
+        if (want && seen.insert({base, u32(idx.size()) ^ (idx[0] << 16)}).second) {
+            float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+            for (u32 i : idx) {
+                const Vec4 v = decode_attr(g_arrays[0].fmt, ram(base + i * g_arrays[0].stride));
+                const float c3[3] = {v[0], v[1], v[2]};
+                for (int a2 = 0; a2 < 3; ++a2) { lo[a2] = std::min(lo[a2], c3[a2]); hi[a2] = std::max(hi[a2], c3[a2]); }
+            }
+            std::fprintf(stderr, "[bounds] vb %08x idx %zu first %u fmt %x prog %d: %.2f..%.2f %.2f..%.2f %.2f..%.2f\n", base, idx.size(), idx[0],
+                         g_arrays[0].fmt, int(g_ff.program), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+        }
+    }
     if (g_ff.program) {
         const glb::VpInfo vp{g_vp.code, k(0x1EA0), g_vp.c};
         if (!glb::draw_vp(d, g_ff, arr, idx, vp)) return false;
@@ -1885,6 +1926,12 @@ void method(u32 m, u32 data) {
     }();
     (void)use_gl;
     if (m == 0x130 && glb::active()) glb::flush();  // FLIP_STALL: end of frame
+    // VC3_TRACE_REPORTS (testing): occlusion-query methods the game sends (counts, logged every 600 calls).
+    static const bool trace_reports = std::getenv("VC3_TRACE_REPORTS") != nullptr;
+    if (trace_reports && (m == 0x17C8 || m == 0x17CC || m == 0x1910 || m == 0x1D6C || m == 0x1D70 || m == 0x1D7C)) {
+        static std::map<u32, u64> n;
+        if (++n[m] % 600 == 1) std::printf("[reports] method %04x data %08x (call %llu)\n", m, data, (unsigned long long)n[m]);
+    }
     if (m >= 0x0B00 && m < 0x0B80) {  // SET_TRANSFORM_PROGRAM: 4 dwords per slot
         if (g_vp.load_slot < 136) g_vp.code[g_vp.load_slot][g_vp.load_word] = data;
         if (++g_vp.load_word == 4) { g_vp.load_word = 0; ++g_vp.load_slot; }

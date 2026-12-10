@@ -1,3 +1,6 @@
+#include "vc3/recomp.h"
+#include <atomic>
+namespace vc3::gpu { extern std::atomic<bool> g_fast_stop; }
 #include "gl_backend.h"
 #include "gpu/device.h"
 #include "gpu/timed_device.h"
@@ -184,7 +187,7 @@ void stream_trace_tick() {
 }
 u64 g_3d_epoch = ~0ull;  // last frame with a 3D draw (any target)
 std::atomic<bool> g_no_cull{false};   // F8 (developer)
-std::atomic<bool> g_no_atest{false};  // F7 (developer)
+std::atomic<bool> g_no_atest{std::getenv("VC3_DBG_NOATEST") != nullptr};  // F7 (developer)
 std::atomic<bool> g_no_depth{false};  // F6 (developer)
 std::map<u32, u64> g_smaa_done;   // colour target -> frame it was last anti-aliased in (SMAA)
 std::map<u32, bool> g_smaa_dirty;  // colour target -> scene drawn since its last pass (SMAA)
@@ -1864,6 +1867,9 @@ void trace_take_request() {
         g_trace_n = 0;
     }
 }
+float g_cam[3] = {};  // (dev, VC3_CAM_NEAR) the camera position, end of the last frame
+std::atomic<bool> g_cam_near{false};
+long g_auto_full_epoch = -1;  // VC3_DRAW_TRACE_AUTO's next full frame
 // VC3_DRAW_TRACE=N, or FROM:TO:STEP (several frames, each into work/drawtrace/eNNNNN).
 bool env_trace_epoch(long e) {
     static long from = -1, to = -1, step = 1;
@@ -1878,11 +1884,37 @@ bool env_trace_epoch(long e) {
         return true;
     }();
     (void)parsed;
-    return from >= 0 && e >= from && e <= to && (e - from) % step == 0;
+    return (from >= 0 && e >= from && e <= to && (e - from) % step == 0) || e == g_auto_full_epoch;
 }
 bool env_trace_multi() {
     static const bool m = std::getenv("VC3_DRAW_TRACE") && std::strchr(std::getenv("VC3_DRAW_TRACE"), ':');
     return m;
+}
+// Screen depth: the NV2A clamps it per pixel and doesn't clip at the near/far planes. With the
+// device's depth clamp the shaders keep z linear (exact across triangles that reach behind the
+// eye: a per-vertex clamp bent their depth, e.g. the simple mission's catwalk side plate fell behind
+// the enemies standing on it); without it, the old per-vertex clamp.
+void fix_zclamp(std::string& s) {
+    const bool lin = g_dev && g_dev->depth_clamp();
+    for (size_t i; (i = s.find("ZCLAMP(")) != std::string::npos;) {
+        size_t e = i + 7;
+        for (int depth = 1; e < s.size() && depth; ++e) depth += s[e] == '(' ? 1 : s[e] == ')' ? -1 : 0;
+        const std::string arg = s.substr(i + 7, e - 1 - (i + 7));
+        s.replace(i, e - i, lin ? "(" + arg + ")" : "clamp(" + arg + ", 0.0, 1.0)");
+    }
+}
+// VC3_DRAW_TRACE_AUTO=vbhex[,count] (with _LITE): when a draw from that array covers part of the screen
+// but changes no pixel, the next frame gets the full trace (up to count times, 30+ frames apart).
+bool trace_lite() {
+    static const bool l = std::getenv("VC3_DRAW_TRACE_LITE") != nullptr;
+    // VC3_DRAW_TRACE_FULL=N[,N...]: these frames get the full trace (pictures, ram.bin) anyway
+    static const std::vector<long> full = [] {
+        std::vector<long> v;
+        if (const char* e = std::getenv("VC3_DRAW_TRACE_FULL"))
+            for (const char* p = e; *p;) { v.push_back(std::strtol(p, const_cast<char**>(&p), 10)); if (*p == ',') ++p; else break; }
+        return v;
+    }();
+    return l && std::find(full.begin(), full.end(), long(g_epoch)) == full.end() && long(g_epoch) != g_auto_full_epoch;
 }
 void trace_draw() {
     std::string& dir = g_trace_dir;
@@ -1901,7 +1933,7 @@ void trace_draw() {
         dir = d;
         // (with the frame's guest RAM, for finding the game's data behind the draws)
         std::filesystem::create_directories(dir);
-        if (std::FILE* f = std::fopen((dir + "/ram.bin").c_str(), "wb")) {
+        if (std::FILE* f = trace_lite() ? nullptr : std::fopen((dir + "/ram.bin").c_str(), "wb")) {
             std::fwrite(ram(0), 1, mem::kRamSize, f);
             std::fclose(f);
         }
@@ -1932,11 +1964,48 @@ void trace_draw() {
         for (float sd : g_hud_sides) l += sd < -0.5f, r += sd > 0.5f && sd < 1.5f, c += sd > 1.5f;
         std::fprintf(log, " hud L%d R%d clip%d", l, r, c);
     }
-    std::fprintf(log, " vb %08x\n", g_trace_vb);
-    std::fflush(log);
+    std::fprintf(log, " vb %08x", g_trace_vb);
+    if (static const bool nr = std::getenv("VC3_DRAW_TRACE_LITE") && std::getenv("VC3_DRAW_TRACE_LITE")[0] == '2'; nr && trace_lite()) {
+        std::fprintf(log, "\n");  // VC3_DRAW_TRACE_LITE=2: the draw list only (no readbacks: full speed)
+        ++n;
+        return;
+    }
     const int w = g_cur_gw, h = g_cur_gh;
     std::vector<u32> px(size_t(w) * size_t(h));
     g_dev->read(g_cur_color_tex, w, h, px.data());
+    if (trace_lite()) {  // VC3_DRAW_TRACE_LITE=1: no pictures, just how many pixels each draw changed
+        static std::vector<u32> prev;
+        static u32 prev_target = 0;
+        long chg = -1;
+        if (prev.size() == px.size() && prev_target == d.surf.color_base) {
+            chg = 0;
+            for (size_t i = 0; i < px.size(); ++i) chg += prev[i] != px[i];
+        }
+        prev = px;
+        prev_target = d.surf.color_base;
+        std::fprintf(log, " chg %ld\n", chg);
+        static u32 auto_vb = 0;
+        static long auto_left = 0, auto_last = -1000;
+        static const bool auto_parsed = [] {
+            if (const char* e = std::getenv("VC3_DRAW_TRACE_AUTO")) {
+                char* p = nullptr;
+                auto_vb = u32(std::strtoul(e, &p, 16));
+                auto_left = (p && *p == ',') ? std::atol(p + 1) : 3;
+            }
+            return true;
+        }();
+        (void)auto_parsed;
+        if (auto_left > 0 && chg == 0 && g_trace_vb == auto_vb && d.bx1 > 100 && d.by1 > 100 && d.bx0 < 540 && d.by0 < 380 &&
+            long(g_epoch) > auto_last + 30) {
+            auto_last = g_auto_full_epoch = long(g_epoch) + 1;
+            --auto_left;
+            std::fprintf(log, "AUTO: full trace of frame %ld\n", g_auto_full_epoch);
+        }
+        ++n;
+        return;
+    }
+    std::fprintf(log, "\n");
+    std::fflush(log);
     const int step = std::max(1, w / 640);
     char name[96];
     std::snprintf(name, sizeof name, "/%04d_%08x.ppm", n, d.surf.color_base);
@@ -1962,6 +2031,7 @@ bool debug_no_alpha() { return g_no_atest; }
 bool no_cull() { return g_no_cull; }
 bool toggle_no_cull() { return g_no_cull = !g_no_cull; }
 
+bool auto_full_now() { return long(g_epoch) == g_auto_full_epoch; }
 bool tracing_now() {
     trace_take_request();
     return g_epoch == g_trace_epoch || env_trace_epoch(long(g_epoch));
@@ -2357,10 +2427,11 @@ vec3 nrm3(vec3 v) { float l = length(v); return l > 0.0 ? v / l : v; }
     s += R"(    float w = p.w;
     if (abs(w) < 5.42101e-20) w = w < 0.0 ? -5.42101e-20 : 5.42101e-20;
     float sx = p.x / w + g[9].x, sy = p.y / w + g[9].y, sz = p.z / w;
-    gl_Position = widen(vec4((2.0 * sx / g[10].x - 1.0) * w, (2.0 * sy / g[10].y - 1.0) * w, clamp(sz / g[10].z, 0.0, 1.0) * w, w));
+    gl_Position = widen(vec4((2.0 * sx / g[10].x - 1.0) * w, (2.0 * sy / g[10].y - 1.0) * w, ZCLAMP(sz / g[10].z) * w, w));
     gl_PointSize = uPointSize;
 }
 )";
+    fix_zclamp(s);
     return s;
 }
 
@@ -2442,6 +2513,24 @@ bool draw_gpu(const DrawState& d, const GpuArrays& arr, const std::vector<u32>& 
     // Face culling on the GPU (NV2A meaning; the device maps it to its own orientation).
     g_dc.rs.front_ccw = d.front_ccw;
     if (d.cull && !g_no_cull) g_dc.rs.cull = d.cull_face == 0x404 ? dev::kCullFront : d.cull_face == 0x405 ? dev::kCullBack : dev::kCullBoth;
+    // VC3_DBG_VB=hex[,hex...] + VC3_DBG_MODE=nocull|nodepth|both (testing): change the state of draws from these arrays.
+    {
+        static std::vector<u32> dbg_vbs = [] {
+            std::vector<u32> v;
+            if (const char* e = std::getenv("VC3_DBG_VB"))
+                for (const char* p = e; *p;) { v.push_back(u32(std::strtoul(p, const_cast<char**>(&p), 16))); if (*p == ',') ++p; else break; }
+            return v;
+        }();
+        static const std::string dbg_mode = std::getenv("VC3_DBG_MODE") ? std::getenv("VC3_DBG_MODE") : "nocull";
+        static const bool dbg_all = std::getenv("VC3_DBG_VB") && std::string(std::getenv("VC3_DBG_VB")) == "all";
+        if (dbg_all || (!dbg_vbs.empty() && std::find(dbg_vbs.begin(), dbg_vbs.end(), g_trace_vb) != dbg_vbs.end())) {
+            if (dbg_mode == "nocull" || dbg_mode == "both") g_dc.rs.cull = dev::kCullNone;
+            if (dbg_mode == "nodepth" || dbg_mode == "both") g_dc.rs.depth_test = false;
+            if (dbg_mode.find("noblend") != std::string::npos) g_dc.rs.blend = false;
+            if (dbg_mode.find("nocull") != std::string::npos) g_dc.rs.cull = dev::kCullNone;
+            if (dbg_mode == "skip") return true;
+        }
+    }
 
     // Vertex data: one upload per group of attributes sharing a stride and region.
     for (int g2 = 0; g2 < ngroups; ++g2) {
@@ -2733,8 +2822,9 @@ void main() {
     s += R"(    vec4 p = o0;
     float w = p.w;
     if (abs(w) < 5.42101e-20) w = w < 0.0 ? -5.42101e-20 : 5.42101e-20;
-    gl_Position = widen(vec4((2.0 * p.x / g[0].x - 1.0) * w, (2.0 * p.y / g[0].y - 1.0) * w, clamp(p.z / g[0].z, 0.0, 1.0) * w, w));
+    gl_Position = widen(vec4((2.0 * p.x / g[0].x - 1.0) * w, (2.0 * p.y / g[0].y - 1.0) * w, ZCLAMP(p.z / g[0].z) * w, w));
 )";
+    fix_zclamp(s);
     // Point size: the program's oPts.x (screen pixels: bubbles, sparks) if it writes one.
     s += writes_pts ? "    gl_PointSize = max(o6.x, 1.0) * uPointScale;\n" : "    gl_PointSize = uPointSize;\n";
     s += R"(    vD0 = clamp(o3, 0.0, 1.0); vD1 = clamp(o4, 0.0, 1.0);
@@ -2903,6 +2993,46 @@ void flush() {
             if (g_full_sync) download_color(cs);
             else start_readback(cs);
         }
+    // VC3_CAM_NEAR=x,y,z,r[,stop] (dev): VC3_WINDOW_SHOT only while the camera is within r of the
+    // spot, and VC3_FAST_UNTIL's fast-forward ends once it comes within `stop` (default 4r).
+    if (static const char* cn = std::getenv("VC3_CAM_NEAR"); cn) {
+        static float nx = 0, ny = 0, nz = 0, nr = 1, ns = 0;
+        static const int got = std::sscanf(cn, "%f,%f,%f,%f,%f", &nx, &ny, &nz, &nr, &ns);
+        if (got < 5) ns = 4 * nr;
+        const u32 dev = vc3::rd<u32>(0x158db8u), m = dev + 0x21 * 64;
+        float V[16];
+        for (int i = 0; i < 16; ++i) V[i] = vc3::rd<float>(m + i * 4);
+        g_cam[0] = -(V[12] * V[0] + V[13] * V[1] + V[14] * V[2]);
+        g_cam[1] = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]);
+        g_cam[2] = -(V[12] * V[8] + V[13] * V[9] + V[14] * V[10]);
+        const float d = std::sqrt((g_cam[0] - nx) * (g_cam[0] - nx) + (g_cam[1] - ny) * (g_cam[1] - ny) + (g_cam[2] - nz) * (g_cam[2] - nz));
+        g_cam_near.store(d < nr, std::memory_order_relaxed);
+        // VC3_CAM_TRACE=1: a full draw trace of the first frame near the spot (with VC3_DUMP_VB: those arrays' vertices)
+        if (static bool traced = false; d < nr && !traced && std::getenv("VC3_CAM_TRACE")) {
+            traced = true;
+            g_auto_full_epoch = long(g_epoch) + 1;
+            std::fprintf(stderr, "[camnear] full trace of frame %ld\n", g_auto_full_epoch);
+        }
+        if (d < ns && !vc3::gpu::g_fast_stop.exchange(true))
+            std::fprintf(stderr, "[camnear] camera %.2f %.2f %.2f: normal speed from here\n", g_cam[0], g_cam[1], g_cam[2]);
+    }
+    if (static const char* tc = std::getenv("VC3_TRACE_AT_CAM"); tc) {  // (dev) x,y,z[,count]: full trace when the camera is there
+        static float tx = 0, ty = 0, tz = 0; static int left = 1, near_frames = 0; static long last = -1000;
+        static const bool parsed = [] { int n = 1; std::sscanf(std::getenv("VC3_TRACE_AT_CAM"), "%f,%f,%f,%d", &tx, &ty, &tz, &n); left = n; return true; }();
+        (void)parsed;
+        const u32 dev = vc3::rd<u32>(0x158db8u), m = dev + 0x21 * 64;
+        float V[16];
+        for (int i = 0; i < 16; ++i) V[i] = vc3::rd<float>(m + i * 4);
+        const float px = -(V[12] * V[0] + V[13] * V[1] + V[14] * V[2]), py = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]),
+                    pz = -(V[12] * V[8] + V[13] * V[9] + V[14] * V[10]);
+        const float d = std::sqrt((px - tx) * (px - tx) + (py - ty) * (py - ty) + (pz - tz) * (pz - tz));
+        near_frames = d < 0.6f ? near_frames + 1 : 0;
+        if (left > 0 && near_frames >= 60 && long(g_epoch) > last + 120) {
+            last = long(g_epoch); --left;
+            g_auto_full_epoch = long(g_epoch) + 1;
+            std::fprintf(stderr, "[tracecam] full trace of frame %ld (camera %.2f %.2f %.2f)\n", g_auto_full_epoch, px, py, pz);
+        }
+    }
     g_dev->flush();  // end of the guest frame: submit it
     ++g_epoch;
 }

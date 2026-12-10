@@ -40,7 +40,7 @@ void take_ram(const void* bgra, int w, int h);
 void set_present_not_before(long long ns);
 long long present_ready_ns();
 void present(float x, float y, float pw, float ph, const std::vector<dev::OverlayRect>& overlay = {},
-             const std::vector<dev::OverlayImage>& images = {});
+             const std::vector<dev::OverlayImage>& images = {}, const dev::UiDraw* ui = nullptr);
 // The next present also saves the window to `path` (PPM; the F9 capture).
 void request_shot(const std::string& path);
 // The current picture (BGRA rows) for screenshots.

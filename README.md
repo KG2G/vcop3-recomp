@@ -29,8 +29,9 @@ recompiled from.
 - Higher **Resolution** settings (up to 8x) and **SMAA** need a faster graphics card; on older cards keep
   *Match display* (or 1x-2x) and SMAA off. Older cards whose drivers lack Vulkan 1.3 use OpenGL
   automatically; some (e.g. older AMD Radeons on Windows) may not reach a steady 60 fps.
-- Input: mouse, keyboard and gamepads; lightguns that act as a mouse (e.g. Sinden, GUN4IR) and
-  Wiimotes (with a sensor bar) can aim for each player separately.
+- Input: mouse, keyboard and gamepads (also gyro aiming on pads with motion sensors); lightguns that act
+  as a mouse (e.g. Sinden, GUN4IR) or a joystick, and Wiimotes (with a sensor bar), can aim for each player
+  separately.
 
 ## Playing a release build
 
@@ -93,8 +94,9 @@ Default controls (player 1): mouse aims, left button fires, right button reloads
 or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` inserts a coin
 (player 2: `2` and `6`); F2 / F3 test / service; F11 or Alt+Enter toggles fullscreen.
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
-(volume, display mode, VSync, crosshair, its style, size and colours, HUD in widescreen, haze effect, gamepad
-aim and rumble -- changed live and saved), Exit to launcher and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
+(volume, display mode, VSync, crosshair, its style, size and colours, HUD in widescreen, haze effect, rumble,
+adaptive triggers, gamepad stick and gyro aim, mouse sensitivity, launcher at start -- changed live and saved),
+Exit to launcher and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
 Controls -> Cabinet -> Exit game sets a key / button that closes the game at once, without a menu (none by
 default; handy with frontends).
 TEST (F2) during play restarts into the game's test menu, as on the cabinet (SERVICE moves, TEST
@@ -106,7 +108,7 @@ Gamepads: right trigger fires, left trigger reloads, A pedal, X change weapon, S
 
 Requirements: CMake 3.24+, Ninja, a C++20 compiler, SDL3, libepoxy (EGL + OpenGL 4.5). For the
 Vulkan renderer (optional): Vulkan headers and loader, and shaderc. Other libraries (Zydis, Dear
-ImGui, miniz, libchdr, SMAA) are fetched by CMake.
+ImGui, miniz, libchdr, volk, stb_image, SMAA) are fetched by CMake.
 
 The recompiled game code is generated from your own `vc3.xbe`, so the build has three steps:
 

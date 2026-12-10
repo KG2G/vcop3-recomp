@@ -559,6 +559,9 @@ public:
         glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
         glEnable(GL_PROGRAM_POINT_SIZE);
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        depth_clamp_ = !std::getenv("VC3_NO_DEPTH_CLAMP");  // (core since GL 3.2)
+        if (depth_clamp_) glEnable(GL_DEPTH_CLAMP);
+        shader_store::set_linear_z(depth_clamp_);
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ubo_align_);
         ubo_align_ = std::max(ubo_align_, 16);
         init_program_cache();
@@ -687,6 +690,7 @@ public:
 
     const char* name() const override { return "OpenGL"; }
     bool supports_bc() const override { return g_s3tc_; }
+    bool depth_clamp() const override { return depth_clamp_; }
 
     // ---- textures
     Tex create_texture(int w, int h, int levels, Fmt fmt, bool cube) override {
@@ -1299,6 +1303,7 @@ private:
     }
 
     bool g_s3tc_ = false;
+    bool depth_clamp_ = false;
     GLint ubo_align_ = 256;
     GLuint vao_ = 0, ring_ = 0;
     u8* ring_ptr_ = nullptr;
@@ -1499,6 +1504,23 @@ void apply_seed() {
     std::fprintf(stderr, "[shaders] added %d known shader programs to the cache\n", sources);
 }
 
+bool g_linear_z = false;
+std::vector<std::array<std::string, 3>> g_migrated;
+void set_linear_z(bool on) { g_linear_z = on; }
+const std::vector<std::array<std::string, 3>>& migrated() { return g_migrated; }
+// The per-vertex depth clamp of older builds (gl_backend fix_zclamp), as the current build writes it.
+bool migrate_zclamp(std::string& vs) {
+    if (!g_linear_z) return false;
+    static const std::pair<const char*, const char*> kForms[] = {
+        {"clamp(sz / g[10].z, 0.0, 1.0)", "(sz / g[10].z)"},
+        {"clamp(p.z / g[0].z, 0.0, 1.0)", "(p.z / g[0].z)"},
+    };
+    bool changed = false;
+    for (const auto& [from, to] : kForms)
+        for (size_t i; (i = vs.find(from)) != std::string::npos; changed = true) vs.replace(i, std::strlen(from), to);
+    return changed;
+}
+
 void for_each(const std::function<void(const std::string&, const std::string&)>& fn) {
     if (!disk()) return;  // shader cache off: nothing stored, nothing saved
     std::error_code ec;
@@ -1507,9 +1529,13 @@ void for_each(const std::function<void(const std::string&, const std::string&)>&
     housekeeping();
     apply_seed();
     g_enabled = true;
-    for (const auto& e : std::filesystem::directory_iterator(kSourceDir, ec)) {
-        if (e.path().extension() != ".glsl") continue;
-        std::FILE* f = std::fopen(e.path().string().c_str(), "rb");
+    std::vector<std::filesystem::path> files;  // (listed first: migrated sources are renamed below)
+    std::unordered_set<SrcKey, SrcKeyHash> seen;
+    for (const auto& e : std::filesystem::directory_iterator(kSourceDir, ec))
+        if (e.path().extension() == ".glsl") files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    for (const auto& path : files) {
+        std::FILE* f = std::fopen(path.string().c_str(), "rb");
         if (!f) continue;
         std::string all;
         char buf[65536];
@@ -1517,7 +1543,14 @@ void for_each(const std::function<void(const std::string&, const std::string&)>&
         std::fclose(f);
         const size_t z = all.find('\0');
         if (z == std::string::npos) continue;
-        const std::string vs = all.substr(0, z), fs = all.substr(z + 1);
+        std::string vs = all.substr(0, z);
+        const std::string fs = all.substr(z + 1);
+        if (std::string old = vs; migrate_zclamp(vs)) {  // stored under its new name from now on
+            std::remove(path.string().c_str());
+            g_migrated.push_back({std::move(old), vs, fs});
+            save(vs, fs);
+        }
+        if (!seen.insert(src_key(vs, fs)).second) continue;  // (both forms were stored)
         g_saved.insert(src_key(vs, fs));
         fn(vs, fs);
     }

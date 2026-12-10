@@ -6,6 +6,7 @@
 // the guest surfaces. Guest RAM stays authoritative: GL results are written back
 // at every flip and whenever a texture read overlaps a surface GL has modified.
 #pragma once
+#include <atomic>
 #include <string>
 #include <array>
 #include <mutex>
@@ -87,6 +88,7 @@ void flush();
 void request_draw_trace(const std::string& dir);
 // A trace is being written this frame: draws then also find their screen bounds.
 bool tracing_now();
+bool auto_full_now();  // VC3_DRAW_TRACE_AUTO: this frame gets the full trace
 // SMAA is on (VC3_SMAA): draws then also find out whether they are 2D overlays.
 bool smaa_enabled();
 // The final-stage cheat: hide the chosen mission's briefing map, which otherwise stays over
@@ -126,4 +128,7 @@ void shader_stats(u64& n, u64& ns);
 // Startup shader compilation (programs known from earlier runs): done / total (any thread).
 void shader_warmup_progress(int& done, int& total);
 
+// (dev, VC3_CAM_NEAR) the camera at the end of the last frame and whether it is near the spot.
+extern float g_cam[3];
+extern std::atomic<bool> g_cam_near;
 }  // namespace vc3::gpu::pgraph::glb

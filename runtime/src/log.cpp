@@ -187,10 +187,10 @@ void start(const std::string& dir) {
     fs::rename(log, fs::path(dir) / "vc3.prev.log", ec);
 #ifdef _WIN32
     // Windows: a GUI program without a console; both streams append to the file.
-    const std::string p = log.string();
-    if (std::FILE* t = std::fopen(p.c_str(), "w")) std::fclose(t);
-    if (std::freopen(p.c_str(), "a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
-    if (FILE* o = std::freopen(p.c_str(), "a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
+    // (wide-character opens: the narrow ones fail for folder names with non-ASCII characters)
+    if (std::FILE* t = _wfopen(log.c_str(), L"w")) std::fclose(t);
+    if (_wfreopen(log.c_str(), L"a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
+    if (FILE* o = _wfreopen(log.c_str(), L"a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
     SetUnhandledExceptionFilter(on_exception);
 #else
     const int file = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
@@ -228,10 +228,10 @@ void move_to(const std::string& dir) {
     fs::copy_file(from / "vc3.prev.log", to / "vc3.prev.log", fs::copy_options::overwrite_existing, ec);
     if (fs::exists(from / "vc3.crash.log", ec))
         fs::copy_file(from / "vc3.crash.log", to / "vc3.crash.log", fs::copy_options::overwrite_existing, ec);
-    const std::string p = (to / "vc3.log").string();
+    const fs::path p = to / "vc3.log";
 #ifdef _WIN32
-    if (std::freopen(p.c_str(), "a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
-    if (FILE* o = std::freopen(p.c_str(), "a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
+    if (_wfreopen(p.c_str(), L"a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
+    if (FILE* o = _wfreopen(p.c_str(), L"a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
 #else
     const int file = open(p.c_str(), O_WRONLY | O_APPEND);
     if (file < 0) return;

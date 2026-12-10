@@ -100,8 +100,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-settings")) no_settings = true;
         else if (!std::strcmp(argv[i], "--install") && i + 2 < argc) {
             // vc3 --install <vcop3.zip | 317-0354-com.data> <gdx-0003b.chd>: import the game files
-            install_pic = std::filesystem::absolute(argv[++i]).string();
-            install_chd = std::filesystem::absolute(argv[++i]).string();
+            // (UTF-8, like the launcher's picked paths: argv is in the ANSI code page on Windows)
+            const auto u8 = [](const char* a) { const auto u = std::filesystem::absolute(a).u8string(); return std::string(u.begin(), u.end()); };
+            install_pic = u8(argv[++i]);
+            install_chd = u8(argv[++i]);
         }
         else xbe_path = std::filesystem::absolute(argv[i]).string();  // before any chdir below
     }

@@ -600,7 +600,10 @@ void vblank_thread() {
         // scripted run quickly, then play it at normal speed.
         static const double fast_until = std::getenv("VC3_FAST_UNTIL") ? std::atof(std::getenv("VC3_FAST_UNTIL")) : 0;
         static const double fast_factor = std::getenv("VC3_FAST_FACTOR") ? std::max(1.0, std::atof(std::getenv("VC3_FAST_FACTOR"))) : 4.0;
-        const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed);
+        // VC3_FAST_STOP_VBLANK=N (testing): normal speed from display vblank N (the VC3_WINDOW_SHOT numbers).
+        static const u64 fast_stop_vb = std::getenv("VC3_FAST_STOP_VBLANK") ? std::strtoull(std::getenv("VC3_FAST_STOP_VBLANK"), nullptr, 10) : 0;
+        const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed) &&
+                          (!fast_stop_vb || g_display_seq.load(std::memory_order_relaxed) < fast_stop_vb);
         // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
         static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
         const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
@@ -625,7 +628,10 @@ void vblank_thread() {
             const char* c = e ? std::strchr(e, ':') : nullptr;
             return c ? std::max(1.0, std::atof(c + 1)) : 4.0;
         }();
-        const double slow = slow_after > 0 && double(g.frames) >= slow_after ? slow_factor : 1.0;
+        // VC3_CAM_SLOW=F (dev, with VC3_CAM_NEAR): F times slower while the camera is near the spot (every frame shot).
+        static const double cam_slow = std::getenv("VC3_CAM_SLOW") ? std::max(1.0, std::atof(std::getenv("VC3_CAM_SLOW"))) : 1.0;
+        const double slow = slow_after > 0 && double(g.frames) >= slow_after ? slow_factor
+                            : cam_slow > 1 && pgraph::glb::g_cam_near.load(std::memory_order_relaxed) ? cam_slow : 1.0;
         // Phase-locked loop: steer the tick to fall halfway between two display refreshes. Not while fast-forwarding
         // (the ticks don't follow the display then; steering them pulled the period to its 1% limit, so the game ran
         // 1% off after a fast-forward until the lock pulled it back, and held the fast-forward to ~7.6x of 8x): the period stays as it was and the lock picks up again.
@@ -1466,7 +1472,6 @@ std::vector<OverlayRect> crosshair_rects(int wh, float x, float y, float pw, flo
 // moves the system mouse over the whole screen, which maps to the game like any mouse.
 std::vector<OverlayRect> overlay_rects(int w, int h, float x, float y, float pw, float ph, std::vector<OverlayImage>& images) {
     std::vector<OverlayRect> out = crosshair_rects(h, x, y, pw, ph, images);
-    if (const OverlayImage* menu = pause_menu::image()) images.push_back(*menu);  // the pause menu, over everything
     static const float pct = [] {
         const char* e = std::getenv("VC3_SINDEN_BORDER");
         const float v = e ? float(std::atof(e)) : 0.0f;
@@ -1480,6 +1485,148 @@ std::vector<OverlayRect> overlay_rects(int w, int h, float x, float y, float pw,
         out.push_back({w - t, t, t, h - 2 * t, 255, 255, 255});
     }
     return out;
+}
+
+// The pause menu on the GPU (OpenGL): ImGui's triangles, alpha-blended over the window, each command clipped to its
+// rectangle. Every bit of GL state touched is put back afterwards (the device keeps its own record of what is set).
+void draw_ui_gl(const dev::UiDraw& ui, int w, int h) {
+    static GLuint prog = 0, vao = 0, vbo = 0, ebo = 0, samp = 0;
+    static GLint loc_scale = -1;
+    static std::map<int, std::pair<GLuint, uint64_t>> texs;  // id -> texture, version
+    if (!prog) {
+        const char* vs = "#version 450 core\n"
+                         "layout(location=0) in vec2 p; layout(location=1) in vec2 t; layout(location=2) in vec4 c;\n"
+                         "uniform vec2 scale; out vec2 vt; out vec4 vc;\n"
+                         "void main() { vt = t; vc = c; gl_Position = vec4(p.x * scale.x - 1.0, 1.0 - p.y * scale.y, 0.0, 1.0); }\n";
+        const char* fs = "#version 450 core\n"
+                         "layout(binding=0) uniform sampler2D tex; in vec2 vt; in vec4 vc; out vec4 o;\n"
+                         "void main() { o = vc * texture(tex, vt); }\n";
+        auto sh = [](GLenum type, const char* src) {
+            const GLuint s = glCreateShader(type);
+            glShaderSource(s, 1, &src, nullptr);
+            glCompileShader(s);
+            return s;
+        };
+        const GLuint v = sh(GL_VERTEX_SHADER, vs), f = sh(GL_FRAGMENT_SHADER, fs);
+        prog = glCreateProgram();
+        glAttachShader(prog, v);
+        glAttachShader(prog, f);
+        glLinkProgram(prog);
+        glDeleteShader(v);
+        glDeleteShader(f);
+        GLint ok = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) std::fprintf(stderr, "[gl] pause menu program didn't link\n");
+        loc_scale = glGetUniformLocation(prog, "scale");
+        glCreateVertexArrays(1, &vao);
+        glCreateBuffers(1, &vbo);
+        glCreateBuffers(1, &ebo);
+        glVertexArrayVertexBuffer(vao, 0, vbo, 0, sizeof(dev::UiVert));
+        glVertexArrayElementBuffer(vao, ebo);
+        glEnableVertexArrayAttrib(vao, 0);
+        glEnableVertexArrayAttrib(vao, 1);
+        glEnableVertexArrayAttrib(vao, 2);
+        glVertexArrayAttribFormat(vao, 0, 2, GL_FLOAT, GL_FALSE, offsetof(dev::UiVert, x));
+        glVertexArrayAttribFormat(vao, 1, 2, GL_FLOAT, GL_FALSE, offsetof(dev::UiVert, u));
+        glVertexArrayAttribFormat(vao, 2, 4, GL_UNSIGNED_BYTE, GL_TRUE, offsetof(dev::UiVert, col));
+        for (int a = 0; a < 3; ++a) glVertexArrayAttribBinding(vao, GLuint(a), 0);
+        glCreateSamplers(1, &samp);
+        glSamplerParameteri(samp, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glSamplerParameteri(samp, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glSamplerParameteri(samp, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(samp, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    // Textures: uploaded when new or changed; dropped when the menu no longer has them.
+    for (const auto& t : ui.textures) {
+        auto& [tex, ver] = texs[t->id];
+        if (tex && ver == t->version) continue;
+        if (tex) glDeleteTextures(1, &tex);
+        glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+        glTextureStorage2D(tex, 1, GL_RGBA8, t->w, t->h);
+        GLint align = 0, row = 0;
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glTextureSubImage2D(tex, 0, 0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, t->px.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
+        ver = t->version;
+    }
+    for (auto it = texs.begin(); it != texs.end();) {
+        bool used = false;
+        for (const auto& t : ui.textures) used |= t->id == it->first;
+        if (used) { ++it; continue; }
+        glDeleteTextures(1, &it->second.first);
+        it = texs.erase(it);
+    }
+    static uint64_t uploaded = 0;
+    if (uploaded != ui.version) {  // (the same picture again: its buffers are already there)
+        glNamedBufferData(vbo, GLsizeiptr(ui.vtx.size() * sizeof(dev::UiVert)), ui.vtx.data(), GL_STREAM_DRAW);
+        glNamedBufferData(ebo, GLsizeiptr(ui.idx.size() * sizeof(uint16_t)), ui.idx.data(), GL_STREAM_DRAW);
+        uploaded = ui.version;
+    }
+    // Save what is changed.
+    GLint old_prog, old_vao, old_tex0, old_samp0, old_active, old_vp[4], old_sc[4], old_fbo;
+    GLint old_bl_src_rgb, old_bl_dst_rgb, old_bl_src_a, old_bl_dst_a, old_bl_eq_rgb, old_bl_eq_a;
+    GLboolean old_mask[4];
+    glGetIntegerv(GL_CURRENT_PROGRAM, &old_prog);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &old_vao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &old_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_tex0);
+    glGetIntegerv(GL_SAMPLER_BINDING, &old_samp0);
+    glGetIntegerv(GL_VIEWPORT, old_vp);
+    glGetIntegerv(GL_SCISSOR_BOX, old_sc);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_fbo);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &old_bl_src_rgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &old_bl_dst_rgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &old_bl_src_a);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &old_bl_dst_a);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &old_bl_eq_rgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &old_bl_eq_a);
+    glGetBooleanv(GL_COLOR_WRITEMASK, old_mask);
+    const GLenum caps[] = {GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE, GL_FRAMEBUFFER_SRGB,
+                           GL_POLYGON_OFFSET_FILL};
+    GLboolean old_cap[std::size(caps)];
+    for (size_t i = 0; i < std::size(caps); ++i) old_cap[i] = glIsEnabled(caps[i]);
+    // Draw.
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+    for (GLenum c : {GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE, GL_FRAMEBUFFER_SRGB, GL_POLYGON_OFFSET_FILL}) glDisable(c);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glUseProgram(prog);
+    glUniform2f(loc_scale, 2.0f / float(w), 2.0f / float(h));
+    glBindVertexArray(vao);
+    glBindSampler(0, samp);
+    for (const dev::UiCmd& c : ui.cmds) {
+        const auto it = texs.find(c.tex);
+        if (it == texs.end()) continue;
+        const int x0 = std::max(0, int(c.clip[0])), y0 = std::max(0, int(c.clip[1]));
+        const int x1 = std::min(w, int(std::ceil(c.clip[2]))), y1 = std::min(h, int(std::ceil(c.clip[3])));
+        if (x1 <= x0 || y1 <= y0) continue;
+        glScissor(x0, h - y1, x1 - x0, y1 - y0);  // (GL's rows run bottom-up)
+        glBindTexture(GL_TEXTURE_2D, it->second.first);
+        glDrawElementsBaseVertex(GL_TRIANGLES, GLsizei(c.idx_count), GL_UNSIGNED_SHORT,
+                                 reinterpret_cast<const void*>(uintptr_t(c.idx_off) * sizeof(uint16_t)), GLint(c.vtx_off));
+    }
+    // Put it all back.
+    glUseProgram(GLuint(old_prog));
+    glBindVertexArray(GLuint(old_vao));
+    glBindTexture(GL_TEXTURE_2D, GLuint(old_tex0));
+    glBindSampler(0, GLuint(old_samp0));
+    glActiveTexture(GLenum(old_active));
+    glViewport(old_vp[0], old_vp[1], old_vp[2], old_vp[3]);
+    glScissor(old_sc[0], old_sc[1], old_sc[2], old_sc[3]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(old_fbo));
+    glBlendEquationSeparate(GLenum(old_bl_eq_rgb), GLenum(old_bl_eq_a));
+    glBlendFuncSeparate(GLenum(old_bl_src_rgb), GLenum(old_bl_dst_rgb), GLenum(old_bl_src_a), GLenum(old_bl_dst_a));
+    glColorMask(old_mask[0], old_mask[1], old_mask[2], old_mask[3]);
+    for (size_t i = 0; i < std::size(caps); ++i) (old_cap[i] ? glEnable : glDisable)(caps[i]);
 }
 
 void draw_picture() {
@@ -1530,11 +1677,11 @@ void draw_picture() {
     glDisable(GL_SCISSOR_TEST);
     // Custom crosshair images: uploaded once per change, then each run of drawn pixels in a row
     // copied 1:1 into the window (no blending: see crosshair_image.h).
-    static GLuint tex[3] = {};
-    static int tex_w[3] = {}, tex_h[3] = {};
-    static uint64_t tex_version[3] = {};
+    static GLuint tex[2] = {};
+    static int tex_w[2] = {}, tex_h[2] = {};
+    static uint64_t tex_version[2] = {};
     for (const OverlayImage& im : images) {
-        const int sl = im.slot % 3;  // crosshairs 0/1, the pause menu 2
+        const int sl = im.slot % 2;  // crosshairs 0/1
         if (!tex[sl] || tex_w[sl] != im.w || tex_h[sl] != im.h) {
             if (tex[sl]) glDeleteTextures(1, &tex[sl]);
             glCreateTextures(GL_TEXTURE_2D, 1, &tex[sl]);
@@ -1562,6 +1709,7 @@ void draw_picture() {
             }
         }
     }
+    if (const auto ui = pause_menu::ui()) draw_ui_gl(*ui, w, h);  // the pause menu, over everything
 }
 }  // namespace
 
@@ -1966,16 +2114,22 @@ bool present() {
         // game frames whatever the host speed; tests/render/compare.py).
         static const bool by_flip = std::getenv("VC3_SHOT_BY_FLIP") != nullptr;
         const long at = by_flip ? long(g.flips.load()) : long(seq);
-        if (at >= next && at <= to) {
+        static const bool cam_near = std::getenv("VC3_CAM_NEAR") != nullptr;
+        if (at >= next && at <= to && (!cam_near || pgraph::glb::g_cam_near.load(std::memory_order_relaxed))) {
             next = at + std::max(1L, step);
             std::filesystem::create_directories("work/wshots");
             std::vector<u8> src;
             read_picture(src);
-            char name[64];
+            char name[128];
             std::snprintf(name, sizeof name, "work/wshots/%05ld_f%05llu.ppm", long(seq), (unsigned long long)g.flips.load());
+            if (cam_near)
+                std::snprintf(name, sizeof name, "work/wshots/%05ld_f%05llu_%.2f_%.2f_%.2f.ppm", long(seq), (unsigned long long)g.flips.load(),
+                              pgraph::glb::g_cam[0], pgraph::glb::g_cam[1], pgraph::glb::g_cam[2]);
             if (std::FILE* f = std::fopen(name, "wb")) {
                 std::fprintf(f, "P6\n%d %d\n255\n", g_src_w, g_src_h);
-                for (size_t i = 0; i < size_t(g_src_w) * size_t(g_src_h); ++i) std::fwrite(&src[i * 4], 1, 3, f);
+                std::vector<u8> rgb(size_t(g_src_w) * size_t(g_src_h) * 3);
+                for (size_t i = 0; i < size_t(g_src_w) * size_t(g_src_h); ++i) std::memcpy(&rgb[i * 3], &src[i * 4], 3);
+                std::fwrite(rgb.data(), 1, rgb.size(), f);
                 std::fclose(f);
             }
         }
@@ -2017,7 +2171,9 @@ bool present() {
             read_picture(src);
             if (std::FILE* f = std::fopen("work/window_src.ppm", "wb")) {
                 std::fprintf(f, "P6\n%d %d\n255\n", g_src_w, g_src_h);
-                for (size_t i = 0; i < size_t(g_src_w) * size_t(g_src_h); ++i) std::fwrite(&src[i * 4], 1, 3, f);
+                std::vector<u8> rgb(size_t(g_src_w) * size_t(g_src_h) * 3);
+                for (size_t i = 0; i < size_t(g_src_w) * size_t(g_src_h); ++i) std::memcpy(&rgb[i * 3], &src[i * 4], 3);
+                std::fwrite(rgb.data(), 1, rgb.size(), f);
                 std::fclose(f);
             }
             std::fprintf(stderr, "[present] (guest flip %llu at this vblank)\n", (unsigned long long)g.flips.load());
@@ -2090,7 +2246,7 @@ bool present() {
             vkp::note_screen_meta(g_tick_ns.load(std::memory_order_relaxed), vb, cnt);
         }
         if (due_tick_ns) vkp::set_present_not_before(due_tick_ns + s64(due_ms * 1e6));
-        vkp::present(x, y, pw, ph, rects, images);
+        vkp::present(x, y, pw, ph, rects, images, pause_menu::ui().get());
         if (due_tick_ns) learn(double(vkp::present_ready_ns() - due_tick_ns) / 1e6);
     } else
 #endif

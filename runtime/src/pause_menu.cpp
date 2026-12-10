@@ -8,6 +8,8 @@
 #include <cstring>
 #include <string>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "audio/apu.h"
@@ -15,7 +17,6 @@
 #include "gpu/nv2a.h"
 #include "imgui.h"
 #include "imgui_internal.h"  // (NavMoveRequestTryWrapping)
-#include "imgui_impl_sdlrenderer3.h"
 #include "io/input.h"
 #include "io/jvs.h"
 #include "pause.h"
@@ -26,16 +27,21 @@ namespace vc3::pause_menu {
 namespace {
 
 ImGuiContext* g_ctx = nullptr;
-SDL_Surface* g_surf = nullptr;
-SDL_Renderer* g_ren = nullptr;
 int g_w = 0, g_h = 0, g_x = 0, g_y = 0;  // the panel: size and place in the window (pixels)
 float g_scale = 0;
 enum class Page { kMain, kOptions } g_page = Page::kMain;
 bool g_focus_first = false, g_exit = false, g_to_launcher = false, g_saving = true;
-std::vector<uint32_t> g_px;
-uint64_t g_version = 0;
-gpu::dev::OverlayImage g_img{};
-bool g_has_img = false;
+// What the renderer draws (ui()): the newest picture's triangles, and the textures they use (by our own id).
+std::mutex g_ui_m;
+std::shared_ptr<const gpu::dev::UiDraw> g_ui;  // (g_ui_m) null: nothing to show
+uint64_t g_ui_version = 0;
+int g_ui_h = 0;  // the shown picture's panel height
+std::map<int, std::shared_ptr<const gpu::dev::UiTexture>> g_textures;
+int g_next_tex = 1;
+void publish(std::shared_ptr<const gpu::dev::UiDraw> d) {
+    std::lock_guard lk(g_ui_m);
+    g_ui = std::move(d);
+}
 Uint64 g_last_ns = 0;
 float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
 int g_page_frames = 0;  // frames drawn since the page (or the menu) opened
@@ -59,21 +65,20 @@ void destroy() {
     if (g_ctx) {
         ImGuiContext* prev = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(g_ctx);
-        ImGui_ImplSDLRenderer3_Shutdown();
+        for (ImTextureData* t : ImGui::GetPlatformIO().Textures)  // (ours: dropped with the context)
+            if (t->Status != ImTextureStatus_Destroyed) t->SetTexID(ImTextureID_Invalid), t->SetStatus(ImTextureStatus_Destroyed);
         ImGui::DestroyContext(g_ctx);
         ImGui::SetCurrentContext(prev == g_ctx ? nullptr : prev);
         g_ctx = nullptr;
     }
-    if (g_ren) SDL_DestroyRenderer(g_ren);
-    if (g_surf) SDL_DestroySurface(g_surf);
-    g_ren = nullptr;
-    g_surf = nullptr;
+    g_textures.clear();
+    publish(nullptr);
 }
 
 void style(float scale) {  // the launcher's look
     ImGuiStyle& s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
-    s.WindowRounding = 0;  // (square: the picture is drawn without blending, see crosshair_image.h)
+    s.WindowRounding = 0;  // (square, the look it always had)
     s.FrameRounding = 6;
     s.GrabRounding = 6;
     s.FramePadding = ImVec2(12, 8);
@@ -98,19 +103,18 @@ void ensure(int w, int h, float scale) {
     if (g_ctx && w == g_w && h == g_h && scale == g_scale) return;
     if (std::getenv("VC3_TRACE_MENU")) std::fprintf(stderr, "[menu] new context %dx%d (was %dx%d)\n", w, h, g_w, g_h);
     destroy();
-    g_surf = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
-    g_ren = g_surf ? SDL_CreateSoftwareRenderer(g_surf) : nullptr;
-    if (!g_ren) return;
     g_ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(g_ctx);
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    // Drawn by the game's renderer on the GPU (see frame()): its textures handed over by us, big meshes in parts.
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+    io.BackendRendererName = "vc3";
     io.ConfigInputTrickleEventQueue = false;  // a click arriving with a mouse move counts at once, not a frame later
     io.FontGlobalScale = 1.25f * scale;
     style(scale);
-    ImGui_ImplSDLRenderer3_Init(g_ren);
     g_w = w;
     g_h = h;
     g_scale = scale;
@@ -126,7 +130,7 @@ void open() {
 void close() {
     pause::set(false);
     io::input::release_held();
-    g_has_img = false;
+    publish(nullptr);
     SDL_HideCursor();
 }
 // Back: from Options to the menu, from the menu to the game.
@@ -197,7 +201,11 @@ void test_open(bool want, bool options) {
 }
 bool exit_requested() { return g_exit; }
 bool launcher_requested() { return g_to_launcher; }
-const gpu::dev::OverlayImage* image() { return pause::menu_open() && g_has_img ? &g_img : nullptr; }
+std::shared_ptr<const gpu::dev::UiDraw> ui() {
+    if (!pause::menu_open()) return nullptr;
+    std::lock_guard lk(g_ui_m);
+    return g_ui;
+}
 
 bool handle_event(SDL_Window* win, const SDL_Event& e) {
     const bool toggle = io::input::is_pause_event(e);
@@ -299,7 +307,6 @@ void frame(SDL_Window* win) {
     const Uint64 now = SDL_GetTicksNS();
     io.DeltaTime = g_last_ns ? std::clamp(float(now - g_last_ns) / 1e9f, 0.001f, 0.1f) : 1.0f / 60.0f;
     g_last_ns = now;
-    ImGui_ImplSDLRenderer3_NewFrame();
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
@@ -431,9 +438,31 @@ void frame(SDL_Window* win) {
         last_popup = popup;
     }
     ImGui::Render();
-    // Drawing the panel is software rendering (~10+ ms for the Options page on a slower CPU), so it is redone only when
-    // the picture changed: same draw lists, same place and size, no texture upload pending -> the shown one stays.
-    // (Drawing every frame held the menu to ~20 frames a second there: it felt laggy.)
+    // Textures ImGui wants made, changed or dropped (the font atlas): copied for the renderer under our own ids.
+    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
+        if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
+            if (t->Status == ImTextureStatus_WantCreate) t->SetTexID(ImTextureID(g_next_tex++));
+            auto tex = std::make_shared<gpu::dev::UiTexture>();
+            tex->id = int(t->TexID);
+            tex->w = t->Width;
+            tex->h = t->Height;
+            tex->px.resize(size_t(t->Width) * size_t(t->Height));
+            const unsigned char* src = static_cast<const unsigned char*>(t->GetPixels());
+            if (t->Format == ImTextureFormat_Alpha8)
+                for (size_t i = 0; i < tex->px.size(); ++i) tex->px[i] = uint32_t(src[i]) << 24 | 0x00FFFFFFu;  // (white)
+            else
+                std::memcpy(tex->px.data(), src, tex->px.size() * 4);  // RGBA bytes
+            static uint64_t tex_version = 0;
+            tex->version = ++tex_version;
+            g_textures[tex->id] = std::move(tex);
+            t->SetStatus(ImTextureStatus_OK);
+        } else if (t->Status == ImTextureStatus_WantDestroy && t->UnusedFrames > 0) {
+            g_textures.erase(int(t->TexID));
+            t->SetTexID(ImTextureID_Invalid);
+            t->SetStatus(ImTextureStatus_Destroyed);
+        }
+    }
+    // A new picture only when it changed (same triangles, place and textures: the renderer keeps showing the last).
     const ImDrawData* dd = ImGui::GetDrawData();
     uint64_t h = 1469598103934665603ull;
     auto mix = [&h](const void* p, size_t n) {
@@ -442,9 +471,7 @@ void frame(SDL_Window* win) {
     };
     const int geom[4] = {pw, ph, g_x, g_y};
     mix(geom, sizeof geom);
-    bool tex_busy = false;
-    if (dd->Textures)
-        for (const ImTextureData* t : *dd->Textures) tex_busy |= t->Status != ImTextureStatus_OK;
+    for (const auto& [id, t] : g_textures) mix(&t->version, sizeof t->version);
     for (const ImDrawList* l : dd->CmdLists) {
         mix(l->VtxBuffer.Data, size_t(l->VtxBuffer.Size) * sizeof(ImDrawVert));
         mix(l->IdxBuffer.Data, size_t(l->IdxBuffer.Size) * sizeof(ImDrawIdx));
@@ -457,182 +484,42 @@ void frame(SDL_Window* win) {
         }
     }
     static uint64_t shown_hash = 0;
-    const bool same = !tex_busy && h == shown_hash && g_has_img && g_img.w == pw && g_img.h == ph;
-    if (!fitted || same || !pause::menu_open()) {
-        if (tex_busy) ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), g_ren);  // (uploads the textures)
-        ImGui::SetCurrentContext(prev);
-        if (!fitted) g_has_img = g_has_img && g_img.h == ph;  // nothing new to show yet (the next frame is fitted)
+    const bool showing = [] { std::lock_guard lk(g_ui_m); return g_ui != nullptr; }();
+    ImGui::SetCurrentContext(prev);
+    if (!fitted) {  // (the panel's size is still settling: keep the last picture if it has this height)
+        if (showing && !(g_ui_h == ph)) publish(nullptr);
         return;
     }
-    // Only the part that changed is drawn again when the geometry is the same as last time (a hover highlight, a value):
-    // the triangles whose vertices differ give the area; everything is clipped to it. Moving the mouse over the list
-    // then costs a strip of the panel instead of all of it (~13 ms in software).
-    ImDrawData* ddw = ImGui::GetDrawData();
-    // Each window's draw list (the panel, an open dropdown's popup) is compared with its own last version, matched by the
-    // list (it stays the same object while its window exists): a dropdown that opens or closes then dirties only its
-    // own area and the row it belongs to, not the whole panel.
-    struct LastList { std::vector<ImDrawVert> vtx; std::vector<ImDrawIdx> idx; std::vector<ImDrawCmd> cmds; };
-    static std::map<const ImDrawList*, LastList> last_lists;
-    static int last_geom[4] = {0, 0, 0, 0};
-    bool full = !g_has_img || tex_busy || std::memcmp(last_geom, geom, sizeof geom) != 0 || int(g_px.size()) != pw * ph;
-    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-    auto grow = [&](const ImVec2& v) { x0 = std::min(x0, v.x); y0 = std::min(y0, v.y); x1 = std::max(x1, v.x); y1 = std::max(y1, v.y); };
-    auto grow_all = [&](const ImDrawVert* v, int n) { for (int i = 0; i < n; ++i) grow(v[i].pos); };
-    for (int li = 0; !full && li < ddw->CmdLists.Size; ++li) {
-        const ImDrawList* l = ddw->CmdLists[li];
-        const auto it = last_lists.find(l);
-        if (it == last_lists.end()) {  // a window that wasn't there (a dropdown opening): its whole area
-            grow_all(l->VtxBuffer.Data, l->VtxBuffer.Size);
-            continue;
-        }
-        const auto& ov = it->second.vtx;
-        const auto& oi = it->second.idx;
-        if (int(ov.size()) != l->VtxBuffer.Size || int(oi.size()) != l->IdxBuffer.Size ||
-            std::memcmp(oi.data(), l->IdxBuffer.Data, oi.size() * sizeof(ImDrawIdx)) != 0) {
-            // Something was added or removed (a focus frame, a highlight): ImGui draws in order, so the vertices that
-            // match at the start and (shifted) at the end are unchanged shapes; only the differing middle, old and new.
-            const int no = int(ov.size()), nn = l->VtxBuffer.Size;
-            int pre = 0;
-            while (pre < no && pre < nn && !std::memcmp(&ov[size_t(pre)], &l->VtxBuffer[pre], sizeof(ImDrawVert))) ++pre;
-            int suf = 0;
-            while (suf < no - pre && suf < nn - pre &&
-                   !std::memcmp(&ov[size_t(no - 1 - suf)], &l->VtxBuffer[nn - 1 - suf], sizeof(ImDrawVert)))
-                ++suf;
-            grow_all(ov.data() + pre, no - pre - suf);
-            grow_all(l->VtxBuffer.Data + pre, nn - pre - suf);
-            // The triangle list compared the same way (same corners, joined differently): the differing triangles' corners.
-            const int mo = int(oi.size()), mn = l->IdxBuffer.Size;
-            int ipre = 0;
-            while (ipre < mo && ipre < mn && oi[size_t(ipre)] == l->IdxBuffer[ipre]) ++ipre;
-            int isuf = 0;
-            // (at the end, corners are numbered later by the vertices added before them)
-            while (isuf < mo - ipre && isuf < mn - ipre && int(oi[size_t(mo - 1 - isuf)]) + (nn - no) == int(l->IdxBuffer[mn - 1 - isuf])) ++isuf;
-            for (int i = ipre - ipre % 3; i < mo - isuf; ++i)
-                if (oi[size_t(i)] < ov.size()) grow(ov[oi[size_t(i)]].pos);
-            for (int i = ipre - ipre % 3; i < mn - isuf; ++i)
-                if (l->IdxBuffer[i] < nn) grow(l->VtxBuffer[l->IdxBuffer[i]].pos);
-            // (a triangle reaching across the edge of the middle: its other corners too)
-            for (const ImDrawCmd& c : l->CmdBuffer)
-                for (unsigned i = 0; i + 2 < c.ElemCount; i += 3) {
-                    const int v[3] = {int(c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i)]), int(c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i + 1)]),
-                                      int(c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i + 2)])};
-                    bool mid = false, edge = false;
-                    for (int k : v) (k >= pre && k < nn - suf ? mid : edge) = true;
-                    if (mid && edge)
-                        for (int k : v) grow(l->VtxBuffer[k].pos);
-                }
-        } else {
-            for (const ImDrawCmd& c : l->CmdBuffer)
-                for (unsigned i = 0; i + 2 < c.ElemCount; i += 3) {
-                    const unsigned v[3] = {c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i)], c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i + 1)],
-                                           c.VtxOffset + l->IdxBuffer[int(c.IdxOffset + i + 2)]};
-                    bool changed = false;
-                    for (unsigned k : v) changed |= std::memcmp(&ov[k], &l->VtxBuffer[int(k)], sizeof(ImDrawVert)) != 0;
-                    if (changed)
-                        for (unsigned k : v) grow(ov[k].pos), grow(l->VtxBuffer[int(k)].pos);
-                }
-        }
-        // Clipping areas or textures that are new or gone (same vertices, drawn differently): those areas. Compared as
-        // sets -- a command added in the middle shifts the rest, and pairing them by position marked everything.
-        const auto& oc = it->second.cmds;
-        auto same_cmd = [](const ImDrawCmd& a, const ImDrawCmd& b) {
-            return !std::memcmp(&a.ClipRect, &b.ClipRect, sizeof a.ClipRect) && a.GetTexID() == b.GetTexID();
-        };
+    if (h == shown_hash && showing) return;
+    const Uint64 t0 = SDL_GetTicksNS();
+    auto d = std::make_shared<gpu::dev::UiDraw>();
+    static_assert(sizeof(ImDrawVert) == sizeof(gpu::dev::UiVert) && sizeof(ImDrawIdx) == sizeof(uint16_t));
+    for (const ImDrawList* l : dd->CmdLists) {
+        const uint32_t vbase = uint32_t(d->vtx.size()), ibase = uint32_t(d->idx.size());
+        d->vtx.resize(vbase + size_t(l->VtxBuffer.Size));
+        std::memcpy(d->vtx.data() + vbase, l->VtxBuffer.Data, size_t(l->VtxBuffer.Size) * sizeof(ImDrawVert));
+        for (size_t i = vbase; i < d->vtx.size(); ++i) d->vtx[i].x += float(g_x), d->vtx[i].y += float(g_y);  // (window pixels)
+        d->idx.insert(d->idx.end(), l->IdxBuffer.Data, l->IdxBuffer.Data + l->IdxBuffer.Size);
         for (const ImDrawCmd& c : l->CmdBuffer) {
-            bool found = false;
-            for (const ImDrawCmd& o : oc) found |= same_cmd(c, o);
-            if (!found) grow(ImVec2(c.ClipRect.x, c.ClipRect.y)), grow(ImVec2(c.ClipRect.z, c.ClipRect.w));
+            if (c.UserCallback || !c.ElemCount) continue;
+            gpu::dev::UiCmd uc{};
+            uc.clip[0] = c.ClipRect.x + float(g_x), uc.clip[1] = c.ClipRect.y + float(g_y);
+            uc.clip[2] = c.ClipRect.z + float(g_x), uc.clip[3] = c.ClipRect.w + float(g_y);
+            uc.tex = int(c.GetTexID());
+            uc.idx_off = ibase + c.IdxOffset;
+            uc.idx_count = c.ElemCount;
+            uc.vtx_off = vbase + c.VtxOffset;
+            d->cmds.push_back(uc);
         }
-        for (const ImDrawCmd& o : oc) {
-            bool found = false;
-            for (const ImDrawCmd& c : l->CmdBuffer) found |= same_cmd(c, o);
-            if (!found) grow(ImVec2(o.ClipRect.x, o.ClipRect.y)), grow(ImVec2(o.ClipRect.z, o.ClipRect.w));
-        }
     }
-    if (!full)
-        for (const auto& [l, last] : last_lists) {  // a window gone (a dropdown closing): where it was
-            bool present = false;
-            for (const ImDrawList* c : ddw->CmdLists) present |= c == l;
-            if (!present) grow_all(last.vtx.data(), int(last.vtx.size()));
-        }
-    // Windows drawn in a different order (one brought to the front, or a closing dropdown drawn underneath for its last
-    // frame): only where two windows that swapped places overlap.
-    static std::vector<const ImDrawList*> last_order;
-    if (!full) {
-        auto box = [](const ImDrawList* l, ImVec4& b) {
-            b = ImVec4(1e9f, 1e9f, -1e9f, -1e9f);
-            for (const ImDrawVert& v : l->VtxBuffer)
-                b.x = std::min(b.x, v.pos.x), b.y = std::min(b.y, v.pos.y), b.z = std::max(b.z, v.pos.x), b.w = std::max(b.w, v.pos.y);
-        };
-        auto old_pos = [&](const ImDrawList* l) {
-            for (size_t i = 0; i < last_order.size(); ++i)
-                if (last_order[i] == l) return int(i);
-            return -1;
-        };
-        for (int a = 0; a < ddw->CmdLists.Size; ++a)
-            for (int b = a + 1; b < ddw->CmdLists.Size; ++b) {
-                const int oa = old_pos(ddw->CmdLists[a]), ob = old_pos(ddw->CmdLists[b]);
-                if (oa < 0 || ob < 0 || oa < ob) continue;  // (new or still in the same order)
-                ImVec4 ba, bb;
-                box(ddw->CmdLists[a], ba);
-                box(ddw->CmdLists[b], bb);
-                const float ix0 = std::max(ba.x, bb.x), iy0 = std::max(ba.y, bb.y), ix1 = std::min(ba.z, bb.z), iy1 = std::min(ba.w, bb.w);
-                if (ix0 < ix1 && iy0 < iy1) grow(ImVec2(ix0, iy0)), grow(ImVec2(ix1, iy1));
-            }
-    }
-    // (Still nothing found although the hash differs: something not covered above -- draw it all.)
-    if (!full && x1 < x0) full = true;
-    SDL_Rect dirty{0, 0, pw, ph};
-    // This frame's commands as ImGui made them (kept for the next comparison before they are clipped below).
-    std::vector<std::vector<ImDrawCmd>> cmds_now(size_t(ddw->CmdLists.Size));
-    for (int li = 0; li < ddw->CmdLists.Size; ++li)
-        cmds_now[size_t(li)].assign(ddw->CmdLists[li]->CmdBuffer.Data, ddw->CmdLists[li]->CmdBuffer.Data + ddw->CmdLists[li]->CmdBuffer.Size);
-    if (!full) {
-        dirty.x = std::max(0, int(std::floor(x0)) - 2);
-        dirty.y = std::max(0, int(std::floor(y0)) - 2);
-        dirty.w = std::min(pw, int(std::ceil(x1)) + 2) - dirty.x;
-        dirty.h = std::min(ph, int(std::ceil(y1)) + 2) - dirty.y;
-        for (ImDrawList* l : ddw->CmdLists)
-            for (ImDrawCmd& c : l->CmdBuffer) {  // every command clipped to the area (an empty clip is skipped)
-                c.ClipRect.x = std::max(c.ClipRect.x, float(dirty.x));
-                c.ClipRect.y = std::max(c.ClipRect.y, float(dirty.y));
-                c.ClipRect.z = std::min(c.ClipRect.z, float(dirty.x + dirty.w));
-                c.ClipRect.w = std::min(c.ClipRect.w, float(dirty.y + dirty.h));
-            }
-    }
-    SDL_SetRenderClipRect(g_ren, nullptr);
-    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE);
-    SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 0);
-    const SDL_FRect clear{float(dirty.x), float(dirty.y), float(dirty.w), float(dirty.h)};
-    SDL_RenderFillRect(g_ren, &clear);
-    ImGui_ImplSDLRenderer3_RenderDrawData(ddw, g_ren);
-    SDL_FlushRenderer(g_ren);
-    last_lists.clear();
-    last_order.assign(ddw->CmdLists.Data, ddw->CmdLists.Data + ddw->CmdLists.Size);
-    for (int li = 0; li < ddw->CmdLists.Size; ++li) {
-        const ImDrawList* l = ddw->CmdLists[li];
-        LastList& ll = last_lists[l];
-        ll.vtx.assign(l->VtxBuffer.Data, l->VtxBuffer.Data + l->VtxBuffer.Size);
-        ll.idx.assign(l->IdxBuffer.Data, l->IdxBuffer.Data + l->IdxBuffer.Size);
-        ll.cmds = std::move(cmds_now[size_t(li)]);  // (unclipped)
-    }
-    std::memcpy(last_geom, geom, sizeof geom);
-    ImGui::SetCurrentContext(prev);
+    for (const auto& [id, t] : g_textures) d->textures.push_back(t);
+    d->version = ++g_ui_version;
     shown_hash = h;
-    // To the overlay picture (the changed area): 0xAARRGGBB, alpha either drawn or not (no blending there).
-    g_px.resize(size_t(pw) * size_t(ph));
-    if (SDL_LockSurface(g_surf)) {
-        for (int y = dirty.y; y < dirty.y + dirty.h; ++y) {
-            const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(g_surf->pixels) + size_t(y) * size_t(g_surf->pitch));
-            for (int x = dirty.x; x < dirty.x + dirty.w; ++x) {
-                const uint32_t c = row[x];
-                g_px[size_t(y) * size_t(pw) + size_t(x)] = (c >> 24) >= 128 ? (c | 0xFF000000u) : 0u;
-            }
-        }
-        SDL_UnlockSurface(g_surf);
-    }
-    g_img = gpu::dev::OverlayImage{g_x, g_y, pw, ph, g_px.data(), 2, ++g_version};
-    g_has_img = true;
+    g_ui_h = ph;
+    publish(std::move(d));
+    if (std::getenv("VC3_TRACE_MENU"))
+        std::fprintf(stderr, "[menu] picture %llu made in %.2f ms (%zu vertices)\n", (unsigned long long)g_ui_version,
+                     double(SDL_GetTicksNS() - t0) / 1e6, size_t(dd->TotalVtxCount));
 }
 
 }  // namespace vc3::pause_menu

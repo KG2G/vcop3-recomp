@@ -1,5 +1,7 @@
 // OpenGL device: context set-up, plus the shader source store shared by both backends.
 #pragma once
+#include <vector>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -41,6 +43,11 @@ void save(const std::string& vs, const std::string& fs);
 // Calls fn for every stored program (and enables saving new ones).
 void for_each(const std::function<void(const std::string& vs, const std::string& fs)>& fn);
 void forget(const std::string& vs, const std::string& fs);  // no longer compiles
+// Depth handled by the device's depth clamp (Device::depth_clamp): stored vertex shaders from
+// builds that clamped per vertex are rewritten as the current build generates them (set by
+// the device before for_each). migrated(): (old vs, new vs, fs) of those rewritten by for_each.
+void set_linear_z(bool on);
+const std::vector<std::array<std::string, 3>>& migrated();
 bool disk();
 void mark_used(const std::string& path);  // a driver cache in use now (kept by the startup clean-up)  // false with the shader cache off (VC3_SHADER_CACHE=0): no cache files read or written
 bool write_file(const std::string& path, const void* a, size_t na, const void* b = nullptr, size_t nb = 0);
