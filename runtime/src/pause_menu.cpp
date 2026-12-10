@@ -52,7 +52,14 @@ std::string g_last_row_key;  // the Options list's last row (Up on Back goes rou
 bool g_focus_last_row = false;
 // The left stick as the D-pad (up, down, left, right): which way each holds.
 const ImGuiKey kDirKeys[4] = {ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight};
-bool g_stick_dir[4] = {}, g_dpad_dir[4] = {};
+// Up / down / left / right from the arrow keys, the D-pad and the left stick: one held state per direction, so a press
+// that comes from two at once (Steam's desktop layout on the Steam Deck sends arrow keys for the D-pad, while the
+// game reads the D-pad too) moves one row, not two.
+bool g_stick_dir[4] = {}, g_dpad_dir[4] = {}, g_arrow_dir[4] = {};
+void feed_dir(ImGuiIO& io, int d) { io.AddKeyEvent(kDirKeys[d], g_stick_dir[d] || g_dpad_dir[d] || g_arrow_dir[d]); }
+int arrow_dir(SDL_Keycode k) {
+    return k == SDLK_UP ? 0 : k == SDLK_DOWN ? 1 : k == SDLK_LEFT ? 2 : k == SDLK_RIGHT ? 3 : -1;
+}
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
 // The live settings (key, as in settings.cpp).
@@ -125,6 +132,14 @@ void open() {
     pause::set(true);
     g_page = Page::kMain;
     g_focus_first = true;
+    // (Directions let go of while the menu was closed never reached it: none held.)
+    for (int d = 0; d < 4; ++d) g_stick_dir[d] = g_dpad_dir[d] = g_arrow_dir[d] = false;
+    if (g_ctx) {
+        ImGuiContext* prev = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(g_ctx);
+        ImGui::GetIO().ClearInputKeys();
+        ImGui::SetCurrentContext(prev);
+    }
     SDL_ShowCursor();
 }
 void close() {
@@ -241,7 +256,11 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
         case SDL_EVENT_MOUSE_WHEEL: io.AddMouseWheelEvent(e.wheel.x, e.wheel.y); break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
-            if (const ImGuiKey k = nav_key(e.key.key); k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
+            if (const int d = arrow_dir(e.key.key); d >= 0) {
+                if (!e.key.repeat) g_arrow_dir[d] = e.type == SDL_EVENT_KEY_DOWN, feed_dir(io, d);  // (ImGui repeats)
+            } else if (const ImGuiKey k = nav_key(e.key.key); k != ImGuiKey_None) {
+                io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
+            }
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: {
@@ -251,10 +270,10 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
                 break;
             }
             if (const ImGuiKey k = pad_key(e.gbutton.button); k != ImGuiKey_None) {
-                bool held = down;
+                bool dir = false;
                 for (int d = 0; d < 4; d++)
-                    if (kDirKeys[d] == k) g_dpad_dir[d] = down, held = down || g_stick_dir[d];  // (with the stick)
-                io.AddKeyEvent(k, held);
+                    if (kDirKeys[d] == k) g_dpad_dir[d] = down, feed_dir(io, d), dir = true;
+                if (!dir) io.AddKeyEvent(k, down);
             }
             break;
         }
@@ -268,7 +287,7 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
                 for (const int d : {neg, pos}) {
                     const float along = d == neg ? -v : v;
                     const bool on = g_stick_dir[d] ? along > 0.33f : along > 0.5f;
-                    if (on != g_stick_dir[d]) g_stick_dir[d] = on, io.AddKeyEvent(kDirKeys[d], on || g_dpad_dir[d]);
+                    if (on != g_stick_dir[d]) g_stick_dir[d] = on, feed_dir(io, d);
                 }
             };
             if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) stick(0, 1);

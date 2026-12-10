@@ -335,9 +335,11 @@ void controls_page(float label_w) {
         denied = io::input::unopenable_devices();
         scanned = SDL_GetTicks();
     }
-    for (int p = 0; p < 2; ++p) {
+    // In a netplay lobby each PC has one player, played with the Player 1 controls (whichever side they took).
+    const bool one_player = netplay::status().state == netplay::State::Connected;
+    for (int p = 0; p < (one_player ? 1 : 2); ++p) {
         ImGui::Spacing();
-        ImGui::SeparatorText(p == 0 ? "Player 1" : "Player 2");
+        ImGui::SeparatorText(one_player ? "Your controls (netplay)" : p == 0 ? "Player 1" : "Player 2");
         ImGui::PushID(p);
         // Aim device
         const std::string aim = settings::get(key_of(p, "aim").c_str());
@@ -762,6 +764,9 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
     return changed;
 }
 
+std::string g_np_note;    // why the last netplay session ended (VC3_NETPLAY_MESSAGE), on the Netplay page
+std::string g_np_resume;  // back from a netplay game: "host:port" / "join:address" to do again (Leave / Cancel: no more)
+
 void np_lobby(float label_w) {
     namespace np = netplay;
     const np::Status st = np::status();
@@ -846,16 +851,16 @@ void np_lobby(float label_w) {
             ImGui::EndDisabled();
             ImGui::SameLine();
         }
-        if (ImGui::Button("Leave")) np::disconnect();
+        if (ImGui::Button("Leave")) g_np_resume.clear(), np::disconnect();
     }
 }
 
-std::string g_np_note;  // why the last netplay session ended (VC3_NETPLAY_MESSAGE), on the Netplay page
 
 // Back from a netplay game (VC3_NETPLAY_RESUME, set by the game): the host hosts again, the guest joins again
 // (retried while the host's program is still coming back), with the same name, port and address.
 void netplay_resume() {
-    static std::string resume, name;
+    std::string& resume = g_np_resume;
+    static std::string name;
     static bool init = false;
     static int tries = 0;
     static double next_try = 0;
@@ -876,6 +881,7 @@ void netplay_resume() {
         }
         resume.clear();
     } else if (resume.rfind("join:", 0) == 0) {
+        if (netplay::status().state == netplay::State::Connected) { resume.clear(); return; }  // (back in: done)
         if (netplay::status().state != netplay::State::Idle) return;
         if (netplay::status().state == netplay::State::Idle && tries > 0 && tries >= 4) { resume.clear(); return; }
         ++tries;
@@ -1010,7 +1016,7 @@ void netplay_page(float label_w) {
     else if (!st.message.empty()) ImGui::TextColored(busy ? ImVec4(1, 1, 1, 1) : kNpMuted, "%s", st.message.c_str());
     ImGui::PopTextWrapPos();
     if (st.state == np::State::Hosting || st.state == np::State::Joining) {
-        if (ImGui::Button(st.state == np::State::Hosting ? "Stop hosting" : "Cancel")) np::disconnect();
+        if (ImGui::Button(st.state == np::State::Hosting ? "Stop hosting" : "Cancel")) g_np_resume.clear(), np::disconnect();
     }
 }
 
