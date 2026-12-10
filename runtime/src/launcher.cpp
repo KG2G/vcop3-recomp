@@ -230,6 +230,13 @@ struct Capture {
     bool append = false;
     Uint64 since = 0;  // ignore the click that started it
 } g_cap;
+// Any key can be bound, Esc too (it used to cancel: issue #35), and so can mouse buttons -- so nothing pressed
+// cancels: the capture ends by itself after a few seconds, counted down in the prompt.
+constexpr Uint64 kCaptureMs = 5000;
+std::string capture_prompt() {
+    const Uint64 left = kCaptureMs - std::min(kCaptureMs, SDL_GetTicks() - g_cap.since);
+    return "Press a key, mouse or gamepad button... (" + std::to_string((left + 999) / 1000) + ")";
+}
 std::vector<SDL_Gamepad*> g_pads;
 
 std::string pretty(const std::string& tok) {
@@ -299,6 +306,7 @@ void controls_page(float label_w) {
     for (const auto& o : settings::options()) {
         if (std::strcmp(o.section, "Controls") || o.choices.empty() || !*o.label) continue;
         if (!std::strncmp(o.key, "p1_", 3) || !std::strncmp(o.key, "p2_", 3)) continue;  // (in the player blocks)
+        if ((!std::strcmp(o.key, "recoil_ms") || !std::strcmp(o.key, "damage_ms")) && settings::get("outputs") == "0") continue;
         ImGui::PushID(o.key);
         const std::string cur = settings::get(o.key);
         const char* lab = cur.c_str();
@@ -417,7 +425,7 @@ void controls_page(float label_w) {
             const float bw = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2;
             const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + ImGui::GetStyle().ItemSpacing.x);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::Button(cap ? "Press a key, mouse or gamepad button... (Esc cancels)" : pretty_list(settings::get(k.c_str())).c_str(),
+            ImGui::Button(cap ? capture_prompt().c_str() : pretty_list(settings::get(k.c_str())).c_str(),
                           ImVec2(tw, 0));
             ImGui::PopStyleVar();
             if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", pretty_list(settings::get(k.c_str())).c_str());
@@ -451,7 +459,7 @@ void controls_page(float label_w) {
         const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + ImGui::GetStyle().ItemSpacing.x);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         const std::string bound = settings::get(k);
-        ImGui::Button(cap ? "Press a key, mouse or gamepad button..." : bound.empty() ? "(none)" : pretty_list(bound).c_str(),
+        ImGui::Button(cap ? capture_prompt().c_str() : bound.empty() ? "(none)" : pretty_list(bound).c_str(),
                       ImVec2(tw, 0));
         if (c == 4 && !cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             tooltip("Closes the game at once, without a menu (handy with frontends). A key or gamepad button; "
@@ -464,7 +472,7 @@ void controls_page(float label_w) {
         ImGui::SameLine();
         if (c != 2) {
             if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k, "");
-        } else if (ImGui::Button("Default", ImVec2(bw, 0))) {  // (Esc can't be captured: it cancels)
+        } else if (ImGui::Button("Default", ImVec2(bw, 0))) {
             for (const auto& o : settings::options())
                 if (!std::strcmp(o.key, "pause")) settings::set(k, o.def);
         }
@@ -857,11 +865,8 @@ bool run() {
             } else if (e.type == SDL_EVENT_JOYSTICK_ADDED && !SDL_IsGamepad(e.jdevice.which)) {
                 SDL_OpenJoystick(e.jdevice.which);  // (a light gun in joystick mode: its buttons can be bound)
             }
+            if (g_cap.player >= 0 && SDL_GetTicks() - g_cap.since > kCaptureMs) g_cap.player = -1;  // (nothing pressed)
             if (g_cap.player >= 0 && SDL_GetTicks() - g_cap.since > 250) {  // binding capture
-                if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
-                    g_cap.player = -1;
-                    continue;
-                }
                 const std::string b = captured(e);
                 if (!b.empty()) {
                     const std::string k = g_cap.player == 2 ? std::string(cabinet_key(g_cap.action))
@@ -1055,7 +1060,7 @@ bool run() {
                 const std::string bind = settings::get("fast_forward");
                 ImGui::SameLine();
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-                const std::string text = cap ? std::string("Press a key or button... (Esc cancels)")
+                const std::string text = cap ? capture_prompt()
                                              : "Hold: " + (bind.empty() ? std::string("(none)") : pretty_list(bind));
                 if (ImGui::Button((text + "##ffkey").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - dw - st.ItemSpacing.x, 0)))
                     g_cap = {2, 3, false, SDL_GetTicks()};
