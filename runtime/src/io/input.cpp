@@ -1,4 +1,5 @@
 #include "io/input.h"
+#include "netplay.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1616,6 +1617,15 @@ double take_loop_gap_ms() {
 }
 
 bool crosshair(int p, float& x, float& y) {
+    if (netplay::sync_active()) {
+        // Netplay: this PC's player aims with this PC's Player 1 controls (drawn live, without the input delay);
+        // the other player's crosshair is where the game has their aim (both players see both).
+        if ((p & 1) != netplay::my_player()) {
+            io::aim_point(p & 1, x, y);
+            return true;
+        }
+        p = 0;
+    }
     const Player& pl = g_p[p & 1];
     x = pl.x;
     y = pl.y;
