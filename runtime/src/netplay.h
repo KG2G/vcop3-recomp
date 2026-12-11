@@ -84,6 +84,7 @@ void set_pause_wanted(bool want);
 bool pause_wanted();
 // While both games are frozen by a pause: who paused (0 = Player 1, 1 = Player 2), else -1.
 int sync_paused_by();
+bool peer_pause_wanted();  // the other player has the pause menu open
 // The session ended (the other player left, timed out): the message to show, empty while it goes on.
 std::string sync_end_message();
 // A desync was detected ("desync at frame N"), else empty.

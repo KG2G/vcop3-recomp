@@ -310,7 +310,7 @@ bool g_det_trap_parked = false;  // (under g.m) stalled at a software method unt
 // The GPU runs beside the guest, and what the guest could see of its work waits for the next drain: the report and
 // semaphore writes to guest memory, and the software-method interrupt. Drains come at fixed points only -- each
 // vblank, every guest access to a GPU register (except PUT), a guest with nothing to run, and every
-// VC3_DET_DRAIN_US of virtual time (default 4000) -- and finish the GPU's work up to there first, so the guest sees
+// VC3_DET_DRAIN_US of virtual time (testing; default none: it cost more than it helped) -- and finish the GPU's work up to there first, so the guest sees
 // the same as before, just at fewer points. (Serialised, the guest and the GPU thread's work added up: too slow for
 // the Steam Deck.)
 bool det_pipe() {
@@ -321,9 +321,71 @@ struct DetWrite {
     u32 addr;
     u32 value;
     bool report;  // GET_REPORT: {time at the drain, value, 0}; else a semaphore word
+    u64 idx;      // (pipelined) the PUT write whose commands made it
 };
-std::vector<DetWrite> g_det_writes;  // (under g.m)
-bool g_det_irq = false;              // (under g.m) an interrupt the GPU raised, for the next drain
+std::deque<DetWrite> g_det_writes;  // (under g.m)
+bool g_det_irq = false;              // (under g.m) an interrupt the GPU raised, for the next drain (unpipelined)
+// Lagged drains (pipelined). A drain needn't wait for ALL the commands the guest has given: the guest's PUT writes
+// are numbered, and most drains wait only for those written VC3_DET_LAG_US (default 8000) of virtual time earlier
+// -- the GPU may trail the game as on the real machine, instead of catching up at every look. What the guest sees
+// (GET, the GPU's memory writes, the software-method interrupt) is the GPU's state at the end of that numbered
+// write's commands -- or where it stopped before it (a FLIP_STALL or a software method waiting for the guest):
+// fixed points either way. A guest polling GET without giving new commands moves the point on one write per read,
+// so a wait for the GPU ends; registers it writes (other than PUT, the interrupt acknowledge, the FIFO access and
+// the vblank handler's flip increment) and an idle guest that still waits for something drain completely.
+struct PutRec {
+    u64 idx;
+    u32 val;
+    s64 t;  // virtual time of the write
+};
+std::deque<PutRec> g_puts;              // (under g.m) PUT writes past the one the guest sees as done
+u64 g_put_idx = 0;                      // (under g.m) the latest PUT write's number
+u64 g_vis_idx = 0;                      // (under g.m) the guest sees the GPU done up to this one...
+u32 g_vis_get = 0;                      // ...and GET there
+std::atomic<u64> g_done_idx{0};         // the GPU has finished the commands up to this PUT write
+std::atomic<u32> g_watch_val{~0u};      // (GPU thread) the next PUT value to pass (~0: none), and its number
+u64 g_watch_idx = 0;                    // (under g.m)
+bool g_trap_pending = false, g_trap_shown = false;  // (under g.m) a software method reached / shown to the guest
+u64 g_trap_idx = 0;
+u32 g_trap_regs[2] = {};  // (under g.m) its TRAPPED_ADDR / DATA, for the guest when shown
+u64 g_get_seen_put = ~0ull, g_get_seen_vis = ~0ull;  // (guest) the last GET read: polling without new commands?
+s64 det_lag_ns() {
+    static const s64 ns = [] {
+        const char* e = std::getenv("VC3_DET_LAG_US");
+        return s64(e ? std::max(0.0, std::atof(e)) : 8000.0) * 1000;
+    }();
+    return ns;
+}
+// (GPU thread, after each command) passed the watched PUT value: those writes are done.
+void det_passed(u32 get) {
+    std::lock_guard lk(g.m);
+    while (g_watch_val.load(std::memory_order_relaxed) == get) {
+        g_done_idx.store(g_watch_idx, std::memory_order_release);
+        u32 next = ~0u;
+        for (const PutRec& r : g_puts)
+            if (r.idx > g_watch_idx) { next = r.val, g_watch_idx = r.idx; break; }
+        g_watch_val.store(next, std::memory_order_release);
+    }
+    g_drain_cv.notify_all();
+}
+void det_lag_event();
+// (guest, under g.m) a PUT write: numbered before the GPU can see it.
+void det_put_locked(u32 v) {
+    if (!g_puts.empty() ? g_puts.back().val == v : g.dma_put.load() == v) return;  // (no new commands)
+    const u64 idx = ++g_put_idx;
+    g_puts.push_back({idx, v, det::now_ns()});
+    // These commands show at the latest the lag from now (a guest with nothing to run moves on to that point).
+    det::schedule(det::now_ns() + det_lag_ns(), [] { det_lag_event(); });
+    if (g_watch_val.load(std::memory_order_relaxed) == ~0u) g_watch_idx = idx, g_watch_val.store(v, std::memory_order_release);
+}
+// (guest, under g.m, the GPU stopped) GET set by the guest: all done, from there.
+void det_get_reset_locked() {
+    g_puts.clear();
+    g_done_idx.store(g_put_idx);
+    g_vis_idx = g_put_idx;
+    g_vis_get = g.dma_get.load();
+    g_watch_val.store(~0u);
+}
 // The GPU's own clock (report time stamps, the scanline): virtual in deterministic mode.
 s64 gpu_clock_ns() {
     return det::g_on ? det::now_ns() : s64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_epoch).count());
@@ -377,7 +439,7 @@ void kelvin_method(u32 method, u32 data) {
             const u32 addr = (dma_base(g.kelvin[0x01A8 / 4]) + (data & 0xFFFFFF)) & (mem::kRamSize - 1);
             if (det_pipe()) {
                 std::lock_guard lk(g.m);
-                g_det_writes.push_back({addr, g.report_value, true});
+                g_det_writes.push_back({addr, g.report_value, true, g_done_idx.load() + 1});
                 break;
             }
             const u64 ns = u64(gpu_clock_ns());
@@ -394,7 +456,7 @@ void kelvin_method(u32 method, u32 data) {
             if (trace()) std::fprintf(stderr, "[nv2a] SEMAPHORE_RELEASE %08x -> %08x\n", data, addr);
             if (det_pipe()) {
                 std::lock_guard lk(g.m);
-                g_det_writes.push_back({addr & (mem::kRamSize - 1), data, false});
+                g_det_writes.push_back({addr & (mem::kRamSize - 1), data, false, g_done_idx.load() + 1});
                 break;
             }
             wr<u32>(addr & (mem::kRamSize - 1), data);
@@ -431,12 +493,24 @@ void method(int subch, u32 m, u32 data) {
         // NO_OPERATION with a parameter is D3D's software method: trap it to the CPU
         // (PGRAPH error interrupt) and stall until the ISR acknowledges.
         std::unique_lock lk(g.m);
+        if (det_pipe()) {  // (the interrupt and its registers come with the drain that shows it; parked until the ISR answers)
+            g_trap_regs[0] = (u32(subch) << 16) | m;
+            g_trap_regs[1] = data;
+            g_trap_pending = true;
+            g_trap_shown = false;
+            g_trap_idx = g_done_idx.load() + 1;
+            g_det_trap_parked = true;
+            g_drain_cv.notify_all();
+            g.cv.wait(lk, [] { return g_trap_shown && !(g.pgraph_intr & (1u << 20)) && g.fifo_access; });
+            g_det_trap_parked = false;
+            g_trap_pending = g_trap_shown = false;
+            return;
+        }
         g.regs[PGRAPH + 0x704] = (u32(subch) << 16) | m;  // TRAPPED_ADDR
         g.regs[PGRAPH + 0x708] = data;                     // TRAPPED_DATA_LOW
         g.regs[PGRAPH + 0x108] = 1;                        // NSOURCE: notification
         g.pgraph_intr |= 1u << 20;                         // INTR_ERROR
-        if (det_pipe()) g_det_irq = true;                  // (raised by the next drain)
-        else update_irq();
+        update_irq();
         auto acked = [] { return !(g.pgraph_intr & (1u << 20)) && g.fifo_access; };
         if (det::g_on && !acked()) {  // (deterministic mode: parked until the ISR answers and a drain lets it go on)
             g_det_trap_parked = true;
@@ -502,6 +576,7 @@ void run_pusher(u32 base) {
         }
         // Publish progress unless the guest moved DMA_GET meanwhile (checked above next time).
         if (g.dma_get.compare_exchange_strong(published, get)) published = get;
+        if (get == g_watch_val.load(std::memory_order_acquire) && det_pipe()) det_passed(get);
     }
     // The guard only bounds one pass (the rest is processed next time); hitting it on a
     // big batch is normal, so it's reported only when tracing.
@@ -710,8 +785,9 @@ void vblank_tick() {
 std::atomic<u64> g_drain_n{0}, g_drain_wait_ns{0};  // (the netplay report)
 // VC3_DET_TRACE_DRAIN (testing): drains and waits by cause (register offset, or 1 vblank, 2 timer, 3 idle, 4 post).
 u32 g_drain_cause = 0;
+u64 g_wait_kind[5] = {};  // (under g.m) waits at vblanks, idle, GET reads, other register reads, the rest (ns)
 std::map<u32, std::pair<u64, u64>> g_drain_causes;
-bool det_drain() {  // true: it showed the guest something new (pipelined: writes or an interrupt)
+bool det_drain_old() {  // (unpipelined) true: it showed the guest something new
     std::unique_lock lk(g.m);
     auto stalled = [] {  // (waiting on the guest: the vblank handler's flip, or the ISR's answer to a trap)
         return (g_det_flip_parked && g.flip_read == g.flip_write) || (g_det_trap_parked && ((g.pgraph_intr & (1u << 20)) || !g.fifo_access));
@@ -729,6 +805,9 @@ bool det_drain() {  // true: it showed the guest something new (pipelined: write
         const u64 w = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         g_drain_wait_ns += w;
         if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) g_drain_causes[g_drain_cause].second += w;
+        // (the 10 s report: waits by kind)
+        const u32 c = g_drain_cause;
+        g_wait_kind[c == 1 ? 0 : c == 3 ? 1 : c == 0x800044 ? 2 : c == 2 ? 4 : (c & 0x1000000) ? 4 : 3] += w;
     }
     if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) ++g_drain_causes[g_drain_cause].first;
     g_drain_cause = 0;
@@ -746,8 +825,104 @@ bool det_drain() {  // true: it showed the guest something new (pipelined: write
     if (g_det_irq) g_det_irq = false, update_irq();
     return true;
 }
+// (pipelined) Drain to PUT write T (clamped to what the guest sees already .. the latest): true if it showed the
+// guest something new.
+bool det_drain_to(u64 target) {
+    std::unique_lock lk(g.m);
+    const u64 T = std::clamp(target, g_vis_idx, g_put_idx);
+    auto stalled = [] {
+        return (g_det_flip_parked && g.flip_read == g.flip_write) ||
+               (g_det_trap_parked && (!g_trap_shown || (g.pgraph_intr & (1u << 20)) || !g.fifo_access));
+    };
+    auto reached = [&] { return g_done_idx.load(std::memory_order_acquire) >= T; };
+    ++g_drain_n;
+    if (!reached() && !stalled()) {
+        const auto t0 = Clock::now();
+        while (!g_drain_cv.wait_for(lk, std::chrono::seconds(2), [&] { return reached() || stalled(); }))
+            std::fprintf(stderr, "[det] GPU drain waiting: get %08x put %08x done %llu of %llu (target %llu) parked %d/%d\n", g.dma_get.load(),
+                         g.dma_put.load(), (unsigned long long)g_done_idx.load(), (unsigned long long)g_put_idx, (unsigned long long)T,
+                         int(g_det_flip_parked), int(g_det_trap_parked));
+        const u64 w = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
+        g_drain_wait_ns += w;
+        if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) g_drain_causes[g_drain_cause].second += w;
+        const u32 c = g_drain_cause;
+        g_wait_kind[c == 1 ? 0 : c == 3 ? 1 : (c == USER + 0x44 || c == PFIFO + 0x1244) ? 2 : c == 5 ? 4 : (c & 0x1000000) ? 4 : 3] += w;
+    }
+    if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) ++g_drain_causes[g_drain_cause].first;
+    g_drain_cause = 0;
+    // Where the guest's view stops: at T, or (stopped short, parked) where the GPU waits -- everything so far.
+    const bool at_stall = !reached();
+    const u64 upto = at_stall ? ~0ull : T;
+    bool shown = false;
+    while (!g_det_writes.empty() && g_det_writes.front().idx <= upto) {
+        const DetWrite& w = g_det_writes.front();
+        if (w.report) {
+            wr<u64>(w.addr, u64(det::now_ns()));
+            wr<u32>(w.addr + 8, w.value);
+            wr<u32>(w.addr + 12, 0);
+        } else {
+            wr<u32>(w.addr, w.value);
+        }
+        g_det_writes.pop_front();
+        shown = true;
+    }
+    if (g_trap_pending && !g_trap_shown && g_trap_idx <= upto) {
+        g_trap_shown = true;
+        g.regs[PGRAPH + 0x704] = g_trap_regs[0];  // TRAPPED_ADDR
+        g.regs[PGRAPH + 0x708] = g_trap_regs[1];  // TRAPPED_DATA_LOW
+        g.regs[PGRAPH + 0x108] = 1;               // NSOURCE: notification
+        g.pgraph_intr |= 1u << 20;  // INTR_ERROR
+        update_irq();
+        g.cv.notify_all();
+        shown = true;
+    }
+    if (at_stall) {
+        g_vis_idx = std::max(g_vis_idx, g_done_idx.load());
+        g_vis_get = g.dma_get.load();  // (parked: a fixed point)
+    } else if (T > g_vis_idx) {
+        for (const PutRec& r : g_puts)
+            if (r.idx == T) { g_vis_get = r.val; break; }
+        g_vis_idx = T;
+        shown = true;
+    }
+    while (!g_puts.empty() && g_puts.front().idx <= g_vis_idx) g_puts.pop_front();
+    return shown;
+}
+// (pipelined) The PUT write the lag reaches now: the last one written at least the lag ago.
+u64 det_lag_target() {
+    std::lock_guard lk(g.m);
+    const s64 before = det::now_ns() - det_lag_ns();
+    u64 t = g_vis_idx;
+    for (const PutRec& r : g_puts) {
+        if (r.t > before) break;
+        t = r.idx;
+    }
+    return t;
+}
+bool det_drain() { return det_pipe() ? det_drain_to(~0ull) : det_drain_old(); }  // (all of it)
+bool det_drain_lagged() { return det_pipe() ? det_drain_to(det_lag_target()) : det_drain_old(); }
+// (pipelined) A GET read: lagged, or -- polled again without new commands -- one PUT write further.
+void det_drain_get() {
+    u64 target;
+    {
+        std::lock_guard lk(g.m);
+        const bool polling = g_put_idx == g_get_seen_put && g_vis_idx == g_get_seen_vis;
+        target = polling ? g_vis_idx + 1 : ~0ull;
+    }
+    det_drain_to(target == ~0ull ? det_lag_target() : target);
+    std::lock_guard lk(g.m);
+    g_get_seen_put = g_put_idx;
+    g_get_seen_vis = g_vis_idx;
+}
 void det_drain_hook() { det_drain(); }
-bool det_idle_hook() { g_drain_cause = 3; return det_drain(); }
+bool det_idle_hook() {  // (nothing to run: what the lag shows; later commands show at their own lag events)
+    g_drain_cause = 3;
+    return det_drain_lagged();
+}
+void det_lag_event() {
+    g_drain_cause = 5;
+    det_drain_lagged();
+}
 void det_drain_timer(s64 at, s64 every) {
     det::schedule(at, [at, every] {
         g_drain_cause = 2;
@@ -796,14 +971,20 @@ void det_vblank_time(s64 v) {
 void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
     det::schedule(s64(n * 1'000'000'000ull / 60), [n] {
         g_drain_cause = 1;
-        det_drain();
+        det_drain_lagged();
         if (n % 600 == 0) {  // (every 10 s of game time: how much the guest waited for the GPU thread)
             int64_t slept = 0, behind = 0;
             det::take_timing(slept, behind);
             std::fprintf(stderr, "[det] last 10 s: %llu GPU drains, the game waited %.0f ms for the GPU thread%s; vblanks on time %u, "
-                         "late 1-5 ms %u, 5-10 ms %u, more %u; fell behind the clock by %.0f ms\n",
+                         "late 1-5 ms %u, 5-10 ms %u, more %u; fell behind the clock by %.0f ms; waits: vblank %.0f, idle %.0f, GET %.0f, "
+                         "registers %.0f, lag events and writes %.0f ms\n",
                          (unsigned long long)g_drain_n.exchange(0), double(g_drain_wait_ns.exchange(0)) / 1e6, det_pipe() ? "" : " (not pipelined)",
-                         g_det_late[0], g_det_late[1], g_det_late[2], g_det_late[3], double(behind) / 1e6);
+                         g_det_late[0], g_det_late[1], g_det_late[2], g_det_late[3], double(behind) / 1e6, double(g_wait_kind[0]) / 1e6,
+                         double(g_wait_kind[1]) / 1e6, double(g_wait_kind[2]) / 1e6, double(g_wait_kind[3]) / 1e6, double(g_wait_kind[4]) / 1e6);
+            {
+                std::lock_guard lk(g.m);
+                for (u64& x : g_wait_kind) x = 0;
+            }
             for (unsigned& x : g_det_late) x = 0;
             if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) {
                 std::lock_guard lk(g.m);
@@ -920,7 +1101,20 @@ u32 scanline() {
 bool gpu_side(u32 r) { return (r >= PFIFO && r < PFIFO + 0x2000) || (r >= PGRAPH && r < PGRAPH + 0x2000) || r >= USER; }
 
 u32 reg_read(void*, u32 addr, unsigned size) {
-    if (det_pipe() && gpu_side((addr - kBase) & ~3u)) g_drain_cause = (addr - kBase) & ~3u, det_drain();  // (the GPU at a fixed point)
+    if (det_pipe() && gpu_side((addr - kBase) & ~3u)) {  // (the GPU at a fixed point)
+        const u32 r = (addr - kBase) & ~3u;
+        g_drain_cause = r;
+        if (r == USER + 0x44 || r == PFIFO + 0x1244) {
+            det_drain_get();
+            std::lock_guard lk(g.m);
+            return g_vis_get;
+        }
+        if (r == PGRAPH + 0x100 || r == PGRAPH + 0x108 || r == PGRAPH + 0x704 || r == PGRAPH + 0x708 || r == PGRAPH + 0x71C ||
+            r == PGRAPH + 0x720)
+            det_drain_lagged();  // (the ISR's registers)
+        else
+            det_drain();
+    }
     std::lock_guard lk(g.m);
     const u32 off = addr - kBase;
     const u32 r = off & ~3u;
@@ -977,7 +1171,10 @@ void reg_write(void* p, u32 addr, u32 v, unsigned size) {
     // (Pipelined: any register but PUT -- the GPU stopped at a fixed point first. PUT: it runs on by itself.)
     if (det_pipe()) {
         const u32 r = (addr - kBase) & ~3u;
-        if (r != PFIFO + 0x1240 && r != USER + 0x40 && gpu_side(r)) g_drain_cause = 0x1000000 | r, det_drain();
+        // (Not for PUT, the interrupt acknowledge, the FIFO access and the flip increment: they only let the GPU on.)
+        if (r != PFIFO + 0x1240 && r != USER + 0x40 && r != PGRAPH + 0x100 && r != PGRAPH + 0x720 && r != PGRAPH + 0x71C && gpu_side(r))
+            g_drain_cause = 0x1000000 | r, det_drain();
+        if (r == PMC + 0x200) g_drain_cause = 0x1000000 | r, det_drain();  // (may reset GET)
     }
     reg_write_locked(p, addr, v, size);
     if (det::g_on) {
@@ -1004,10 +1201,15 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
         case PMC + 0x100: g.pmc_intr &= ~v; update_irq(); break;
         case PMC + 0x140: g.pmc_intr_en = v; update_irq(); break;
         case PMC + 0x200:  // ENABLE: resetting PFIFO/PGRAPH clears the get pointer
-            if (v & 0x1100) g.dma_get = 0;
+            if (v & 0x1100) {
+                g.dma_get = 0;
+                if (det_pipe()) det_get_reset_locked();
+            }
             break;
-        case PFIFO + 0x1240: g.dma_put = v; g.cv.notify_all(); if (det::g_on) g_det_put = true; break;
-        case PFIFO + 0x1244: g.dma_get = v; break;
+        case PFIFO + 0x1240:
+            if (det_pipe()) det_put_locked(v);
+            g.dma_put = v; g.cv.notify_all(); if (det::g_on) g_det_put = true; break;
+        case PFIFO + 0x1244: g.dma_get = v; if (det_pipe()) det_get_reset_locked(); break;
         case PGRAPH + 0x100: g.pgraph_intr &= ~v; update_irq(); g.cv.notify_all(); break;
         case PGRAPH + 0x140: g.pgraph_intr_en = v; update_irq(); break;
         case PGRAPH + 0x720: g.fifo_access = v & 1; g.cv.notify_all(); break;
@@ -1025,8 +1227,10 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
         case PCRTC + 0x140: g.pcrtc_intr_en = v; update_irq(); break;
         case PCRTC + 0x800: g.pcrtc_start = v; pgraph::glb::note_scanout(v); break;
         case PFB + 0x410: g.regs[r] = v & ~0x10000u; break;  // WBC: write-back cache flush completes at once
-        case USER + 0x40: g.dma_put = v; g.cv.notify_all(); break;
-        case USER + 0x44: g.dma_get = v; break;
+        case USER + 0x40:
+            if (det_pipe()) det_put_locked(v);
+            g.dma_put = v; g.cv.notify_all(); break;
+        case USER + 0x44: g.dma_get = v; if (det_pipe()) det_get_reset_locked(); break;
         default: break;
     }
 }
@@ -1073,7 +1277,7 @@ void init_hardware() {
         if (det_pipe()) {
             det::set_idle_hook(det_idle_hook);
             const char* us = std::getenv("VC3_DET_DRAIN_US");
-            if (const s64 every = s64(us ? std::atoll(us) : 4000) * 1000; every > 0) det_drain_timer(every, every);
+            if (const s64 every = s64(us ? std::atoll(us) : 0) * 1000; every > 0) det_drain_timer(every, every);
         } else {
             det::set_post_hook(det_drain_hook);
         }

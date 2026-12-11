@@ -12,6 +12,7 @@ namespace vc3::pause_menu {
 bool handle_event(SDL_Window* win, const SDL_Event& e);
 // Once per window-loop pass: lays out and draws the menu while paused.
 void frame(SDL_Window* win);
+void netplay_tick();  // (each window-loop pass) netplay: the menu follows the other player's
 // The menu to draw over the game (nullptr when not shown): triangles in window pixels, drawn by the renderer on the GPU.
 std::shared_ptr<const vc3::gpu::dev::UiDraw> ui();
 // "Exit to desktop" was chosen.

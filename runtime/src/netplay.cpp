@@ -924,6 +924,10 @@ int sync_paused_by() {
     std::lock_guard lk(g_sy_mu);
     return g_paused_by;
 }
+bool peer_pause_wanted() {
+    std::lock_guard lk(g_sy_mu);
+    return g_peer_pause_want;
+}
 
 void sync_frame(uint64_t frame64, io::PadFrame* pads) {
     const uint32_t n = uint32_t(frame64);

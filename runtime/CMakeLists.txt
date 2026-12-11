@@ -114,6 +114,9 @@ target_include_directories(vc3 PRIVATE src)
 target_link_libraries(vc3 PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,vc3_runtime>)
 target_compile_options(vc3 PRIVATE -Wall -Wextra)
 if(WIN32)
+  # The program's icon (tools/windows/vc3.rc).
+  enable_language(RC)
+  target_sources(vc3 PRIVATE ${PROJECT_SOURCE_DIR}/tools/windows/vc3.rc)
   # A windowed program (no console; output goes to vc3.log), a 64 MiB stack for every thread
   # (the recompiled code nests deeply; Windows' default is 1 MiB), and the MinGW runtime linked
   # in, so the .exe needs only SDL3.dll and the system's Vulkan loader.

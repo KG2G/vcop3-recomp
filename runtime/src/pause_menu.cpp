@@ -1,4 +1,5 @@
 #include "pause_menu.h"
+#include "netplay.h"
 #include "gpu/crosshair_image.h"
 
 #include <algorithm>
@@ -207,6 +208,17 @@ ImGuiKey pad_key(Uint8 b) {
 }
 
 }  // namespace
+
+// Netplay: the pause menu is open on both PCs together -- one player opening it opens it for the other, one
+// resuming closes it for both (the games stay frozen while either has it open).
+void netplay_tick() {
+    if (!netplay::in_game()) return;
+    static bool peer_was = false;
+    const bool peer = netplay::peer_pause_wanted();
+    if (peer && !peer_was && !pause::menu_open()) open();
+    else if (!peer && peer_was && pause::menu_open()) close();
+    peer_was = peer;
+}
 
 void set_saving(bool on) { g_saving = on; }
 void test_open(bool want, bool options) {

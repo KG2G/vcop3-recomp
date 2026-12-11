@@ -446,6 +446,7 @@ int main(int argc, char** argv) {
         io::input::update_triggers(pause::active());  // (DualSense: free triggers in the pause menu)
         if (!pause::active()) io::input::update();  // (paused: the game gets no input)
         lap("input update");
+        pause_menu::netplay_tick();
         pause_menu::frame(win);
         lap("pause menu");
         if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"
