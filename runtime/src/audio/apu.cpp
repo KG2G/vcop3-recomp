@@ -1074,7 +1074,21 @@ void det_chunk(uint64_t n) {
         }
         aci::tick(kFrame * kFramesPerChunk);
         // (the sound device's queue: drop a chunk rather than let latency build up)
-        if (!g_stream || SDL_GetAudioStreamQueued(g_stream) < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
+        const int queued = g_stream ? SDL_GetAudioStreamQueued(g_stream) : 0;
+        // A cushion: the virtual clock keeps step with the real one only to a few ms, and makes sound in chunks -- with
+        // nothing queued ahead each small jitter would click. Once at the start and after the queue ran dry (the game
+        // fell behind the clock, a pause): 40 ms of silence first, which then stays ahead.
+        static unsigned dry = 0;  // (the 10 s report)
+        if (g_stream && queued == 0) {
+            ++dry;
+            static const std::vector<uint8_t> cushion(48000 * 4 * 40 / 1000, 0);
+            SDL_PutAudioStreamData(g_stream, cushion.data(), int(cushion.size()));
+        }
+        if (!g_stream || queued < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
+        if (n % (48000 * 10 / 256) == 0 && dry) {  // (every 10 s of game time)
+            std::fprintf(stderr, "[apu] sound ran dry %u times in the last 10 s\n", dry);
+            dry = 0;
+        }
         det_chunk(n + 1);
     });
 }

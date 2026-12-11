@@ -44,6 +44,10 @@ static constexpr sock_t kNoSock = -1;
 static void close_sock(sock_t s) { ::close(s); }
 #endif
 
+namespace vc3::gpu {
+int det_gpu_load();
+void det_cost_adapt(int dir, uint32_t frame);
+}
 namespace vc3::netplay {
 namespace {
 
@@ -957,7 +961,9 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
     const uint32_t n = uint32_t(frame64);
     wait_stats(n);
     const int me = g_my_player, other = me ^ 1;
-    const io::PadFrame local = pads[me], neutral{};
+    io::PadFrame local = pads[me];
+    const io::PadFrame neutral{};
+    if (const int load = gpu::det_gpu_load(); load) local.flags |= load > 0 ? io::kPadFlagGpuSlow : io::kPadFlagGpuFast;
     std::unique_lock lk(g_sy_mu);
     if (!g_end_msg.empty() || g_freeze) park(lk);  // (the session is over: the game stops here, the program closes)
     auto wait_for = [&](auto ready) {
@@ -1057,6 +1063,14 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
             g_paused_by = -1;
             if (!ok) { pads[0] = pads[1] = neutral; return; }
             std::fprintf(stderr, "[netplay] frame %u: resumed\n", n);
+        }
+        // The modelled GPU (gpu/nv2a.cpp: when the game sees its commands done): slower when either PC's game waited
+        // for its GPU thread (it then slows down, sound and all), a little faster when both kept up -- at fixed frames,
+        // from both players' controls: the same on both PCs.
+        if (n % 60 == 0) {
+            const uint8_t f0 = pads[0].flags, f1 = pads[1].flags;
+            const int dir = ((f0 | f1) & io::kPadFlagGpuSlow) ? 1 : ((f0 & f1) & io::kPadFlagGpuFast) ? -1 : 0;
+            gpu::det_cost_adapt(dir, n);
         }
         pads[0].flags = pads[1].flags = 0;
     }

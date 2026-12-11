@@ -352,8 +352,16 @@ bool g_det_irq = false;              // (under g.m) an interrupt the GPU raised,
 struct PutRec {
     u64 idx;
     u32 val;
-    s64 t;  // virtual time of the write
+    s64 t;  // virtual time the guest sees these commands done (det_put_locked)
 };
+s64 g_model_free = 0;  // (under g.m, cost model) virtual time the modelled GPU finishes the commands so far
+// The modelled GPU's speed: virtual ns per KB of commands (0: a fixed lag instead). Changed only at fixed frames
+// (det_cost_adapt, from netplay's synced controls), so it is the same on both PCs at every PUT.
+s64 g_cost_ns_kb = [] {
+    const char* e = std::getenv("VC3_DET_COST_NS_KB");
+    return e ? s64(std::atoll(e)) : s64(16000);
+}();
+u64 g_adapt_wait_ns = 0;  // (guest) time waited for the GPU thread, for det_gpu_load
 std::deque<PutRec> g_puts;              // (under g.m) PUT writes past the one the guest sees as done
 u64 g_put_idx = 0;                      // (under g.m) the latest PUT write's number
 u64 g_vis_idx = 0;                      // (under g.m) the guest sees the GPU done up to this one...
@@ -397,11 +405,24 @@ void det_lag_event();
 // (guest, under g.m) a PUT write: numbered before the GPU can see it.
 void det_put_locked(u32 v) {
     if (!g_puts.empty() ? g_puts.back().val == v : g.dma_put.load() == v) return;  // (no new commands)
+    const u32 prev = !g_puts.empty() ? g_puts.back().val : g.dma_put.load();
     const u64 idx = ++g_put_idx;
-    g_puts.push_back({idx, v, det::now_ns()});
-    tf("guest put", idx, g_done_idx.load());
-    // These commands show at the latest the lag from now (a guest with nothing to run moves on to that point).
-    det::schedule(det::now_ns() + det_lag_ns(), [] { det_lag_event(); });
+    const s64 now = det::now_ns();
+    // When the guest sees these commands done. Fixed lag: the lag from now. Cost model (VC3_DET_COST_NS_KB): a
+    // modelled GPU working through them at a fixed speed per byte (from the commands alone: the same on every PC)
+    // -- light frames show soon, heavy ones late, as on a slow real GPU (the game then skips a picture and keeps
+    // its pace, as in single play, instead of the whole game waiting for this PC's GPU thread).
+    s64 due = now + det_lag_ns();
+    if (const s64 ns_kb = g_cost_ns_kb; ns_kb > 0) {
+        static const s64 min_ns = std::getenv("VC3_DET_COST_MIN_US") ? std::atoll(std::getenv("VC3_DET_COST_MIN_US")) * 1000 : 2'000'000;
+        const u64 bytes = v > prev ? v - prev : 64 * 1024;  // (a wrap or jump: a typical batch)
+        const s64 start = std::max(g_model_free, now);
+        g_model_free = start + s64(bytes * u64(ns_kb) / 1024);
+        due = std::max(g_model_free, now + min_ns);
+    }
+    g_puts.push_back({idx, v, due});
+    tf("guest put", idx, u64(due - now) / 1000);
+    det::schedule(due, [] { det_lag_event(); });
     if (g_watch_val.load(std::memory_order_relaxed) == ~0u) g_watch_idx = idx, g_watch_val.store(v, std::memory_order_release);
 }
 // (guest, under g.m, the GPU stopped) GET set by the guest: all done, from there.
@@ -895,6 +916,8 @@ bool det_drain_to(u64 target) {
                          int(g_det_flip_parked), int(g_det_trap_parked));
         const u64 w = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         g_drain_wait_ns += w;
+        // (the modelled GPU's speed: only the waits it decides -- vblank, idle, the per-write events; not register reads)
+        if (g_drain_cause == 1 || g_drain_cause == 3 || g_drain_cause == 5) g_adapt_wait_ns += w;
         if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) g_drain_causes[g_drain_cause].second += w;
         const u32 c = g_drain_cause;
         g_wait_kind[c == 1 ? 0 : c == 3 ? 1 : (c == USER + 0x44 || c == PFIFO + 0x1244) ? 2 : c == 5 ? 4 : (c & 0x1000000) ? 4 : 3] += w;
@@ -947,10 +970,10 @@ bool det_drain_to(u64 target) {
 // (pipelined) The PUT write the lag reaches now: the last one written at least the lag ago.
 u64 det_lag_target() {
     std::lock_guard lk(g.m);
-    const s64 before = det::now_ns() - det_lag_ns();
+    const s64 now = det::now_ns();
     u64 t = g_vis_idx;
     for (const PutRec& r : g_puts) {
-        if (r.t > before) break;
+        if (r.t > now) break;
         t = r.idx;
     }
     return t;
@@ -1328,6 +1351,29 @@ void read_picture(std::vector<u8>& rgba) {
 
 }  // namespace
 namespace pgraph::glb { u64 gpu_guest_flips() { return g.flips.load(std::memory_order_relaxed); } }
+// (netplay, each frame) How much this PC's game waited for its GPU thread over the last second: 1 a lot (the
+// modelled GPU should be slower), -1 hardly (it may be faster), 0 in between.
+int det_gpu_load() {
+    static int frames = 0, state = 0;
+    if (++frames < 60) return state;
+    const u64 w = g_adapt_wait_ns;
+    g_adapt_wait_ns = 0;
+    frames = 0;
+    state = w > 40'000'000 ? 1 : w < 12'000'000 ? -1 : 0;  // (register reads alone: ~8 ms)
+    return state;
+}
+// (netplay, at fixed frames, the same on both PCs) slower / faster modelled GPU.
+void det_cost_adapt(int dir, u32 frame) {
+    if (!dir || g_cost_ns_kb <= 0) return;
+    const s64 k = std::clamp<s64>(g_cost_ns_kb + (dir > 0 ? 2000 : -1000), 12000, 60000);
+    if (k == g_cost_ns_kb) return;
+    g_cost_ns_kb = k;
+    static u32 last_log = 0;
+    if (frame - last_log >= 600 || dir > 0) {
+        last_log = frame;
+        std::fprintf(stderr, "[det] frame %u: modelled GPU %lld ns/KB (%s)\n", frame, (long long)k, dir > 0 ? "a PC waited for its GPU" : "both kept up");
+    }
+}
 
 
 void init_hardware() {

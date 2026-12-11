@@ -21,7 +21,11 @@ struct PadFrame {
     uint8_t bits = 0;                 // kPad* below
     uint8_t flags = 0;                // kPadFlag* (netplay, not game input)
 };
-enum : uint8_t { kPadFlagPause = 1 };  // this player has the pause menu open (both games freeze)
+enum : uint8_t {
+    kPadFlagPause = 1,    // this player has the pause menu open (both games freeze)
+    kPadFlagGpuSlow = 2,  // this PC's game waited for its GPU thread lately (the modelled GPU: slower, netplay.cpp)
+    kPadFlagGpuFast = 4,  // ... hardly at all (the modelled GPU may get faster)
+};
 enum : uint8_t { kPadTrigger = 1, kPadPedal = 2, kPadChange = 4, kPadStart = 8, kPadCoin = 16, kPadOffscreen = 32, kPadTest = 64, kPadService = 128 };
 
 struct CabinetState {
