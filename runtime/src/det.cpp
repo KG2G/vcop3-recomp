@@ -35,6 +35,7 @@ uint64_t g_next_id = 1;
 bool (*g_deliver)() = nullptr;
 bool (*g_gate)() = nullptr;
 void (*g_post)() = nullptr;
+bool (*g_idle)() = nullptr;
 thread_local bool t_in_service = false;
 
 const auto g_wall0 = std::chrono::steady_clock::now();
@@ -96,6 +97,7 @@ bool in_service() { return t_in_service; }
 void set_deliver_hook(bool (*hook)()) { g_deliver = hook; }
 void set_gate(bool (*ready)()) { g_gate = ready; }
 void set_post_hook(void (*hook)()) { g_post = hook; }
+void set_idle_hook(bool (*hook)()) { g_idle = hook; }
 
 void service(bool deliver) {
     if (t_in_service) return;
@@ -130,6 +132,10 @@ void service(bool deliver) {
 }
 
 void idle_step() {
+    if (g_idle && g_idle()) {  // (the GPU's work shown: a thread may run now, without jumping ahead)
+        service(true);
+        return;
+    }
     const int64_t at = next_event();
     if (at == INT64_MAX) {  // nothing will ever happen: a deadlock (or every thread exited)
         platform::sleep_for(std::chrono::milliseconds(10));

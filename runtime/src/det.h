@@ -46,6 +46,9 @@ int64_t take_post_ns();  // timing report: wall time in GPU drains after each cl
 void set_deliver_hook(bool (*hook)());
 // Runs after every service (the GPU catches up there).
 void set_post_hook(void (*hook)());
+// Called when no guest thread can run, before virtual time jumps to the next event: true if it may have woken one
+// (then the event isn't jumped to yet).
+void set_idle_hook(bool (*hook)());
 // While set, events are being run (no nested service, no thread switches).
 bool in_service();
 // Freeze the virtual clock (netplay: waiting for the other player's input). While frozen,

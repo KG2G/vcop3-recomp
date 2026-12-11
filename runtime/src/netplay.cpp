@@ -579,7 +579,9 @@ void disconnect() {
     }
     stop_thread();
     std::lock_guard lk(g_mu);
-    const std::string keep = g_st.message;
+    std::string keep = g_st.message;
+    if (g_st.state == State::Connected || g_st.state == State::Hosting) keep = g_st.is_host ? "You closed the lobby." : "You left the lobby.";
+    else if (g_st.state == State::Joining) keep = "You stopped joining.";
     g_st = Status{};
     g_st.message = keep;
 }
