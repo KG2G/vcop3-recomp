@@ -288,6 +288,7 @@ std::vector<std::string> args() { return g_args; }
 void relaunch(bool test_mode, bool launcher) {
     if (test_mode) set_env("VC3_TEST_MODE", "1");
     else unset_env("VC3_TEST_MODE");
+    set_env("VC3_LOG_CONTINUE", "1");  // (the next run appends to this log: log::start)
     std::vector<std::string> args;
     for (size_t i = 0; i < g_args.size(); ++i)
         if (!i || (g_args[i] != "--launcher" && g_args[i] != "--no-launcher")) args.push_back(g_args[i]);

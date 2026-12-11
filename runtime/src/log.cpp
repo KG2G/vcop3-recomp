@@ -183,17 +183,28 @@ void start(const std::string& dir) {
     std::error_code ec;
     const fs::path log = fs::path(dir) / "vc3.log";
     g_folder = fs::absolute(dir, ec).string();
-    const bool kept = keep_if_failed(log, fs::path(dir) / "vc3.crash.log");
-    fs::rename(log, fs::path(dir) / "vc3.prev.log", ec);
+    // A restart of the program by itself (launcher <-> game, Exit to launcher, a netplay session ending): the same
+    // log goes on. Rotated each time, a netplay game's log was gone two restarts later (back to the lobby, the next
+    // game), before anyone could copy it.
+    const char* cont = std::getenv("VC3_LOG_CONTINUE");
+    const bool append = cont && *cont == '1' && fs::exists(log, ec);
+#ifdef _WIN32
+    _putenv_s("VC3_LOG_CONTINUE", "");
+#else
+    unsetenv("VC3_LOG_CONTINUE");
+#endif
+    const bool kept = !append && keep_if_failed(log, fs::path(dir) / "vc3.crash.log");
+    if (!append) fs::rename(log, fs::path(dir) / "vc3.prev.log", ec);
 #ifdef _WIN32
     // Windows: a GUI program without a console; both streams append to the file.
     // (wide-character opens: the narrow ones fail for folder names with non-ASCII characters)
-    if (std::FILE* t = _wfopen(log.c_str(), L"w")) std::fclose(t);
+    if (!append)
+        if (std::FILE* t = _wfopen(log.c_str(), L"w")) std::fclose(t);
     if (_wfreopen(log.c_str(), L"a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
     if (FILE* o = _wfreopen(log.c_str(), L"a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
     SetUnhandledExceptionFilter(on_exception);
 #else
-    const int file = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+    const int file = open(log.c_str(), O_WRONLY | O_CREAT | (append ? 0 : O_TRUNC) | O_APPEND, 0644);
     if (file >= 0) {
         g_err = Sink{dup(STDERR_FILENO), file};
         g_out = Sink{dup(STDOUT_FILENO), file};
@@ -212,6 +223,7 @@ void start(const std::string& dir) {
 #endif
     for (int sig : {SIGABRT, SIGFPE, SIGILL}) std::signal(sig, on_signal);
     if (kept) std::fprintf(stderr, "[log] the previous run didn't close normally: its log is kept as vc3.crash.log\n");
+    if (append) std::fprintf(stderr, "\n[log] ---- the program restarted itself; this log goes on ----\n");
 }
 
 void move_to(const std::string& dir) {
