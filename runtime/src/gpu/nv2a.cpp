@@ -207,7 +207,9 @@ void note_frame_light() {
     worst = std::max(worst, ms);
     over20 += ms > 20.0;
     over33 += ms > 33.0;
-    if (now - report > std::chrono::seconds(60)) {
+    // VC3_PERF_SECONDS=N (testing): the report every N s instead of every minute.
+    static const int every_s = std::getenv("VC3_PERF_SECONDS") ? std::max(1, std::atoi(std::getenv("VC3_PERF_SECONDS"))) : 60;
+    if (now - report > std::chrono::seconds(every_s)) {
         static unsigned long long last_polls = 0;
         const unsigned long long polls = io::poll_count();
         const double secs = std::chrono::duration<double>(now - report).count();
@@ -326,7 +328,7 @@ struct DetWrite {
 std::deque<DetWrite> g_det_writes;  // (under g.m)
 bool g_det_irq = false;              // (under g.m) an interrupt the GPU raised, for the next drain (unpipelined)
 // Lagged drains (pipelined). A drain needn't wait for ALL the commands the guest has given: the guest's PUT writes
-// are numbered, and most drains wait only for those written VC3_DET_LAG_US (default 8000) of virtual time earlier
+// are numbered, and most drains wait only for those written VC3_DET_LAG_US (default 12000; 16000 made the game drop frames at the start of mission 1 -- it waits for the GPU within a frame) of virtual time earlier
 // -- the GPU may trail the game as on the real machine, instead of catching up at every look. What the guest sees
 // (GET, the GPU's memory writes, the software-method interrupt) is the GPU's state at the end of that numbered
 // write's commands -- or where it stopped before it (a FLIP_STALL or a software method waiting for the guest):
@@ -348,11 +350,20 @@ u64 g_watch_idx = 0;                    // (under g.m)
 bool g_trap_pending = false, g_trap_shown = false;  // (under g.m) a software method reached / shown to the guest
 u64 g_trap_idx = 0;
 u32 g_trap_regs[2] = {};  // (under g.m) its TRAPPED_ADDR / DATA, for the guest when shown
+struct DetMark {
+    u32 addr, bytes;
+    u64 idx;
+};
+std::deque<DetMark> g_det_marks;          // (under g.m) render-target marks, shown with their commands
+void det_mark_hook(u32 addr, u32 bytes) {  // (GPU thread)
+    std::lock_guard lk(g.m);
+    g_det_marks.push_back({addr, bytes, g_done_idx.load() + 1});
+}
 u64 g_get_seen_put = ~0ull, g_get_seen_vis = ~0ull;  // (guest) the last GET read: polling without new commands?
 s64 det_lag_ns() {
     static const s64 ns = [] {
         const char* e = std::getenv("VC3_DET_LAG_US");
-        return s64(e ? std::max(0.0, std::atof(e)) : 8000.0) * 1000;
+        return s64(e ? std::max(0.0, std::atof(e)) : 12000.0) * 1000;
     }();
     return ns;
 }
@@ -876,6 +887,10 @@ bool det_drain_to(u64 target) {
         g.cv.notify_all();
         shown = true;
     }
+    while (!g_det_marks.empty() && g_det_marks.front().idx <= upto) {
+        det::mark_gpu_now(g_det_marks.front().addr, g_det_marks.front().bytes);
+        g_det_marks.pop_front();
+    }
     if (at_stall) {
         g_vis_idx = std::max(g_vis_idx, g_done_idx.load());
         g_vis_get = g.dma_get.load();  // (parked: a fixed point)
@@ -1263,6 +1278,7 @@ void read_picture(std::vector<u8>& rgba) {
 }  // namespace
 namespace pgraph::glb { u64 gpu_guest_flips() { return g.flips.load(std::memory_order_relaxed); } }
 
+
 void init_hardware() {
     if (!mem::map_ram_alias(kBase + PRAMIN, kRaminRamOffset, kRaminSize))
         std::fprintf(stderr, "[nv2a] failed to map PRAMIN\n");
@@ -1276,6 +1292,7 @@ void init_hardware() {
         det_vblank(1);
         if (det_pipe()) {
             det::set_idle_hook(det_idle_hook);
+            det::set_mark_hook(det_mark_hook);
             const char* us = std::getenv("VC3_DET_DRAIN_US");
             if (const s64 every = s64(us ? std::atoll(us) : 0) * 1000; every > 0) det_drain_timer(every, every);
         } else {

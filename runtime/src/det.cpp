@@ -181,7 +181,13 @@ void tick(Cpu& c) {
 namespace {
 std::atomic<uint8_t> g_gpu_pages[mem::kRamSize >> 12];
 }
+namespace { void (*g_mark_hook)(uint32_t, uint32_t) = nullptr; }
+void set_mark_hook(void (*hook)(uint32_t addr, uint32_t bytes)) { g_mark_hook = hook; }
 void mark_gpu(uint32_t addr, uint32_t bytes) {
+    if (g_mark_hook) return g_mark_hook(addr, bytes);
+    mark_gpu_now(addr, bytes);
+}
+void mark_gpu_now(uint32_t addr, uint32_t bytes) {
     if (!bytes) return;
     addr &= mem::kRamSize - 1;
     const uint32_t last = std::min<uint64_t>(uint64_t(addr) + bytes - 1, mem::kRamSize - 1) >> 12;

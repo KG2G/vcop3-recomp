@@ -53,6 +53,10 @@ void set_post_hook(void (*hook)());
 std::chrono::steady_clock::time_point wall_time(int64_t virtual_ns);
 void shift_wall(int64_t ns);
 void hold_back(int64_t ns);  // the same, counted as falling behind (the timing report)
+// Render-target memory (out of the netplay fingerprint): mark_gpu goes through the hook when one is set (pipelined
+// GPU: marked when the guest's view reaches the commands that drew there), mark_gpu_now marks at once.
+void set_mark_hook(void (*hook)(uint32_t addr, uint32_t bytes));
+void mark_gpu_now(uint32_t addr, uint32_t bytes);
 void set_idle_hook(bool (*hook)());
 // While set, events are being run (no nested service, no thread switches).
 bool in_service();

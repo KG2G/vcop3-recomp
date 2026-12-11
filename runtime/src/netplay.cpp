@@ -816,6 +816,22 @@ void check_fingerprints() {  // (g_sy_mu held)
 
 // Each frame, one 1/128 slice of guest RAM (1 MiB) into the running fingerprint.
 void fingerprint_step(uint32_t frame) {
+    // VC3_NETPLAY_DUMP=dir:f1,f2,... (testing): all of guest RAM at those frames, to dir/ram_<frame>.bin (a desync's
+    // cause: compare the two PCs' files).
+    if (static const char* d = std::getenv("VC3_NETPLAY_DUMP"); d && std::strchr(d, ':')) {
+        static const std::string dir(d, size_t(std::strchr(d, ':') - d));
+        for (const char* f = std::strchr(d, ':') + 1; *f; ) {
+            if (std::strtoul(f, nullptr, 10) == frame) {
+                if (std::FILE* o = std::fopen((dir + "/ram_" + std::to_string(frame) + ".bin").c_str(), "wb")) {
+                    std::fwrite(host_ptr(0), 1, mem::kRamSize, o);
+                    std::fclose(o);
+                }
+            }
+            const char* c = std::strchr(f, ',');
+            if (!c) break;
+            f = c + 1;
+        }
+    }
     static uint64_t h = 0;
     const uint32_t k = frame % 128;
     if (k == 0) h = 0x9E3779B97F4A7C15ull;
