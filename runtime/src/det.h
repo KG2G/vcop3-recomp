@@ -11,6 +11,7 @@
 // Virtual time never runs ahead of the wall clock (it waits), so the game keeps its normal speed.
 // VC3_DETERMINISTIC=1 turns it on (netplay turns it on for both players).
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <functional>
 
@@ -48,6 +49,10 @@ void set_deliver_hook(bool (*hook)());
 void set_post_hook(void (*hook)());
 // Called when no guest thread can run, before virtual time jumps to the next event: true if it may have woken one
 // (then the event isn't jumped to yet).
+// The wall clock time virtual time v is due at (pacing), and moving that mapping (+: later; the display lock).
+std::chrono::steady_clock::time_point wall_time(int64_t virtual_ns);
+void shift_wall(int64_t ns);
+void hold_back(int64_t ns);  // the same, counted as falling behind (the timing report)
 void set_idle_hook(bool (*hook)());
 // While set, events are being run (no nested service, no thread switches).
 bool in_service();

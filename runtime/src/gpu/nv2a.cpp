@@ -755,13 +755,56 @@ void det_drain_timer(s64 at, s64 every) {
         det_drain_timer(at + every, every);
     });
 }
+// Deterministic mode: the vblank at its wall clock time, steered like vblank_thread's (halfway between two display
+// refreshes, so each game frame gets its own refresh). The virtual clock only runs to within 2 ms of the wall clock
+// (det::pace), and on its own it drifts against the display: a picture shown twice now and then, another skipped
+// -- the judder of issue #12. Only when the game runs ahead of the wall clock (a late frame shows at once).
+unsigned g_det_late[4] = {};  // vblanks on time (1 ms), late 1-5 ms, 5-10 ms, more
+void det_vblank_time(s64 v) {
+    static const bool off = std::getenv("VC3_DET_VSYNC_LOCK") && !std::strcmp(std::getenv("VC3_DET_VSYNC_LOCK"), "0");  // (testing)
+    if (off) return;
+    static u64 seen_reports = 0;
+    if (g_vs_locked.load(std::memory_order_relaxed)) {
+        if (const u64 r = g_vs_reports.load(std::memory_order_acquire); r != seen_reports) {
+            seen_reports = r;
+            const double period = 1e9 / 60.0;
+            const double target = double(g_vs_report_ns.load(std::memory_order_relaxed)) +
+                                  period / double(g_vs_per_vblank.load(std::memory_order_relaxed)) * g_vs_phase.load(std::memory_order_relaxed);
+            double err = std::fmod(target - double(to_ns(det::wall_time(v))), period);
+            if (err > period / 2) err -= period;
+            if (err < -period / 2) err += period;
+            det::shift_wall(s64(err * 0.1));
+        }
+    }
+    auto due = det::wall_time(v);
+    const auto now = Clock::now();
+    // Late by half a frame or more: the clock moves on by whole frames (the picture stays up a refresh longer, the
+    // phase stays). Caught up instead, the following vblanks came at once -- two game frames in one refresh, one
+    // never shown.
+    if (const s64 late = std::chrono::duration_cast<std::chrono::nanoseconds>(now - due).count(); late > 8'333'333) {
+        constexpr double kPeriod = 1e9 / 60.0;
+        det::hold_back(s64(std::floor(double(late) / kPeriod + 0.5) * kPeriod));
+        due = det::wall_time(v);
+    }
+    {  // (the 10 s report) how late the vblanks come
+        const double late = std::chrono::duration<double, std::milli>(now - due).count();
+        ++g_det_late[late <= 1 ? 0 : late < 5 ? 1 : late < 10 ? 2 : 3];
+    }
+    if (now < due) platform::sleep_until(due);
+}
+
 void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
     det::schedule(s64(n * 1'000'000'000ull / 60), [n] {
         g_drain_cause = 1;
         det_drain();
         if (n % 600 == 0) {  // (every 10 s of game time: how much the guest waited for the GPU thread)
-            std::fprintf(stderr, "[det] last 10 s: %llu GPU drains, the game waited %.0f ms for the GPU thread%s\n",
-                         (unsigned long long)g_drain_n.exchange(0), double(g_drain_wait_ns.exchange(0)) / 1e6, det_pipe() ? "" : " (not pipelined)");
+            int64_t slept = 0, behind = 0;
+            det::take_timing(slept, behind);
+            std::fprintf(stderr, "[det] last 10 s: %llu GPU drains, the game waited %.0f ms for the GPU thread%s; vblanks on time %u, "
+                         "late 1-5 ms %u, 5-10 ms %u, more %u; fell behind the clock by %.0f ms\n",
+                         (unsigned long long)g_drain_n.exchange(0), double(g_drain_wait_ns.exchange(0)) / 1e6, det_pipe() ? "" : " (not pipelined)",
+                         g_det_late[0], g_det_late[1], g_det_late[2], g_det_late[3], double(behind) / 1e6);
+            for (unsigned& x : g_det_late) x = 0;
             if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) {
                 std::lock_guard lk(g.m);
                 for (const auto& [c, v] : g_drain_causes) std::fprintf(stderr, "[det]   cause %06x: %llu drains, %.0f ms\n", c, (unsigned long long)v.first, double(v.second) / 1e6);
@@ -769,6 +812,7 @@ void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
             }
         }
         io::det_latch(n);  // the controls the game sees this frame (netplay: both players', may wait)
+        det_vblank_time(s64(n * 1'000'000'000ull / 60));
         vblank_tick();
         // VC3_DET_HASH=N (testing): every N vblanks, a hash of guest RAM without the GPU's pages (two runs
         // with the same inputs must print the same).

@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+namespace vc3 { bool player_in_game(int p); }  // (hooks.cpp)
+
 namespace vc3::io {
 
 static std::mutex g_m;
@@ -202,6 +204,18 @@ void det_latch(uint64_t frame) {
         if (me == 1) f[1] = f[0];
         f[me ^ 1] = PadFrame{};
         netplay::sync_frame(frame, f);  // (waits for the other player's)
+    }
+    if (netplay::sync_active()) {
+        // Netplay: both players start in the game without pressing Start -- pressed for each player not in yet,
+        // a tap every 20 frames (on the agreed frames and the game's own state: the same on both PCs), until
+        // both have been in together. (After that, Start is theirs again: no continue by itself after a game over.)
+        static bool both_in = false;
+        if (!both_in) {
+            if (player_in_game(0) && player_in_game(1)) both_in = true;
+            else if (frame % 20 < 4)
+                for (int p = 0; p < 2; ++p)
+                    if (!player_in_game(p)) f[p].bits |= kPadStart;
+        }
     }
     std::lock_guard lk(g_m);
     CabinetState st;

@@ -765,6 +765,7 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
 }
 
 std::string g_np_note;    // why the last netplay session ended (VC3_NETPLAY_MESSAGE), on the Netplay page
+bool g_np_focus_ready = false;  // the lobby just opened: the cursor to Ready
 std::string g_np_resume;  // back from a netplay game: "host:port" / "join:address" to do again (Leave / Cancel: no more)
 
 void np_lobby(float label_w) {
@@ -840,6 +841,7 @@ void np_lobby(float label_w) {
     if (l.starting) {
         ImGui::TextColored(kNpGood, "Starting...");
     } else {
+        if (g_np_focus_ready) g_np_focus_ready = false, ImGui::SetKeyboardFocusHere(), ImGui::SetNavCursorVisible(true);
         if (ImGui::Button(my_ready ? "Not ready" : "Ready")) np::set_ready(!my_ready);
         ImGui::SameLine();
         ImGui::TextColored(my_ready ? kNpGood : kNpMuted, my_ready ? "You're ready." : "You're not ready.");
@@ -1404,6 +1406,19 @@ bool run() {
                 ImGui::BeginChild("netplay", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
                 if (g_tab_arrived) ImGui::SetScrollY(0);
                 netplay_page(label_w);
+                {
+                    // Hosting, or in a lobby: the page scrolls to its end once (Ready / Start / Leave in view), and
+                    // the gamepad's cursor goes to Ready (np_lobby).
+                    static netplay::State last = netplay::State::Idle;
+                    static int to_end = 0;
+                    const netplay::State now = netplay::status().state;
+                    if (now != last && (now == netplay::State::Connected || now == netplay::State::Hosting)) {
+                        to_end = 3;  // (a few frames: the page's height settles)
+                        if (now == netplay::State::Connected) g_np_focus_ready = true;
+                    }
+                    last = now;
+                    if (to_end > 0) --to_end, ImGui::SetScrollHereY(1.0f);
+                }
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
