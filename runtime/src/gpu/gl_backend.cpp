@@ -2139,8 +2139,16 @@ void smaa_before_overlay(const DrawState& d, ColorSurface*& cs) {
 }
 
 bool samples_wide_target(const Texture& t);
+std::atomic<uint64_t> g_draw_n{0};  // (testing traces) draws so far
+uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     if (tris.empty() || skip_stale_map(d_in, tris) || skip_haze(d_in)) return;
+    g_draw_n.fetch_add(1, std::memory_order_relaxed);
+    // VC3_TEST_DRAW_US=n (testing): each draw costs n us more on the GPU thread (a slow PC, e.g. the Steam Deck).
+    if (static const long slow = std::getenv("VC3_TEST_DRAW_US") ? std::atol(std::getenv("VC3_TEST_DRAW_US")) : 0; slow > 0) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(slow);
+        while (std::chrono::steady_clock::now() < until) {}
+    }
     DrawState d = d_in;
     d.big_mesh = tris.size() >= 96;
     // Small draws (any target), and draws reading a widened target (screen effects).
@@ -3007,7 +3015,9 @@ void flush() {
     for (auto& cs : g_color)
         if (cs.gl_dirty && (g_full_sync || displayed(cs.desc.color_base & (mem::kRamSize - 1)))) {
             ++g_n_dl_flip;
-            if (g_full_sync) download_color(cs);
+            // (Deterministic mode, netplay: written now, inside the commands that drew it -- the game reads it back,
+            // and an asynchronous copy would land at a different moment on each PC.)
+            if (g_full_sync || det::g_on) download_color(cs);
             else start_readback(cs);
         }
     // VC3_CAM_NEAR=x,y,z,r[,stop] (dev): VC3_WINDOW_SHOT only while the camera is within r of the

@@ -137,6 +137,16 @@ void call(Cpu& c, uint32_t ordinal) {
         for (int i = 0; i < e->nargs; ++i) std::fprintf(stderr, "%s%08x", i ? ", " : "", a[unsigned(i)]);
         std::fprintf(stderr, ") from %08x\n", rd<u32>(c.esp));
     }
+    // VC3_TRACE_KERNEL_WINDOW=from_ms:to_ms (testing, deterministic mode): every kernel call in that stretch of
+    // virtual time, with its thread and tick count (two PCs' logs diffed find where they went apart).
+    if (static const char* w = std::getenv("VC3_TRACE_KERNEL_WINDOW"); w && det::g_on && std::strchr(w, ':')) {
+        static const long long from = std::atoll(w) * 1000000LL, to = std::atoll(std::strchr(w, ':') + 1) * 1000000LL;
+        if (const long long t = det::now_ns(); t >= from && t <= to) {
+            std::fprintf(stderr, "[kw] %llu t%u %s(", (unsigned long long)det::g_ticks, ps::current_thread_id(), e->name);
+            for (int i = 0; i < e->nargs; ++i) std::fprintf(stderr, "%s%08x", i ? "," : "", a[unsigned(i)]);
+            std::fprintf(stderr, ") from %08x\n", rd<u32>(c.esp));
+        }
+    }
     ps::note_kernel_call(e->name, c.esp, true);
     // Deterministic mode: a system call takes virtual time too (about what it took on the Xbox), not only the
     // guest's loops (hotd3-recomp: loading enters and leaves a critical section tens of thousands of times a frame

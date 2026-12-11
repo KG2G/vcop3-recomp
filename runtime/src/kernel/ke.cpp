@@ -99,6 +99,15 @@ void det_arm(Clock::time_point due) {
     });
 }
 
+// VC3_TRACE_KERNEL_WINDOW=from_ms:to_ms (testing): interrupts raised and delivered in that stretch of virtual time.
+static bool kw_on() {
+    static const char* w = std::getenv("VC3_TRACE_KERNEL_WINDOW");
+    if (!w || !det::g_on || !std::strchr(w, ':')) return false;
+    static const long long from = std::atoll(w) * 1000000LL, to = std::atoll(std::strchr(w, ':') + 1) * 1000000LL;
+    const long long t = det::now_ns();
+    return t >= from && t <= to;
+}
+
 // Deterministic mode: deliver one queued interrupt or DPC inline on the guest-lock owner's thread.
 bool det_deliver() {
     u32 irq = 0, dpc = 0;
@@ -107,6 +116,9 @@ bool det_deliver() {
         if (!g_irqs.empty()) { irq = g_irqs.front(); g_irqs.pop_front(); g_irq_raised.erase(irq); }
         else if (!g_dpcs.empty()) { dpc = g_dpcs.front(); g_dpcs.pop_front(); }
     }
+    if ((irq || dpc) && kw_on())
+        std::fprintf(stderr, "[kw] %llu t%u deliver %s %08x\n", (unsigned long long)det::g_ticks, ps::current_thread_id(),
+                     irq ? "ISR" : "DPC", irq ? rd<u32>(irq) : rd<u32>(dpc + kDpcRoutine));
     if (irq) {
         if (rd<u8>(irq + 0x10)) ps::call_guest_stdcall(rd<u32>(irq + 0x0), {irq, rd<u32>(irq + 0x4)}, u8(rd<u32>(irq + 0xC)));
     } else if (dpc) {
@@ -214,6 +226,7 @@ void start_worker() {
 }
 
 void raise_interrupt(u32 vector) {
+    if (kw_on()) std::fprintf(stderr, "[kw] %llu t%u raise %u\n", (unsigned long long)det::g_ticks, ps::current_thread_id(), vector);
     std::lock_guard lk(g_m);
     auto it = g_interrupts.find(vector);
     if (it == g_interrupts.end()) return;

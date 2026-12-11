@@ -8,6 +8,7 @@
 #endif
 #include "nv2a.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -33,6 +34,7 @@
 #include "io/input.h"
 #include "platform.h"
 #include "pause.h"
+namespace vc3::gpu::pgraph::glb { uint64_t draw_count(); }
 #include "gpu/timed_device.h"
 #include "pause_menu.h"
 #include "scheduler.h"
@@ -306,6 +308,18 @@ const bool g_flip_stall = !(std::getenv("VC3_FLIP_STALL") && !std::strcmp(std::g
 // the vblank handler frees it, and the next drain runs on). (From hotd3-recomp.)
 std::condition_variable_any g_drain_cv;  // (with g.m)
 bool g_det_flip_parked = false;
+std::atomic<u64> g_park_ns[2] = {};  // (deterministic GPU thread) time parked at flips / traps
+std::atomic<u64> g_park_n[2] = {};
+// VC3_DET_TRACE_FRAME=from:to (testing): GPU/guest events with wall and virtual times, guest vblanks from..to.
+std::atomic<bool> g_tf_on{false};
+std::atomic<u64> g_meth_n{0};  // (traces) method words processed
+std::map<u32, u64> g_meth_hist;  // (traces, GPU thread) words per (subchannel, first method) while tracing
+void tf(const char* what, unsigned long long a = 0, unsigned long long b = 0) {
+    if (!g_tf_on.load(std::memory_order_relaxed)) return;
+    static const auto t0 = Clock::now();
+    std::fprintf(stderr, "[tf] %9.3f v%10.3f %s %llu %llu\n", std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
+                 double(det::now_ns()) / 1e6, what, a, b);
+}
 bool g_det_draining = false;     // (under g.m) the GPU may run only while a drain waits for it
 bool g_det_trap_parked = false;  // (under g.m) stalled at a software method until the ISR acknowledges
 // Pipelined deterministic mode (the default; VC3_DET_PIPELINE=0: the GPU runs only inside drains, as above).
@@ -328,7 +342,7 @@ struct DetWrite {
 std::deque<DetWrite> g_det_writes;  // (under g.m)
 bool g_det_irq = false;              // (under g.m) an interrupt the GPU raised, for the next drain (unpipelined)
 // Lagged drains (pipelined). A drain needn't wait for ALL the commands the guest has given: the guest's PUT writes
-// are numbered, and most drains wait only for those written VC3_DET_LAG_US (default 12000; 16000 made the game drop frames at the start of mission 1 -- it waits for the GPU within a frame) of virtual time earlier
+// are numbered, and most drains wait only for those written VC3_DET_LAG_US (default 14000: heavy scenes keep more frames than at 12000; 16000 hung mission 1 once, 18000 the attract demo) of virtual time earlier
 // -- the GPU may trail the game as on the real machine, instead of catching up at every look. What the guest sees
 // (GET, the GPU's memory writes, the software-method interrupt) is the GPU's state at the end of that numbered
 // write's commands -- or where it stopped before it (a FLIP_STALL or a software method waiting for the guest):
@@ -363,7 +377,7 @@ u64 g_get_seen_put = ~0ull, g_get_seen_vis = ~0ull;  // (guest) the last GET rea
 s64 det_lag_ns() {
     static const s64 ns = [] {
         const char* e = std::getenv("VC3_DET_LAG_US");
-        return s64(e ? std::max(0.0, std::atof(e)) : 12000.0) * 1000;
+        return s64(e ? std::max(0.0, std::atof(e)) : 14000.0) * 1000;
     }();
     return ns;
 }
@@ -385,6 +399,7 @@ void det_put_locked(u32 v) {
     if (!g_puts.empty() ? g_puts.back().val == v : g.dma_put.load() == v) return;  // (no new commands)
     const u64 idx = ++g_put_idx;
     g_puts.push_back({idx, v, det::now_ns()});
+    tf("guest put", idx, g_done_idx.load());
     // These commands show at the latest the lag from now (a guest with nothing to run moves on to that point).
     det::schedule(det::now_ns() + det_lag_ns(), [] { det_lag_event(); });
     if (g_watch_val.load(std::memory_order_relaxed) == ~0u) g_watch_idx = idx, g_watch_val.store(v, std::memory_order_release);
@@ -421,17 +436,34 @@ void kelvin_method(u32 method, u32 data) {
             break;
         }
         case 0x0130: {  // FLIP_STALL
+            if (static const char* e = std::getenv("VC3_TRACE_FLIPS"); e && std::strchr(e, ':')) {
+                const u64 f = g.flips.load();
+                g_tf_on = f >= std::strtoull(e, nullptr, 10) && f <= std::strtoull(std::strchr(e, ':') + 1, nullptr, 10);
+                if (f == std::strtoull(std::strchr(e, ':') + 1, nullptr, 10)) {
+                    std::vector<std::pair<u64, u32>> v;
+                    for (auto& [k, n] : g_meth_hist) v.push_back({n, k});
+                    std::sort(v.rbegin(), v.rend());
+                    for (size_t i = 0; i < v.size() && i < 25; ++i)
+                        std::fprintf(stderr, "[mh] subch %u method %04x words %llu\n", v[i].second >> 16, v[i].second & 0xFFFF, (unsigned long long)v[i].first);
+                }
+                tf("gpu flip-stall", f, g_meth_n.load());
+            }
             std::unique_lock lk(g.m);
             if (det::g_on && g.flip_modulo) {
                 if (g.flip_read == g.flip_write) {
                     g_det_flip_parked = true;
                     g_drain_cv.notify_all();
+                    const auto p0 = Clock::now();
+                    tf("gpu flip-park", g_done_idx.load());
                     g.cv.wait(lk, [] { return g.flip_read != g.flip_write && (g_det_draining || det_pipe()); });
+                    tf("gpu flip-go");
+                    g_park_ns[0] += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - p0).count()), ++g_park_n[0];
                     g_det_flip_parked = false;
                 }
             } else if (g.flip_modulo && g_flip_stall) {
                 const auto w0 = Clock::now();
                 const bool ok = g.cv.wait_for(lk, std::chrono::milliseconds(100), [] { return g.flip_read != g.flip_write; });
+                tf("gpu flip-go");
                 g_gpu_wait_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
                 if (!ok) {
                     static int n = 0;
@@ -512,7 +544,11 @@ void method(int subch, u32 m, u32 data) {
             g_trap_idx = g_done_idx.load() + 1;
             g_det_trap_parked = true;
             g_drain_cv.notify_all();
+            const auto p0 = Clock::now();
+            tf("gpu trap-park", g_trap_idx, g_put_idx);
             g.cv.wait(lk, [] { return g_trap_shown && !(g.pgraph_intr & (1u << 20)) && g.fifo_access; });
+            tf("gpu trap-go");
+            g_park_ns[1] += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - p0).count()), ++g_park_n[1];
             g_det_trap_parked = false;
             g_trap_pending = g_trap_shown = false;
             return;
@@ -574,6 +610,8 @@ void run_pusher(u32 base) {
             u32 m = cmd & 0x1FFC;
             const int subch = int((cmd >> 13) & 7);
             const u32 count = (cmd >> 18) & 0x7FF;
+            g_meth_n.fetch_add(count, std::memory_order_relaxed);
+            if (g_tf_on.load(std::memory_order_relaxed)) g_meth_hist[(subch << 16) | m] += count;
             for (u32 i = 0; i < count; ++i) {
                 method(subch, m, ram32(base + get));
                 get += 4;
@@ -636,7 +674,9 @@ void gpu_thread() {
         }
         const auto t0 = Clock::now();
         g_pusher_busy = true;
+        tf("gpu run", g.dma_get.load(), g.dma_put.load());
         run_pusher(base);
+        tf("gpu ran", g.dma_get.load(), pgraph::glb::draw_count());
         if (det::g_on) pgraph::glb::poll();  // (pending surface write-backs to guest memory: at a fixed point)
         g_pusher_busy = false;
         if (det::g_on) { std::lock_guard lk(g.m); g_drain_cv.notify_all(); }
@@ -879,6 +919,7 @@ bool det_drain_to(u64 target) {
     }
     if (g_trap_pending && !g_trap_shown && g_trap_idx <= upto) {
         g_trap_shown = true;
+        tf("guest trap-shown cause", g_drain_cause, at_stall);
         g.regs[PGRAPH + 0x704] = g_trap_regs[0];  // TRAPPED_ADDR
         g.regs[PGRAPH + 0x708] = g_trap_regs[1];  // TRAPPED_DATA_LOW
         g.regs[PGRAPH + 0x108] = 1;               // NSOURCE: notification
@@ -979,12 +1020,16 @@ void det_vblank_time(s64 v) {
     {  // (the 10 s report) how late the vblanks come
         const double late = std::chrono::duration<double, std::milli>(now - due).count();
         ++g_det_late[late <= 1 ? 0 : late < 5 ? 1 : late < 10 ? 2 : 3];
+        if (late > 1) tf("vblank-late-us", u64(late * 1000));
     }
     if (now < due) platform::sleep_until(due);
 }
 
 void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
     det::schedule(s64(n * 1'000'000'000ull / 60), [n] {
+        if (static const char* e = std::getenv("VC3_DET_TRACE_FRAME"); e && std::strchr(e, ':'))
+            g_tf_on = n >= std::strtoull(e, nullptr, 10) && n <= std::strtoull(std::strchr(e, ':') + 1, nullptr, 10);
+        tf("guest vblank", n);
         g_drain_cause = 1;
         det_drain_lagged();
         if (n % 600 == 0) {  // (every 10 s of game time: how much the guest waited for the GPU thread)
@@ -992,10 +1037,12 @@ void det_vblank(u64 n) {  // vblank n at n/60 s of virtual time
             det::take_timing(slept, behind);
             std::fprintf(stderr, "[det] last 10 s: %llu GPU drains, the game waited %.0f ms for the GPU thread%s; vblanks on time %u, "
                          "late 1-5 ms %u, 5-10 ms %u, more %u; fell behind the clock by %.0f ms; waits: vblank %.0f, idle %.0f, GET %.0f, "
-                         "registers %.0f, lag events and writes %.0f ms\n",
+                         "registers %.0f, lag events and writes %.0f ms; GPU parked at %llu flips %.0f ms, %llu traps %.0f ms\n",
                          (unsigned long long)g_drain_n.exchange(0), double(g_drain_wait_ns.exchange(0)) / 1e6, det_pipe() ? "" : " (not pipelined)",
                          g_det_late[0], g_det_late[1], g_det_late[2], g_det_late[3], double(behind) / 1e6, double(g_wait_kind[0]) / 1e6,
-                         double(g_wait_kind[1]) / 1e6, double(g_wait_kind[2]) / 1e6, double(g_wait_kind[3]) / 1e6, double(g_wait_kind[4]) / 1e6);
+                         double(g_wait_kind[1]) / 1e6, double(g_wait_kind[2]) / 1e6, double(g_wait_kind[3]) / 1e6, double(g_wait_kind[4]) / 1e6,
+                         (unsigned long long)g_park_n[0].exchange(0), double(g_park_ns[0].exchange(0)) / 1e6,
+                         (unsigned long long)g_park_n[1].exchange(0), double(g_park_ns[1].exchange(0)) / 1e6);
             {
                 std::lock_guard lk(g.m);
                 for (u64& x : g_wait_kind) x = 0;
@@ -1144,7 +1191,9 @@ u32 reg_read(void*, u32 addr, unsigned size) {
         case PFIFO + 0x1244: v = g.dma_get; break;
         case PFIFO + 0x124C: v = g.subroutine.load(); break;  // CACHE1_DMA_SUBROUTINE
         case PTIMER + 0x400: case PTIMER + 0x410: {
-            const u64 ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_epoch).count());
+            const u64 ns = u64(gpu_clock_ns());  // (deterministic mode: the virtual clock -- D3D times its GPU waits with it)
+            static const bool tr = std::getenv("VC3_TRACE_PTIMER") != nullptr;
+            if (tr) std::fprintf(stderr, "[ptimer] read at t %lld\n", (long long)det::now_ns());
             v = r == PTIMER + 0x400 ? u32(ns) & ~0x1Fu : u32(ns >> 32) & 0x1FFFFFFF;
             break;
         }
@@ -1225,9 +1274,9 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
             if (det_pipe()) det_put_locked(v);
             g.dma_put = v; g.cv.notify_all(); if (det::g_on) g_det_put = true; break;
         case PFIFO + 0x1244: g.dma_get = v; if (det_pipe()) det_get_reset_locked(); break;
-        case PGRAPH + 0x100: g.pgraph_intr &= ~v; update_irq(); g.cv.notify_all(); break;
+        case PGRAPH + 0x100: g.pgraph_intr &= ~v; update_irq(); g.cv.notify_all(); tf("guest intr-ack", v); break;
         case PGRAPH + 0x140: g.pgraph_intr_en = v; update_irq(); break;
-        case PGRAPH + 0x720: g.fifo_access = v & 1; g.cv.notify_all(); break;
+        case PGRAPH + 0x720: g.fifo_access = v & 1; g.cv.notify_all(); tf("guest fifo-access", v); break;
         case PGRAPH + 0x710:  // SURFACE
             g.flip_write = (v >> 20) & 7;
             g.flip_read = (v >> 24) & 7;
@@ -1235,6 +1284,7 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
             g.cv.notify_all();
             break;
         case PGRAPH + 0x71C:  // INCREMENT: bit 1 advances READ_3D (D3D's vblank handler, after a flip)
+            tf("guest increment", v);
             if ((v & 2) && g.flip_modulo) g.flip_read = (g.flip_read + 1) % g.flip_modulo;
             g.cv.notify_all();
             break;
@@ -1243,6 +1293,7 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
         case PCRTC + 0x800: g.pcrtc_start = v; pgraph::glb::note_scanout(v); break;
         case PFB + 0x410: g.regs[r] = v & ~0x10000u; break;  // WBC: write-back cache flush completes at once
         case USER + 0x40:
+            tf("put-reg", v, g.dma_get.load());
             if (det_pipe()) det_put_locked(v);
             g.dma_put = v; g.cv.notify_all(); break;
         case USER + 0x44: g.dma_get = v; if (det_pipe()) det_get_reset_locked(); break;

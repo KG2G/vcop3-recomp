@@ -940,6 +940,14 @@ int sync_paused_by() {
     std::lock_guard lk(g_sy_mu);
     return g_paused_by;
 }
+std::string player_label(int player) {
+    std::string n;
+    {
+        std::lock_guard lk(g_mu);
+        n = player == my_player() ? g_st.my_name : g_st.peer_name;
+    }
+    return n.empty() || n == "Host" || n == "Player" ? "Player " + std::to_string(player + 1) : n;  // (the unnamed defaults)
+}
 bool peer_pause_wanted() {
     std::lock_guard lk(g_sy_mu);
     return g_peer_pause_want;

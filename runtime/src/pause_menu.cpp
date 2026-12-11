@@ -129,7 +129,9 @@ void ensure(int w, int h, float scale) {
     g_focus_first = true;
 }
 
+int g_np_by = -1;  // (netplay) who opened the menu: 0 = Player 1, 1 = Player 2
 void open() {
+    g_np_by = netplay::in_game() ? netplay::my_player() : -1;
     pause::set(true);
     g_page = Page::kMain;
     g_focus_first = true;
@@ -215,7 +217,7 @@ void netplay_tick() {
     if (!netplay::in_game()) return;
     static bool peer_was = false;
     const bool peer = netplay::peer_pause_wanted();
-    if (peer && !peer_was && !pause::menu_open()) open();
+    if (peer && !peer_was && !pause::menu_open()) open(), g_np_by = 1 - netplay::my_player();
     else if (!peer && peer_was && pause::menu_open()) close();
     peer_was = peer;
 }
@@ -344,6 +346,13 @@ void frame(SDL_Window* win) {
     ImGui::Begin("pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::SetWindowFontScale(1.6f);
     ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), g_page == Page::kMain ? "PAUSED" : "OPTIONS");
+    if (netplay::in_game()) {  // (netplay) who paused: both PCs agree once the games are frozen
+        const int s = netplay::sync_paused_by(), by = s >= 0 ? s : g_np_by;
+        if (by >= 0) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "by %s", netplay::player_label(by).c_str());
+        }
+    }
     ImGui::SetWindowFontScale(1.0f);
     ImGui::Spacing();
     ImGui::Separator();

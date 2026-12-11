@@ -110,6 +110,14 @@ std::optional<s64> read_timeout(u32 p) {
     return rd<s64>(p);
 }
 
+// VC3_TRACE_EVENT=addr (testing): sets, resets and consumptions of one dispatcher object, with the virtual time.
+static void trace_obj(const char* what, u32 obj, s32 now) {
+    static const u32 want = std::getenv("VC3_TRACE_EVENT") ? u32(std::strtoul(std::getenv("VC3_TRACE_EVENT"), nullptr, 16)) : 0;
+    if (!want || obj != want) return;
+    std::fprintf(stderr, "[ev] %s %08x -> %d thread %u t %lld ticks %llu\n", what, obj, now, ps::current_thread_id(),
+                 (long long)det::now_ns(), (unsigned long long)det::g_ticks);
+}
+
 // --- dispatcher logic (kmutex held) ---
 static bool is_signaled(u32 obj, u32 thread) {
     const u8 type = rd<u8>(obj + kHdrType);
@@ -120,7 +128,7 @@ static bool is_signaled(u32 obj, u32 thread) {
 
 static void satisfy(u32 obj, u32 thread) {
     switch (rd<u8>(obj + kHdrType)) {
-        case kEventSynchronization: case kTimerSynchronization: wr<s32>(obj + kHdrSignal, 0); break;
+        case kEventSynchronization: case kTimerSynchronization: wr<s32>(obj + kHdrSignal, 0); trace_obj("consumed", obj, 0); break;
         case kSemaphoreObject: wr<s32>(obj + kHdrSignal, rd<s32>(obj + kHdrSignal) - 1); break;
         case kMutantObject:
             wr<s32>(obj + kHdrSignal, rd<s32>(obj + kHdrSignal) - 1);
@@ -338,6 +346,7 @@ s32 set_event(u32 ev) {
         std::lock_guard lk(g_kmutex);
         prev = rd<s32>(ev + kHdrSignal);
         wr<s32>(ev + kHdrSignal, 1);
+        trace_obj("set", ev, 1);
         // Setting a notification event releases every thread waiting on it right
         // now, even if one of them (or anyone) resets it before the others run.
         // D3D's BlockUntilVerticalBlank resets the vblank event inline and waits;
@@ -353,6 +362,7 @@ s32 reset_event(u32 ev) {
     std::lock_guard lk(g_kmutex);
     const s32 prev = rd<s32>(ev + kHdrSignal);
     wr<s32>(ev + kHdrSignal, 0);
+    trace_obj("reset", ev, 0);
     return prev;
 }
 
@@ -384,6 +394,7 @@ KEXPORT(KePulseEvent) {
         if (rd<u8>(ev) == kEventSynchronization) {
             // One waiter is released: it consumes the signal when it wakes.
             wr<s32>(ev + kHdrSignal, waiters ? 1 : 0);
+            trace_obj("pulse", ev, waiters ? 1 : 0);
         } else {
             if (waiters) ++g_pulse_gen[ev];
             wr<s32>(ev + kHdrSignal, 0);
