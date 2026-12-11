@@ -1359,13 +1359,15 @@ int det_gpu_load() {
     const u64 w = g_adapt_wait_ns;
     g_adapt_wait_ns = 0;
     frames = 0;
-    state = w > 40'000'000 ? 1 : w < 12'000'000 ? -1 : 0;  // (register reads alone: ~8 ms)
+    // (A slower model only helps up to a point: in the field its waits stayed at 20-80 ms a second whatever the speed,
+    // so a 40 ms bar ran it up to 52000 ns/KB and the game showed ~36 pictures a second. Rise only on a real backlog.)
+    state = w > 90'000'000 ? 1 : w < 30'000'000 ? -1 : 0;
     return state;
 }
 // (netplay, at fixed frames, the same on both PCs) slower / faster modelled GPU.
 void det_cost_adapt(int dir, u32 frame) {
     if (!dir || g_cost_ns_kb <= 0) return;
-    const s64 k = std::clamp<s64>(g_cost_ns_kb + (dir > 0 ? 2000 : -1000), 12000, 60000);
+    const s64 k = std::clamp<s64>(g_cost_ns_kb + (dir > 0 ? 1000 : -1000), 12000, 24000);  // (24000+: pictures skipped)
     if (k == g_cost_ns_kb) return;
     g_cost_ns_kb = k;
     static u32 last_log = 0;
