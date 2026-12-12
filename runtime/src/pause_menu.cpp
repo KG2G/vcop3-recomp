@@ -79,7 +79,6 @@ const Category kCategories[] = {
                   "p1_gyro_sensitivity", "p1_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_pad_mode",
                   "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
                   "p2_mouse_sensitivity", "p2_rumble", "p2_adaptive_triggers"}},
-    {"Game", {"skip_launcher"}},
 };
 
 void destroy() {
@@ -414,6 +413,29 @@ void frame(SDL_Window* win) {
                 g_list_h = 0;  // (another category: its rows' height is measured again)
             }
         }
+        // Launcher at start: right here (no page of its own).
+        ImGui::Spacing();
+        if (const settings::Option* o = find_option("skip_launcher")) {
+            const std::string cur = settings::get(o->key);
+            const char* cur_label = cur.c_str();
+            for (const auto& c : o->choices)
+                if (cur == c.value) cur_label = c.label;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(o->label);
+            ImGui::SameLine(bw * 0.48f);
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##skip_launcher", cur_label)) {
+                for (const auto& c : o->choices) {
+                    const bool sel = cur == c.value;
+                    if (ImGui::Selectable(c.label, sel) && !sel) {
+                        settings::set(o->key, c.value);
+                        if (g_saving) settings::save();
+                    }
+                    if (sel) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        }
         ImGui::Spacing();
         if (ImGui::Button("Back", ImVec2(bw, 0))) back();
     } else {
@@ -441,6 +463,7 @@ void frame(SDL_Window* win) {
         if (focus_last) g_focus_last_row = false;
         bool first_row = true;
         std::string last_row;
+        int heading = -1;  // (the player whose heading was drawn last)
         for (const char* key : kCategories[g_cat].keys) {
             const settings::Option* o = find_option(key);
             if (!o || settings::crosshair_row_hidden(key)) continue;  // (as in the launcher)
@@ -450,7 +473,6 @@ void frame(SDL_Window* win) {
             if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
             if (feel && settings::get((std::string(key, 3) + "pad").c_str()) == "0") continue;  // (no gamepad)
             if (feel) {
-                label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
             } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
                 const bool stick = aim == "pad" || aim == "pad_left";
@@ -461,7 +483,16 @@ void frame(SDL_Window* win) {
                 else if (std::strstr(key, "_gyro") && io::input::pad_lacks_gyro(key[1] - '1')) continue;
                 else if (stick && !std::strstr(key, "_pad_mode") &&
                          settings::get((std::string(key, 3) + "pad_mode").c_str()).rfind("absolute", 0) == 0) continue;  // (no speed etc.)
-                label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
+            }
+            // Each player's rows under a heading in their crosshair colour.
+            if (const int pl = !std::strncmp(key, "p1_", 3) ? 0 : !std::strncmp(key, "p2_", 3) ? 1 : -1; pl >= 0 && pl != heading) {
+                heading = pl;
+                const unsigned rgb = unsigned(std::strtoul(settings::get(pl ? "crosshair_color_p2" : "crosshair_color_p1").c_str(), nullptr, 16));
+                ImGui::Spacing();
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(float((rgb >> 16) & 255) / 255.0f, float((rgb >> 8) & 255) / 255.0f,
+                                                            float(rgb & 255) / 255.0f, 1.0f));
+                ImGui::SeparatorText(pl ? "Player 2" : "Player 1");
+                ImGui::PopStyleColor();
             }
             std::string cur = settings::get(key);
             if (!std::strcmp(key, "fullscreen")) cur = gpu::fullscreen_on() ? "1" : "0";  // (F11 may have switched)

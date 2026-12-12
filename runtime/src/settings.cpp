@@ -253,7 +253,7 @@ const std::vector<Option> kOptions = {
     {"offscreen_reload", "VC3_OFFSCREEN_RELOAD", "Controls", "Off-screen reload",
      "Pulling the trigger with the aim off the screen (at its edge or past it) reloads, as on the arcade cabinet; "
      "the reload button still works too. For light guns, and for any other way of aiming.",
-     {{"0", "Off"}, {"1", "On"}}, "0"},
+     {{"0", "Off"}, {"1", "On"}}, "1"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
      "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
      "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "

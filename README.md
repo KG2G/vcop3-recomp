@@ -103,7 +103,7 @@ or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` in
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
 in pages like the launcher's tabs (Graphics: HUD in widescreen, haze effect; Display: display mode, VSync, crosshair,
 its style, size and colours; Sound: volumes; Controls: off-screen reload, and per player gamepad stick and gyro aim,
-mouse sensitivity, rumble, adaptive triggers; Game: launcher at start -- changed live and saved),
+mouse sensitivity, rumble, adaptive triggers), and launcher at start -- changed live and saved),
 Exit to launcher and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
 Controls -> Cabinet -> Exit game sets a key / button that closes the game at once, without a menu (none by
 default; handy with frontends).
