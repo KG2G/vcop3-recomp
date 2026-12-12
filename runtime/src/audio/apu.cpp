@@ -1062,7 +1062,84 @@ std::atomic<bool> g_quit{false}, g_thread_done{false};
 std::atomic<bool> g_paused{false};  // the pause menu
 // Deterministic mode (det.h): one chunk of voice processing per 256 samples of virtual time, run as an event on
 // the guest-lock owner (no waiting for DSOUND's voice locks: their owner can't run meanwhile). (From hotd3-recomp.)
-float g_det_slowest = 1.0f;  // (the 10 s report) the slowest playback speed det_chunk set
+float g_det_slowest = 1.0f, g_det_fastest = 1.0f;
+unsigned g_det_low = 0;  // (the 10 s report) chunks made with under 5 ms of sound queued  // (the 10 s report) the playback speeds det_chunk used
+// Time stretching for the deterministic mode's sound (WSOLA: overlapping windows of the sound, each placed where it
+// continues the previous one best): longer or shorter at the same pitch. (Resampling instead changed the pitch.)
+class Stretcher {
+public:
+    // Stereo frames in; out gets what is ready (about frames / speed over time).
+    void process(const float* in, int frames, double speed, std::vector<float>& out) {
+        in_.insert(in_.end(), in, in + frames * 2);
+        for (;;) {
+            const double nominal = first_ ? 0.0 : a_ + kHop * speed;
+            const long lo = first_ ? 0 : long(nominal) - kSearch, hi = first_ ? 0 : long(nominal) + kSearch;
+            if ((hi - base_ + kWin) * 2 > long(in_.size())) break;  // (not enough sound yet)
+            long best = first_ ? 0 : long(nominal);
+            if (!first_) {
+                // The candidate that best matches the natural continuation of the previous window (normalised).
+                const long cont = prev_ + kHop;
+                double best_score = -1e30;
+                for (long c = lo; c <= hi; c += 2) {
+                    double xy = 0, yy = 1e-9;
+                    for (int i = 0; i < kWin - kHop; i += 4) {
+                        const float x = at(cont + i), y = at(c + i);
+                        xy += double(x) * y, yy += double(y) * y;
+                    }
+                    const double score = xy / std::sqrt(yy);
+                    if (score > best_score) best_score = score, best = c;
+                }
+                if (cont >= lo && cont <= hi) {  // (the exact continuation: steady sound passes unchanged)
+                    double xy = 0, yy = 1e-9;
+                    for (int i = 0; i < kWin - kHop; i += 4) {
+                        const float x = at(cont + i);
+                        xy += double(x) * x, yy += double(x) * x;
+                    }
+                    if (xy / std::sqrt(yy) >= best_score - 1e-6) best = cont;
+                }
+                a_ = nominal;
+            }
+            first_ = false;
+            prev_ = best;
+            // Overlap-add the window; its first hop is then complete.
+            ola_.resize(kWin * 2, 0.0f);
+            for (int i = 0; i < kWin; ++i) {
+                const float w = window()[size_t(i)];
+                const size_t k = size_t((best - base_ + i) * 2);
+                ola_[size_t(i * 2)] += in_[k] * w;
+                ola_[size_t(i * 2 + 1)] += in_[k + 1] * w;
+            }
+            out.insert(out.end(), ola_.begin(), ola_.begin() + kHop * 2);
+            ola_.erase(ola_.begin(), ola_.begin() + kHop * 2);
+            ola_.resize(kWin * 2, 0.0f);
+            // Drop the input no later window can reach.
+            const long keep = std::min(prev_ + kHop, long(a_) - kSearch) - 4;
+            if (keep > base_) {
+                in_.erase(in_.begin(), in_.begin() + (keep - base_) * 2);
+                base_ = keep;
+            }
+        }
+    }
+
+private:
+    static constexpr int kWin = 768, kHop = kWin / 2, kSearch = 128;  // (16 ms windows, +-2.7 ms search)
+    static const std::vector<float>& window() {
+        static const std::vector<float> w = [] {
+            std::vector<float> v(kWin);
+            for (int i = 0; i < kWin; ++i) v[size_t(i)] = float(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979 * i / kWin));
+            return v;
+        }();
+        return w;
+    }
+    float at(long frame) const {  // (mono, for matching)
+        const size_t k = size_t((frame - base_) * 2);
+        return in_[k] + in_[k + 1];
+    }
+    std::vector<float> in_, ola_;
+    long base_ = 0, prev_ = 0;  // (frame numbers in the stream) in_[0]'s, the last window's start
+    double a_ = 0;              // the last window's nominal start
+    bool first_ = true;
+};
 void det_chunk(uint64_t n) {
     det::schedule(int64_t(n * 256'000'000'000ull / 48000), [n] {
         static float buf[kFrame * kFramesPerChunk * 2];
@@ -1085,26 +1162,37 @@ void det_chunk(uint64_t n) {
             static const std::vector<uint8_t> cushion(48000 * 4 * 40 / 1000, 0);
             SDL_PutAudioStreamData(g_stream, cushion.data(), int(cushion.size()));
         }
-        if (!g_stream || queued < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
-        // The queue's level steers the playback speed a little: the game's clock runs slower than the real one now and
-        // then (a heavy scene below 60 frames a second, a frame held back), and the sound comes from the game's clock --
-        // played a few percent slower meanwhile, it stretches instead of running dry (a click and a gap each time);
-        // ahead, a little faster. VC3_DET_AUDIO_STRETCH=0: off (testing).
-        if (static const bool stretch = !(std::getenv("VC3_DET_AUDIO_STRETCH") && !std::strcmp(std::getenv("VC3_DET_AUDIO_STRETCH"), "0"));
-            g_stream && stretch) {
-            static float ratio = 1.0f, set = 1.0f;
-            constexpr float kTargetMs = 60.0f;
-            const float q_ms = float(SDL_GetAudioStreamQueued(g_stream)) / (48000.0f * 4.0f / 1000.0f);
-            const float want = std::clamp(1.0f + (q_ms - kTargetMs) * 0.0015f, 0.92f, 1.03f);
-            ratio += (want - ratio) * 0.1f;
-            if (std::fabs(ratio - set) > 0.002f) set = ratio, SDL_SetAudioStreamFrequencyRatio(g_stream, set);
-            g_det_slowest = std::min(g_det_slowest, set);
+        // The queue's level steers the playback speed: the game's clock runs slower than the real one now and then (a
+        // heavy scene below 60 frames a second, a frame held back, a wait for the other PC), and the sound comes from
+        // the game's clock -- stretched a little meanwhile (same pitch), it plays on instead of running dry (a click
+        // and a gap each time); ahead, a little shorter. Near the target level it plays as made. VC3_DET_AUDIO_STRETCH=0:
+        // off (testing).
+        static const bool stretch = !(std::getenv("VC3_DET_AUDIO_STRETCH") && !std::strcmp(std::getenv("VC3_DET_AUDIO_STRETCH"), "0"));
+        if (!g_stream || !stretch) {
+            if (!g_stream || queued < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
+        } else {
+            static Stretcher st;
+            static std::vector<float> out;
+            static double speed = 1.0;
+            constexpr double kTargetMs = 60.0;
+            const double q_ms = double(queued) / (48000.0 * 4.0 / 1000.0);
+            const double want = std::clamp(1.0 + (q_ms - kTargetMs) * 0.004, 0.80, 1.08);
+            speed += (want - speed) * 0.15;
+            g_det_slowest = std::min(g_det_slowest, float(speed));
+            if (q_ms < 5.0) ++g_det_low;
+            g_det_fastest = std::max(g_det_fastest, float(speed));
+            out.clear();
+            st.process(buf, kFrame * kFramesPerChunk, speed, out);
+            if (queued < 48000 * 4 * 150 / 1000)
+                for (size_t i = 0; i < out.size() / 2; i += kFrame * kFramesPerChunk)
+                    output(out.data() + i * 2, int(std::min(out.size() / 2 - i, size_t(kFrame * kFramesPerChunk))));
         }
-        if (n % (48000 * 10 / 256) == 0 && (dry || g_det_slowest < 0.985f)) {  // (every 10 s of game time)
-            std::fprintf(stderr, "[apu] sound ran dry %u times in the last 10 s (slowest playback %.1f%%)\n", dry, g_det_slowest * 100.0f);
+        if (n % (48000 * 10 / 256) == 0 && (dry || g_det_slowest < 0.985f || g_det_fastest > 1.015f)) {  // (every 10 s of game time)
+            std::fprintf(stderr, "[apu] sound ran dry %u times in the last 10 s (nearly %u; stretched to %.0f%% .. %.0f%% length)\n", dry, g_det_low,
+                         100.0f / g_det_fastest, 100.0f / g_det_slowest);
             dry = 0;
         }
-        if (n % (48000 * 10 / 256) == 0) g_det_slowest = 1.0f;
+        if (n % (48000 * 10 / 256) == 0) g_det_slowest = g_det_fastest = 1.0f, g_det_low = 0;
         det_chunk(n + 1);
     });
 }
