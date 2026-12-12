@@ -944,6 +944,8 @@ void netplay_page(float label_w) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kNpMuted, "Play together over a home network or the internet. One player hosts, the other joins with the "
                                  "host's address. Both need the same version of this program.");
+    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Experimental. Netplay needs more from your PC than playing alone: both "
+                       "PCs run the whole game in step, so the slower one sets the pace for both.");
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 4));
     const bool busy = st.state != np::State::Idle;
