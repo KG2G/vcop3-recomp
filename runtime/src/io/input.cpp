@@ -1096,14 +1096,14 @@ void count_press(Input::Kind kind, int code, Uint64 when_ns, SDL_JoystickID pad 
 void handle_event(const SDL_Event& e) {
     switch (e.type) {
         case SDL_EVENT_MOUSE_MOTION:  // already in game coordinates (gpu::to_screen_coords)
+            // Only a player who aims with the system mouse: a gamepad player's crosshair followed the mouse too when
+            // nobody aimed with it (bumping the mouse, a touchpad as mouse, moved it).
             for (int i = 0; i < 2; ++i)
-                if (takes_system_mouse(i)) {
+                if (g_p[i].aim == "mouse") {
                     // Mouse sensitivity 100%: the crosshair follows the cursor. Otherwise (relative mouse mode,
                     // update()) the movement, scaled.
-                    // (A player aiming with gyro: the mouse adds its movement too, so the crosshair doesn't jump to
-                    // wherever the cursor is -- e.g. when the fullscreen window appears.)
                     const float s = g_mouse_sens[i];
-                    const bool rel = s != 1.0f || (pad_aim(g_p[i]) && setting(i, "gyro") == "1");
+                    const bool rel = s != 1.0f;
                     const float nx = rel ? g_p[i].x + e.motion.xrel * s : e.motion.x;
                     const float ny = rel ? g_p[i].y + e.motion.yrel * s : e.motion.y;
                     g_p[i].x = std::clamp(nx, -io::aim_extent(), 640.0f + io::aim_extent());  // (widescreen sides)
@@ -1392,13 +1392,13 @@ void update_mouse_mode() {
 #ifdef _WIN32
         // Windows: relative mouse mode takes the process's Raw Input registration, which the separate mice / light
         // guns' reader needs -- with one of those in use, a system mouse stays at 100% (follows the cursor).
-        if (g_win_uses_raw && takes_system_mouse(i) && !g_p[i].raw && g_mouse_sens[i] != 1.0f) {
+        if (g_win_uses_raw && g_p[i].aim == "mouse" && !g_p[i].raw && g_mouse_sens[i] != 1.0f) {
             static bool logged = false;
             if (!logged) logged = true, std::fprintf(stderr, "[input] mouse sensitivity: 100%% for the system mouse while a separate mouse / light gun is in use\n");
             g_mouse_sens[i] = 1.0f;
         }
 #endif
-        if (takes_system_mouse(i) && !g_p[i].raw && g_mouse_sens[i] != 1.0f) want_rel = true;
+        if (g_p[i].aim == "mouse" && !g_p[i].raw && g_mouse_sens[i] != 1.0f) want_rel = true;
     }
     if (pause::menu_open()) want_rel = false;
     if (SDL_Window* w = SDL_GetKeyboardFocus(); w && SDL_GetWindowRelativeMouseMode(w) != want_rel) {
