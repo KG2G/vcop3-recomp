@@ -59,7 +59,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   the game's own cursor or a custom image per player; size, colours), Sinden lightgun border, vsync.
 - **Sound**: sound on / off, master volume, music volume and sound effects volume (effects include the
   voices).
-- **Game**: free play, the test menu's game settings (difficulty, lives, collision, gun looseness, attract
+- **Game**: free play, a difficulty preset (Very easy to Impossible, or Custom), the test menu's game settings (enemy reaction time = DIFFICULTY, lives, enemy size = COLLISION, aim forgiveness = GUN LOOSENESS, attract
   mode sound, region; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
   fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
   launcher at start (show or skip; also in the pause menu).

@@ -123,25 +123,40 @@ const std::vector<Option> kOptions = {
     {"freeplay", "VC3_FREEPLAY", "Game", "Free play",
      "Start and continue without coins (the game shows FREEPLAY instead of the credits).",
      {{"0", "Off (coins)"}, {"1", "On"}}, "0"},
-    {"difficulty", "VC3_DIFFICULTY", "Game", "Difficulty",
-     "How quickly enemies shoot at you.\nTest menu selection: whatever is set in the game's test menu.",
-     {{"menu", "Test menu selection"}, {"0", "Very easy"}, {"1", "Easy"}, {"2", "Normal (factory)"}, {"3", "Hard"}, {"4", "Very hard"}}, "menu"},
+    // Difficulty presets: each sets the four settings below it (the launcher row; settings.cpp kPresets). Changing one
+    // of them by hand makes it Custom.
+    {"difficulty_preset", nullptr, "Game", "Difficulty",
+     "Sets the four settings below at once:\n"
+     "Very easy: slowest enemies, 5 lives, biggest enemies, most forgiving aim.\n"
+     "Easy: slower enemies, 4 lives, bigger enemies, forgiving aim.\n"
+     "Normal: the game's factory settings.\n"
+     "Hard: faster enemies, smaller enemies, stricter aim.\n"
+     "Very hard: fastest enemies, 2 lives, smaller enemies, very strict aim.\n"
+     "Impossible: fastest enemies, 1 life, smallest enemies, exact aim.\n"
+     "Custom: the settings below as you set them (changing one of them makes it Custom).",
+     {{"very_easy", "Very easy"}, {"easy", "Easy"}, {"normal", "Normal"}, {"hard", "Hard"}, {"very_hard", "Very hard"},
+      {"impossible", "Impossible"}, {"custom", "Custom"}}, "custom"},
+    {"difficulty", "VC3_DIFFICULTY", "Game", "Enemy reaction time",
+     "How quickly enemies shoot at you.\nTest menu: DIFFICULTY (Very slow = VERY EASY, Normal = NORMAL, Very fast = "
+     "VERY HARD).\nTest menu selection: whatever is set in the game's test menu.",
+     {{"menu", "Test menu selection"}, {"0", "Very slow"}, {"1", "Slow"}, {"2", "Normal (factory)"}, {"3", "Fast"}, {"4", "Very fast"}}, "menu"},
     {"life", "VC3_LIFE", "Game", "Lives",
-     "Lives per credit.\nTest menu selection: whatever is set in the game's test menu.",
+     "Lives per credit.\nTest menu: LIFE.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "1"}, {"2", "2"}, {"3", "3 (factory)"}, {"4", "4"}, {"5", "5"}, {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"}}, "menu"},
-    {"collision", "VC3_COLLISION", "Game", "Collision",
-     "How big the enemies are to hit. 1 = smallest, 3 = factory, 5 = biggest.\nTest menu selection: whatever is set in the game's test menu.",
+    {"collision", "VC3_COLLISION", "Game", "Enemy size (hit area)",
+     "How big the enemies are to hit. 1 = smallest, 3 = factory, 5 = biggest.\nTest menu: COLLISION.\n"
+     "Test menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "1"}, {"2", "2"}, {"3", "3 (factory)"}, {"4", "4"}, {"5", "5"}}, "menu"},
-    {"gun_looseness", "VC3_GUN_LOOSENESS", "Game", "Gun looseness",
+    {"gun_looseness", "VC3_GUN_LOOSENESS", "Game", "Aim forgiveness",
      "How far your shot can miss the enemy and still hit. 0 = exact, 5 = factory, 9 = very forgiving."
-     "\nTest menu selection: whatever is set in the game's test menu.",
+     "\nTest menu: GUN LOOSENESS.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"0", "0"}, {"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}, {"5", "5 (factory)"}, {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"}}, "menu"},
     {"advertise_sound", "VC3_ADVERTISE_SOUND", "Game", "Attract mode sound",
-     "Sound during the attract demo.\nTest menu selection: whatever is set in the game's test menu.",
+     "Sound during the attract demo.\nTest menu: ADVERTISE SOUND.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "On (factory)"}, {"0", "Off"}}, "menu"},
     {"region", "VC3_REGION", "Game", "Region",
      "Which version of the game: Japan or export."
-     "\nTest menu selection: whatever is set in the game's test menu.",
+     "\nTest menu: LANGUAGE.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "Export (English subtitles and screens)"},
       {"0", "Japan (Japanese subtitles and screens)"}}, "1"},
     {"cheat_ammo", "VC3_CHEAT_AMMO", "Cheats", "Infinite ammo",
@@ -333,6 +348,24 @@ std::string file_path() {
     return g_file;
 }
 
+// Difficulty presets: reaction time (test menu DIFFICULTY), lives, collision, gun looseness.
+struct Preset { const char* name; const char* values[4]; };
+constexpr const char* kPresetKeys[4] = {"difficulty", "life", "collision", "gun_looseness"};
+constexpr Preset kPresets[] = {{"very_easy", {"0", "5", "5", "9"}}, {"easy", {"1", "4", "4", "7"}},
+                               {"normal", {"2", "3", "3", "5"}},    {"hard", {"3", "3", "2", "3"}},
+                               {"very_hard", {"4", "2", "2", "1"}}, {"impossible", {"4", "1", "1", "0"}}};
+const Preset* find_preset(const std::string& name) {
+    for (const Preset& p : kPresets)
+        if (name == p.name) return &p;
+    return nullptr;
+}
+// The preset the four settings match now (Custom if none).
+bool preset_matches(const Preset& p) {
+    for (int i = 0; i < 4; ++i)
+        if (g_values[kPresetKeys[i]] != p.values[i]) return false;
+    return true;
+}
+
 void load() {
     for (const auto& o : kOptions) g_values[o.key] = o.def;
     g_file = locate();
@@ -367,6 +400,9 @@ void load() {
     // Crosshair images from before the style setting: they were used whenever set, so the style is Custom.
     if (!seen.count("crosshair_style") && (!g_values["crosshair_image_p1"].empty() || !g_values["crosshair_image_p2"].empty()))
         g_values["crosshair_style"] = "custom";
+    // A preset whose settings were changed in the file by hand: Custom.
+    if (const Preset* p = find_preset(g_values["difficulty_preset"]); p && !preset_matches(*p))
+        g_values["difficulty_preset"] = "custom";
     // The shared gamepad aim speed of before: to each player who hasn't one of their own.
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})
@@ -428,7 +464,19 @@ std::string get(const char* key) {
     return it != g_values.end() ? it->second : (o ? o->def : "");
 }
 
-void set(const char* key, const std::string& value) { g_values[key] = value; }
+void set(const char* key, const std::string& value) {
+    g_values[key] = value;
+    if (!std::strcmp(key, "difficulty_preset")) {
+        if (const Preset* p = find_preset(value))
+            for (int i = 0; i < 4; ++i) g_values[kPresetKeys[i]] = p->values[i];
+        return;
+    }
+    for (const char* k : kPresetKeys)
+        if (!std::strcmp(key, k)) {  // (one of them by hand: Custom, unless that matches a preset again)
+            const Preset* p = find_preset(g_values["difficulty_preset"]);
+            if (!p || !preset_matches(*p)) g_values["difficulty_preset"] = "custom";
+        }
+}
 
 // Options the environment set before apply() exported the rest (apply's own exports aren't "set by the
 // environment": the pause menu greyed every option out after it).
