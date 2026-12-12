@@ -246,7 +246,7 @@ const std::vector<Option> kOptions = {
      "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit.", {{"0", "Off"}, {"1", "On"}}, "0"}, \
     {P "_adaptive_triggers", nullptr, "Controls", "Adaptive triggers",                                                 \
      "On a DualSense gamepad, the fire and reload triggers resist like the weapon in hand: each gun feels different.", \
-     {{"1", "On"}, {"0", "Off"}}, "1"},
+     {{"0", "Off"}, {"1", "On"}}, "0"},
     VC3_FEEL_OPTIONS("p1")
     VC3_FEEL_OPTIONS("p2")
 #undef VC3_FEEL_OPTIONS
