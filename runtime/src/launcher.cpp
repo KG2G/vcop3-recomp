@@ -388,8 +388,8 @@ void controls_page(float label_w) {
             ImGui::SetCursorPosX(label_w);
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
-                               p == 0 ? "Player 2 uses this gamepad too."
-                                      : "Player 1 uses this gamepad too: player 1's rumble and adaptive trigger settings are used for it.");
+                               p == 0 ? "This gamepad is also selected for player 2."
+                                      : "This gamepad is also selected for player 1: player 1's rumble and adaptive trigger settings are used for it.");
             ImGui::PopTextWrapPos();
         }
         // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys); the mouse

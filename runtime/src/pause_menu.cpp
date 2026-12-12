@@ -558,8 +558,8 @@ void frame(SDL_Window* win) {
             if (dev_row && key[3] == 'p' && settings::players_share_pad()) {  // (both players on one gamepad)
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
-                                   key[1] == '1' ? "Player 2 uses this gamepad too."
-                                                 : "Player 1 uses this gamepad too: player 1's rumble and adaptive trigger settings are used for it.");
+                                   key[1] == '1' ? "This gamepad is also selected for player 2."
+                                                 : "This gamepad is also selected for player 1: player 1's rumble and adaptive trigger settings are used for it.");
                 ImGui::PopTextWrapPos();
             }
         }
