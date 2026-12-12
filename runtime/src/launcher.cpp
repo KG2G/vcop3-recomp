@@ -17,6 +17,7 @@
 #include <mutex>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -944,12 +945,59 @@ void netplay_page(float label_w) {
     ImGui::Dummy(ImVec2(0, 4));
     const bool busy = st.state != np::State::Idle;
     ImGui::BeginDisabled(busy);
+    // On-screen keys (a gamepad or a touch screen, e.g. the Steam Deck, has no keyboard): a button by each field shows
+    // them. The name gets letters, the address digits.
+    static bool name_keys = std::getenv("VC3_NETPLAY_KEYS") != nullptr, addr_keys = name_keys;  // (testing: both open)
+    const float keys_w = ImGui::CalcTextSize("Keyboard").x + ImGui::GetStyle().FramePadding.x * 2;
+    auto keys = [&](char* buf, size_t size, bool letters) {
+        static bool upper = true;
+        bool changed = false;
+        const float w = ImGui::GetFrameHeight() * 1.1f, sp = ImGui::GetStyle().ItemSpacing.x;
+        auto row = [&](const char* chars) {
+            ImGui::Dummy(ImVec2(label_w - sp, 0));
+            for (const char* c = chars; *c; ++c) {
+                char k[2] = {*c, 0};
+                if (letters && std::isalpha(static_cast<unsigned char>(*c)))
+                    k[0] = char(upper ? std::toupper(static_cast<unsigned char>(*c)) : std::tolower(static_cast<unsigned char>(*c)));
+                ImGui::SameLine();
+                ImGui::PushID(chars);
+                ImGui::PushID(int(c - chars));
+                if (ImGui::Button(k, ImVec2(w, 0)) && std::strlen(buf) + 1 < size) std::strncat(buf, k, 1), changed = true;
+                ImGui::PopID();
+                ImGui::PopID();
+            }
+        };
+        auto key = [&](const char* label, float width) {  // (Del, Clear, Space ...: after the row's keys)
+            ImGui::SameLine();
+            return ImGui::Button(label, ImVec2(width, 0));
+        };
+        const char* const del = letters ? "Del##n" : "Del##a";
+        const char* const clear = letters ? "Clear##n" : "Clear##a";
+        const float wide = w * 2 + sp;
+        row("1234567890");
+        if (key(del, wide) && buf[0]) buf[std::strlen(buf) - 1] = 0, changed = true;
+        if (!letters) {
+            row(".:");
+            if (key(clear, wide) && buf[0]) buf[0] = 0, changed = true;
+            return changed;
+        }
+        row("qwertyuiop");
+        if (key(clear, wide) && buf[0]) buf[0] = 0, changed = true;
+        row("asdfghjkl-");
+        if (key(upper ? "abc" : "ABC", wide)) upper = !upper;
+        row("zxcvbnm_.");
+        if (key("Space", wide + w + sp) && std::strlen(buf) + 1 < size) std::strcat(buf, " "), changed = true;
+        return changed;
+    };
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Your name");
     ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(-(keys_w + ImGui::GetStyle().ItemSpacing.x));
     ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name);
     keep_typed(name, sizeof name, typed_name);
+    ImGui::SameLine();
+    if (ImGui::Button(name_keys ? "Hide##nk" : "Keyboard##nk", ImVec2(keys_w, 0))) name_keys = !name_keys;
+    if (name_keys && keys(name, sizeof name, true)) typed_name = name, save();
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Host a game");
@@ -984,27 +1032,15 @@ void netplay_page(float label_w) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Host's address");
     ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(-90);
+    const float join_w = 90.0f;
+    ImGui::SetNextItemWidth(-(keys_w + join_w + ImGui::GetStyle().ItemSpacing.x * 2));
     const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address, ImGuiInputTextFlags_EnterReturnsTrue);
     keep_typed(address, sizeof address, typed_address);
     ImGui::SameLine();
+    if (ImGui::Button(addr_keys ? "Hide##ak" : "Keyboard##ak", ImVec2(keys_w, 0))) addr_keys = !addr_keys;
+    ImGui::SameLine();
     bool join = ImGui::Button("Join", ImVec2(-1, 0)) || enter;
-    {
-        // A keypad for the address: typing with a gamepad or a touch screen (Steam Deck) without an on-screen keyboard.
-        ImGui::Dummy(ImVec2(label_w - ImGui::GetStyle().ItemSpacing.x, 0));
-        static const char* const kKeys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":"};
-        const float w = ImGui::GetFrameHeight() * 1.1f;
-        bool changed = false;
-        for (const char* k : kKeys) {
-            ImGui::SameLine();
-            if (ImGui::Button(k, ImVec2(w, 0)) && std::strlen(address) + 1 < sizeof address) std::strcat(address, k), changed = true;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Del") && address[0]) address[std::strlen(address) - 1] = 0, changed = true;
-        ImGui::SameLine();
-        if (ImGui::Button("Clear") && address[0]) address[0] = 0, changed = true;
-        if (changed) typed_address = address, save();
-    }
+    if (addr_keys && keys(address, sizeof address, false)) typed_address = address, save();
     if (join) {
         save();
         err.clear();
