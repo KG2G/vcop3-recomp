@@ -114,9 +114,17 @@ target_include_directories(vc3 PRIVATE src)
 target_link_libraries(vc3 PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,vc3_runtime>)
 target_compile_options(vc3 PRIVATE -Wall -Wextra)
 if(WIN32)
-  # The program's icon (tools/windows/vc3.rc).
+  # The program's icon (Explorer, the taskbar): the AppImage icon, made into an .ico at build time.
   enable_language(RC)
-  target_sources(vc3 PRIVATE ${PROJECT_SOURCE_DIR}/tools/windows/vc3.rc)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(VC3_ICO ${CMAKE_CURRENT_BINARY_DIR}/vc3.ico)
+  set(VC3_PNG ${PROJECT_SOURCE_DIR}/tools/appimage/vc3-recomp.png)
+  add_custom_command(OUTPUT ${VC3_ICO}
+                     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/windows/make_ico.py ${VC3_PNG} ${VC3_ICO}
+                     DEPENDS ${VC3_PNG} ${PROJECT_SOURCE_DIR}/tools/windows/make_ico.py)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/vc3.rc "1 ICON \"${VC3_ICO}\"\n")
+  set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/vc3.rc PROPERTIES OBJECT_DEPENDS ${VC3_ICO})
+  target_sources(vc3 PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/vc3.rc)
   # A windowed program (no console; output goes to vc3.log), a 64 MiB stack for every thread
   # (the recompiled code nests deeply; Windows' default is 1 MiB), and the MinGW runtime linked
   # in, so the .exe needs only SDL3.dll and the system's Vulkan loader.
