@@ -356,6 +356,12 @@ void controls_page(float label_w) {
                 if (ImGui::Selectable(d.label.c_str(), d.id == aim)) settings::set(key_of(p, "aim").c_str(), d.id);
             ImGui::EndCombo();
         }
+        if (aim == "none") {  // (the player is off: no gamepad, settings or buttons to show)
+            ImGui::SetCursorPosX(label_w);
+            ImGui::TextColored(ImVec4(0.62f, 0.66f, 0.74f, 1.0f), "This player is off: no aiming and no buttons.");
+            ImGui::PopID();
+            continue;
+        }
         // Gamepad slot
         const std::string pad = settings::get(key_of(p, "pad").c_str());
         auto pad_label = [](int slot) {

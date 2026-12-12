@@ -1577,6 +1577,8 @@ void update() {
                 if (in.kind == Input::kMouse && p.raw && in.code < 32) pr[a] += raw_presses[i][in.code];
             }
         }
+        if (p.aim == "none")  // (Aiming device None: the player is off, buttons too)
+            for (int a = 0; a < kButtons; ++a) st[a] = false, pr[a] = 0;
         // Off-screen reload (option): a trigger pull with the aim at the edge of what it can reach (where a
         // light gun pointed away from the screen ends up) is a reload; that pull stays one until it's let go (else
         // moving back onto the screen with the trigger held would fire).

@@ -472,6 +472,7 @@ void frame(SDL_Window* win) {
             const bool feel = std::strstr(key, "_rumble") || std::strstr(key, "_adaptive_triggers");  // (the gamepad: always)
             if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
             if (feel && settings::get((std::string(key, 3) + "pad").c_str()) == "0") continue;  // (no gamepad)
+            if (feel && settings::get((std::string(key, 3) + "aim").c_str()) == "none") continue;  // (the player is off)
             if (feel) {
             } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
