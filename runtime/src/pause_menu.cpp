@@ -30,7 +30,10 @@ namespace {
 ImGuiContext* g_ctx = nullptr;
 int g_w = 0, g_h = 0, g_x = 0, g_y = 0;  // the panel: size and place in the window (pixels)
 float g_scale = 0;
-enum class Page { kMain, kOptions } g_page = Page::kMain;
+// Main: Resume, Options, Exit. Options: the categories (as the launcher's tabs). Category: one category's settings.
+enum class Page { kMain, kOptions, kCategory } g_page = Page::kMain;
+int g_cat = 0;              // the category shown (kCategory)
+bool g_focus_cat = false;   // back on Options: the cursor to the category just left
 bool g_focus_first = false, g_exit = false, g_to_launcher = false, g_saving = true;
 // What the renderer draws (ui()): the newest picture's triangles, and the textures they use (by our own id).
 std::mutex g_ui_m;
@@ -44,7 +47,7 @@ void publish(std::shared_ptr<const gpu::dev::UiDraw> d) {
     g_ui = std::move(d);
 }
 Uint64 g_last_ns = 0;
-float g_content_h[2] = {0, 0};  // each page's height as last laid out (the panel fits it)
+float g_content_h[3] = {0, 0, 0};  // each page's height as last laid out (the panel fits it): main, category, options
 int g_page_frames = 0;  // frames drawn since the page (or the menu) opened
 // Options: the keyboard / gamepad focus is on Back (last frame): Down from there scrolls the list to its top.
 bool g_back_focused = false;
@@ -63,12 +66,21 @@ int arrow_dir(SDL_Keycode k) {
 }
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
-// The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "offscreen_reload",
-                                    "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro", "p1_gyro_sensitivity",
-                                    "p2_pad_mode", "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
-                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_rumble",
-                                    "p2_adaptive_triggers", "skip_launcher"};
+// The live settings (key, as in settings.cpp), by category -- the launcher's tabs.
+struct Category {
+    const char* title;
+    std::vector<const char*> keys;
+};
+const Category kCategories[] = {
+    {"Graphics", {"wide_hud", "haze"}},
+    {"Display", {"fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size"}},
+    {"Sound", {"volume", "music_volume", "sfx_volume"}},
+    {"Controls", {"offscreen_reload", "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro",
+                  "p1_gyro_sensitivity", "p1_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_pad_mode",
+                  "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
+                  "p2_mouse_sensitivity", "p2_rumble", "p2_adaptive_triggers"}},
+    {"Game", {"skip_launcher"}},
+};
 
 void destroy() {
     if (g_ctx) {
@@ -156,7 +168,11 @@ void close() {
 }
 // Back: from Options to the menu, from the menu to the game.
 void back() {
-    if (g_page == Page::kOptions) {
+    if (g_page == Page::kCategory) {
+        g_page = Page::kOptions;
+        g_focus_cat = true;
+        g_back_focused = false;
+    } else if (g_page == Page::kOptions) {
         g_page = Page::kMain;
         g_focus_first = true;
     } else {
@@ -228,7 +244,13 @@ void netplay_tick() {
 void set_saving(bool on) { g_saving = on; }
 void test_open(bool want, bool options) {
     if (want && !pause::menu_open()) open();
-    if (want && options) g_page = Page::kOptions;
+    if (want && options) {
+        // VC3_TEST_PAUSE_PAGE=options: the categories; a category's name (e.g. controls): that category.
+        g_page = Page::kOptions;
+        const char* pg = std::getenv("VC3_TEST_PAUSE_PAGE");
+        for (int c = 0; pg && c < int(std::size(kCategories)); ++c)
+            if (!SDL_strcasecmp(pg, kCategories[c].title)) g_page = Page::kCategory, g_cat = c;
+    }
     if (!want && pause::menu_open()) close();
 }
 bool exit_requested() { return g_exit; }
@@ -325,14 +347,15 @@ void frame(SDL_Window* win) {
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     if (ww <= 0 || wh <= 0) return;
     const float scale = std::clamp(float(wh) / 720.0f, 0.8f, 3.0f);
-    const int page = g_page == Page::kMain ? 0 : 1;
+    const int page = g_page == Page::kMain ? 0 : g_page == Page::kCategory ? 1 : 2;
     static int last_page = -1;
     static unsigned last_open = ~0u;
-    if (page != last_page || pause::resumes() != last_open) g_page_frames = 0;  // a page / the menu opened
-    last_page = page;
+    const int page_key = page * 16 + (page == 1 ? g_cat : 0);
+    if (page_key != last_page || pause::resumes() != last_open) g_page_frames = 0;  // a page / the menu opened
+    last_page = page_key;
     last_open = pause::resumes();
     ++g_page_frames;
-    const float want_h = g_content_h[page] > 0 ? g_content_h[page] : (page ? 560.0f : 330.0f) * scale;
+    const float want_h = g_content_h[page] > 0 ? g_content_h[page] : (page == 1 ? 560.0f : 330.0f) * scale;
     const int pw = std::min(ww - 8, int(560 * scale)), ph = std::min(wh - 8, int(want_h + 0.5f));
     ensure(pw, ph, scale);
     if (!g_ctx) return;
@@ -350,7 +373,12 @@ void frame(SDL_Window* win) {
     ImGui::SetNextWindowSize(io.DisplaySize);
     ImGui::Begin("pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::SetWindowFontScale(1.6f);
-    ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), g_page == Page::kMain ? "PAUSED" : "OPTIONS");
+    std::string title = g_page == Page::kMain ? "PAUSED" : "OPTIONS";
+    if (g_page == Page::kCategory) {
+        title = kCategories[g_cat].title;
+        for (char& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    }
+    ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "%s", title.c_str());
     if (netplay::in_game()) {  // (netplay) who paused: both PCs agree once the games are frozen
         const int s = netplay::sync_paused_by(), by = s >= 0 ? s : g_np_by;
         if (by >= 0) {
@@ -375,6 +403,19 @@ void frame(SDL_Window* win) {
         ImGui::Spacing();
         if (ImGui::Button("Exit to launcher", ImVec2(bw, 0))) g_to_launcher = true;
         if (ImGui::Button("Exit to desktop", ImVec2(bw, 0))) g_exit = true;
+    } else if (g_page == Page::kOptions) {
+        if (g_focus_first) ImGui::SetKeyboardFocusHere(), ImGui::SetNavCursorVisible(true), g_focus_first = false;
+        for (int c = 0; c < int(std::size(kCategories)); ++c) {
+            if (g_focus_cat && c == g_cat) ImGui::SetKeyboardFocusHere(), ImGui::SetNavCursorVisible(true), g_focus_cat = false;
+            if (ImGui::Button(kCategories[c].title, ImVec2(bw, 0))) {
+                g_page = Page::kCategory;
+                g_cat = c;
+                g_focus_first = true;
+                g_list_h = 0;  // (another category: its rows' height is measured again)
+            }
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Back", ImVec2(bw, 0))) back();
     } else {
         const float label_w = bw * 0.48f;
         bool first = g_focus_first;
@@ -400,13 +441,14 @@ void frame(SDL_Window* win) {
         if (focus_last) g_focus_last_row = false;
         bool first_row = true;
         std::string last_row;
-        for (const char* key : kOptionKeys) {
+        for (const char* key : kCategories[g_cat].keys) {
             const settings::Option* o = find_option(key);
             if (!o || settings::crosshair_row_hidden(key)) continue;  // (as in the launcher)
             // A player's stick settings: only while they aim with a gamepad stick (the aim speed also for keys).
             std::string label = o->label;
             const bool feel = std::strstr(key, "_rumble") || std::strstr(key, "_adaptive_triggers");  // (the gamepad: always)
             if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
+            if (feel && settings::get((std::string(key, 3) + "pad").c_str()) == "0") continue;  // (no gamepad)
             if (feel) {
                 label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
             } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
@@ -472,7 +514,7 @@ void frame(SDL_Window* win) {
     g_content_h[page] = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y + hidden_h;
     // Options: also only once the rows' height is known and unchanged -- the first frame lays them out in whatever room
     // there is (any panel size looks "fitted" then), and showing it made the panel jump when the page opened.
-    const bool list_known = page == 0 || (list_before > 0 && std::abs(g_list_h - list_before) < 0.5f);
+    const bool list_known = page != 1 || (list_before > 0 && std::abs(g_list_h - list_before) < 0.5f);
     // (A page's first two frames aren't shown either: the keyboard / gamepad focus frame only appears on its third.)
     const bool fitted = g_page_frames >= 3 && list_known && (std::abs(int(g_content_h[page] + 0.5f) - ph) <= 1 || ph >= wh - 8);
     // Down past the last row goes round to the first, up from the first to the last (as in the launcher).

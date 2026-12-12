@@ -359,6 +359,7 @@ void controls_page(float label_w) {
         // Gamepad slot
         const std::string pad = settings::get(key_of(p, "pad").c_str());
         auto pad_label = [](int slot) {
+            if (slot == 0) return std::string("None");
             std::string l = "Gamepad " + std::to_string(slot);
             if (slot >= 1 && slot <= int(g_pads.size())) l += std::string(" - ") + SDL_GetGamepadName(g_pads[size_t(slot - 1)]);
             else l += " (not connected)";
@@ -369,7 +370,7 @@ void controls_page(float label_w) {
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##pad", pad_label(std::atoi(pad.c_str())).c_str())) {
-            for (int s = 1; s <= 4; ++s)
+            for (int s = 0; s <= 4; ++s)  // (0: none -- no gamepad for this player)
                 if (ImGui::Selectable(pad_label(s).c_str(), std::atoi(pad.c_str()) == s))
                     settings::set(key_of(p, "pad").c_str(), std::to_string(s));
             ImGui::EndCombo();
@@ -396,6 +397,7 @@ void controls_page(float label_w) {
                                  "rumble", "adaptive_triggers"}) {
             const bool feel = !std::strcmp(what, "rumble") || !std::strcmp(what, "adaptive_triggers");  // (the gamepad: always)
             if (!std::strcmp(what, "adaptive_triggers") && no_dualsense) continue;
+            if (feel && std::atoi(pad.c_str()) == 0) continue;  // (no gamepad)
             if (feel) {
             } else if (!std::strcmp(what, "gyro_sensitivity") && !gyro_on) continue;  // (only while gyro aiming is on)
             else if (!std::strncmp(what, "gyro", 4) && (!stick || no_gyro)) continue;

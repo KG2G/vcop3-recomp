@@ -340,7 +340,7 @@ int main(int argc, char** argv) {
         if (static const char* tp = std::getenv("VC3_TEST_PAUSE"); tp && std::strchr(tp, ':')) {
             static int state = 0;
             const double t = double(SDL_GetTicks() - started) / 1000.0, at = std::atof(tp), d = std::atof(std::strchr(tp, ':') + 1);
-            static const bool options = std::getenv("VC3_TEST_PAUSE_PAGE") && !std::strcmp(std::getenv("VC3_TEST_PAUSE_PAGE"), "options");
+            static const bool options = std::getenv("VC3_TEST_PAUSE_PAGE") != nullptr;  // (options, or a category: pause_menu)
             if (state == 0 && t >= at) state = 1, pause_menu::test_open(true, options);
             if (state == 1 && t >= at + d) state = 2, pause_menu::test_open(false);
         }
