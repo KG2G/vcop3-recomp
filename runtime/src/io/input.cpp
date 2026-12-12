@@ -1254,9 +1254,15 @@ bool feel_on(int p, const char* what, const char* env) {
     if (const char* e = std::getenv(env); e && *e) return std::strcmp(e, "0") != 0;
     return setting(p, what) == "1";
 }
+// Player 2 on the same gamepad as player 1 (who isn't off): that gamepad follows player 1's rumble / trigger settings.
+bool shares_p1_pad(int p) {
+    return p == 1 && g_p[0].aim != "none" && player_pad(g_p[1]) && player_pad(g_p[1]) == player_pad(g_p[0]);
+}
 void apply_rumble() {
     for (int p = 0; p < 2; ++p) {
-        g_rumble_on[p].store(feel_on(p, "rumble", "VC3_RUMBLE"), std::memory_order_relaxed);
+        // (a player who is off, or player 2 on player 1's gamepad: none)
+        g_rumble_on[p].store(g_p[p].aim != "none" && !shares_p1_pad(p) && feel_on(p, "rumble", "VC3_RUMBLE"),
+                             std::memory_order_relaxed);
         const uint64_t r = g_rumble_req[p].exchange(0, std::memory_order_relaxed);
         if (!r) continue;
         SDL_Gamepad* g = player_pad(g_p[p]);
@@ -1353,9 +1359,15 @@ void trigger_weapon(int p, int type, bool empty) {
 
 void update_triggers(bool off) {
     for (int p = 0; p < 2; ++p) {
-        const bool on = !off && feel_on(p, "adaptive_triggers", "VC3_ADAPTIVE_TRIGGERS");
+        // (a player who is off: their triggers free)
+        const bool on = !off && g_p[p].aim != "none" && feel_on(p, "adaptive_triggers", "VC3_ADAPTIVE_TRIGGERS");
         SDL_Gamepad* g = player_pad(g_p[p]);
         TrigSent& sent = g_trig_sent[p];
+        if (shares_p1_pad(p)) {  // player 1's gamepad: theirs to set (once player 2 sent something, player 1 sends again)
+            if (sent.pad) g_trig_sent[0] = TrigSent{};
+            sent = TrigSent{};
+            continue;
+        }
         if (!g || SDL_GetGamepadType(g) != SDL_GAMEPAD_TYPE_PS5) {
             sent = TrigSent{};
             continue;
