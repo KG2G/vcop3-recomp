@@ -32,6 +32,7 @@ recompiled from.
 - Input: mouse, keyboard and gamepads (also gyro aiming on pads with motion sensors); lightguns that act
   as a mouse (e.g. Sinden, GUN4IR) or a joystick, and Wiimotes (with a sensor bar), can aim for each player
   separately.
+- Netplay (experimental): both PCs need to run the game well on their own; the slower one sets the pace.
 
 ## Playing a release build
 
@@ -84,6 +85,12 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   them with Windows over Bluetooth first). A Wiimote's Nunchuk works too (experimental): Z is the pedal (E.S. slow motion) and C
   changes weapon by default; its buttons and stick can be set like the Wiimote's (Set, then press them). Windows moves its cursor with every mouse, so there give each player their own
   device rather than pairing one with "System mouse".
+- **Netplay** (experimental): two-player over a home network or the internet. One player hosts (over the internet, with the
+  UDP port forwarded to the host PC on its router), the other joins with the host's address; Windows and Linux
+  play together. In the lobby the host picks who is player 1, the input delay (automatic from the connection, or
+  1-10 frames) and the game settings for both (difficulty, region, cheats; the lobby keeps its own, apart from
+  playing alone). Both PCs run the whole game in step, so the slower one sets the pace: netplay needs more from a
+  PC than playing alone. On-screen keyboards for the name, address and port work with a controller (Steam Deck).
 - **Game files**: install as above.
 - **Updates**: when the launcher starts it checks GitHub for a newer version (Game > Updates >
   Check for updates, on by default). If there is one, its changes are shown and you choose whether
