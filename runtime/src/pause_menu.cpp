@@ -116,6 +116,8 @@ void ensure(int w, int h, float scale) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.KeyRepeatDelay = 0.45f;  // (as the launcher: a slightly long press moved two rows)
+    io.KeyRepeatRate = 0.07f;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     // Drawn by the game's renderer on the GPU (see frame()): its textures handed over by us, big meshes in parts.
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;

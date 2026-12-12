@@ -898,7 +898,7 @@ void netplay_resume() {
 void netplay_page(float label_w) {
     namespace np = netplay;
     const np::Status st = np::status();
-    static char name[13] = "", address[80] = "";  // (names: 12 characters at most)
+    static char name[13] = "", address[65] = "";  // (names: 12 characters at most, addresses 64)
     static int port = np::kDefaultPort;
     static bool init = false;
     static std::string err;
@@ -993,7 +993,12 @@ void netplay_page(float label_w) {
     ImGui::TextUnformatted("Your name");
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(-(keys_w + ImGui::GetStyle().ItemSpacing.x));
-    ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name);
+    // (only these characters can be typed: letters, digits, space, - _ . -- at most 12, the buffer's size)
+    auto name_chars = [](ImGuiInputTextCallbackData* d) -> int {
+        const ImWchar c = d->EventChar;
+        return (c < 128 && (std::isalnum(int(c)) || c == ' ' || c == '-' || c == '_' || c == '.')) ? 0 : 1;
+    };
+    ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name, ImGuiInputTextFlags_CallbackCharFilter, name_chars);
     keep_typed(name, sizeof name, typed_name);
     ImGui::SameLine();
     if (ImGui::Button(name_keys ? "Hide##nk" : "Keyboard##nk", ImVec2(keys_w, 0))) name_keys = !name_keys;
@@ -1034,7 +1039,12 @@ void netplay_page(float label_w) {
     ImGui::SameLine(label_w);
     const float join_w = 90.0f;
     ImGui::SetNextItemWidth(-(keys_w + join_w + ImGui::GetStyle().ItemSpacing.x * 2));
-    const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address, ImGuiInputTextFlags_EnterReturnsTrue);
+    auto addr_chars = [](ImGuiInputTextCallbackData* d) -> int {  // (an IP or a host name, and a port)
+        const ImWchar c = d->EventChar;
+        return (c < 128 && (std::isalnum(int(c)) || c == '.' || c == ':' || c == '-')) ? 0 : 1;
+    };
+    const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address,
+                                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter, addr_chars);
     keep_typed(address, sizeof address, typed_address);
     ImGui::SameLine();
     if (ImGui::Button(addr_keys ? "Hide##ak" : "Keyboard##ak", ImVec2(keys_w, 0))) addr_keys = !addr_keys;
@@ -1180,6 +1190,10 @@ bool run() {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;  // our own settings file, not imgui.ini
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    // A held direction repeats only after 0.45 s (ImGui's 0.275 s: a slightly long D-pad press moved two rows), then
+    // a row every 70 ms.
+    io.KeyRepeatDelay = 0.45f;
+    io.KeyRepeatRate = 0.07f;
     io.FontGlobalScale = 1.25f * ui;
     style(ui);
     ImGui_ImplSDL3_InitForSDLRenderer(win, ren);

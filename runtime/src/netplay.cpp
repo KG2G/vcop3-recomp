@@ -125,6 +125,21 @@ struct Reader {
     std::string str() { const size_t k = u8(); std::string s; for (size_t i = 0; i < k && ok; ++i) s += char(u8()); return s; }
 };
 
+// Text from the other PC (or typed): plain printable ASCII only, at most `max` characters. Names and messages are only
+// ever shown and logged as text (never run, never a format string); this also keeps control characters, newlines (the
+// log, settings.ini) and odd bytes out.
+std::string clean(const std::string& s, size_t max) {
+    std::string o;
+    for (char c : s) {
+        if (o.size() >= max) break;
+        if (c >= 0x20 && c <= 0x7e) o += c;
+    }
+    while (!o.empty() && o.back() == ' ') o.pop_back();
+    while (!o.empty() && o.front() == ' ') o.erase(o.begin());
+    return o;
+}
+constexpr size_t kNameMax = 12;
+
 Buf packet(Type t) {
     Buf b;
     for (char c : kMagic) b.u8(uint8_t(c));
@@ -133,6 +148,13 @@ Buf packet(Type t) {
     return b;
 }
 uint8_t game_value(uint8_t v, uint8_t lo, uint8_t hi) { return v == kMenu ? kMenu : std::clamp(v, lo, hi); }
+// (values from the other PC go into the game: only ones the options offer)
+uint8_t weapon_value(uint8_t v) {
+    for (uint8_t ok : {0, 3, 4, 5, 6, 10, 11, 99})
+        if (v == ok) return v;
+    return 0;
+}
+uint16_t aspect_value(uint16_t v) { return v == 0 || v == 0xFFFF ? v : std::clamp<uint16_t>(v, 1000, 4000); }
 void put_lobby(Buf& b, const Lobby& l) {
     b.u32(l.seq); b.u32(l.settings_seq); b.u8(l.host_slot); b.u8(l.delay_auto); b.u8(l.delay_frames);
     b.u8(l.difficulty); b.u8(l.life); b.u8(l.collision); b.u8(l.looseness); b.u8(l.region); b.u8(l.cheats); b.u8(l.weapon);
@@ -143,9 +165,9 @@ Lobby get_lobby(Reader& r) {
     l.seq = r.u32(); l.settings_seq = r.u32(); l.host_slot = r.u8() & 1; l.delay_auto = r.u8() & 1;
     l.delay_frames = std::clamp<uint8_t>(r.u8(), 1, 10);
     l.difficulty = game_value(r.u8(), 0, 4); l.life = game_value(r.u8(), 1, 9); l.collision = game_value(r.u8(), 1, 5);
-    l.looseness = game_value(r.u8(), 0, 9); l.region = game_value(r.u8(), 0, 1); l.cheats = r.u8() & 31; l.weapon = r.u8();
+    l.looseness = game_value(r.u8(), 0, 9); l.region = game_value(r.u8(), 0, 1); l.cheats = r.u8() & 31; l.weapon = weapon_value(r.u8());
     l.host_ready = r.u8() & 1; l.guest_ready = r.u8() & 1; l.starting = r.u8() & 1;
-    l.delay_fixed = std::clamp<uint8_t>(r.u8(), 1, 12); l.aspect_milli = r.u16();
+    l.delay_fixed = std::clamp<uint8_t>(r.u8(), 1, 12); l.aspect_milli = [](uint16_t v) { return v ? std::clamp<uint16_t>(v, 1000, 4000) : uint16_t(0); }(r.u16());
     return l;
 }
 
@@ -209,7 +231,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
     }
     if (g_st.is_host) {
         if (t == kHello) {
-            const std::string name = r.str(), build = r.str();
+            const std::string name = clean(r.str(), kNameMax), build = clean(r.str(), 64);
             if (!r.ok) return;
             const uint16_t aspect = r.u16();
             if (g_st.state == State::Connected && !from_peer) {
@@ -230,8 +252,8 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
             if (g_st.state != State::Connected) {
                 g_peer = from;
                 g_st.state = State::Connected;
-                g_guest_aspect = r.ok ? aspect : kAspectUnknown;
-                g_st.peer_name = name.empty() ? "Player" : name.substr(0, 12);
+                g_guest_aspect = r.ok ? aspect_value(aspect) : kAspectUnknown;
+                g_st.peer_name = name.empty() ? "Player" : name;
                 g_st.peer_address = addr_text(from);
                 g_st.message = g_st.peer_name + " joined";
                 std::fprintf(stderr, "[netplay] a player joined from %s\n", g_st.peer_address.c_str());
@@ -274,11 +296,11 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
     } else {
         if (!same_addr(from, g_peer)) return;  // (guest: only the host we asked for)
         if (t == kWelcome) {
-            const std::string name = r.str();
+            const std::string name = clean(r.str(), kNameMax);
             if (!r.ok) return;
             if (g_st.state != State::Connected) {
                 g_st.state = State::Connected;
-                g_st.peer_name = name.empty() ? "Host" : name.substr(0, 12);
+                g_st.peer_name = name.empty() ? "Host" : name;
                 g_st.peer_address = addr_text(from);
                 g_st.message.clear();
                 std::fprintf(stderr, "[netplay] connected to the host at %s\n", g_st.peer_address.c_str());
@@ -287,7 +309,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
             return;
         }
         if (t == kDeny) {
-            std::string why = r.str();
+            std::string why = clean(r.str(), 120);
             if (why.rfind("Different version", 0) == 0) why = "The host is running a different version of the game: use the same release";
             std::fprintf(stderr, "[netplay] the host said no: %s\n", why.c_str());
             g_st.message = why;
@@ -523,7 +545,7 @@ bool host(const std::string& name, uint16_t port, std::string& err) {
         g_st = Status{};
         g_st.state = State::Hosting;
         g_st.is_host = true;
-        g_st.my_name = name.empty() ? "Host" : name.substr(0, 12);
+        g_st.my_name = clean(name, kNameMax).empty() ? "Host" : clean(name, kNameMax);
         load_saved(g_st.lobby);
         g_st.message = "Waiting for the other player on port " + std::to_string(port);
     }
@@ -561,7 +583,7 @@ bool join(const std::string& name, const std::string& address, std::string& err)
         g_st = Status{};
         g_st.state = State::Joining;
         g_st.is_host = false;
-        g_st.my_name = name.empty() ? "Player" : name.substr(0, 12);
+        g_st.my_name = clean(name, kNameMax).empty() ? "Player" : clean(name, kNameMax);
         g_st.message = "Connecting to " + addr_text(to) + "...";
         std::fprintf(stderr, "[netplay] joining %s\n", addr_text(to).c_str());
         g_peer = to;
