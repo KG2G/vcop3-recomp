@@ -387,10 +387,20 @@ void controls_page(float label_w) {
             const int slot = std::atoi(pad.c_str());
             return slot >= 1 && slot <= int(g_pads.size()) && !SDL_GamepadHasSensor(g_pads[size_t(slot - 1)], SDL_SENSOR_GYRO);
         }();
-        for (const char* what : {"mouse_sensitivity", "pad_mode", "pad_sensitivity", "pad_deadzone", "pad_curve", "gyro", "gyro_sensitivity"}) {
-            if (!std::strcmp(what, "gyro_sensitivity") && !gyro_on) continue;  // (only while gyro aiming is on)
-            if (!std::strncmp(what, "gyro", 4) && (!stick || no_gyro)) continue;
-            if (!std::strcmp(what, "mouse_sensitivity")) {
+        // (Adaptive triggers: not for a connected gamepad other than a DualSense; not connected: shown.)
+        const bool no_dualsense = [&] {
+            const int slot = std::atoi(pad.c_str());
+            return slot >= 1 && slot <= int(g_pads.size()) && SDL_GetGamepadType(g_pads[size_t(slot - 1)]) != SDL_GAMEPAD_TYPE_PS5;
+        }();
+        for (const char* what : {"mouse_sensitivity", "pad_mode", "pad_sensitivity", "pad_deadzone", "pad_curve", "gyro", "gyro_sensitivity",
+                                 "rumble", "adaptive_triggers"}) {
+            const bool feel = !std::strcmp(what, "rumble") || !std::strcmp(what, "adaptive_triggers");  // (the gamepad: always)
+            if (!std::strcmp(what, "adaptive_triggers") && no_dualsense) continue;
+            if (feel) {
+            } else if (!std::strcmp(what, "gyro_sensitivity") && !gyro_on) continue;  // (only while gyro aiming is on)
+            else if (!std::strncmp(what, "gyro", 4) && (!stick || no_gyro)) continue;
+            if (feel) {
+            } else if (!std::strcmp(what, "mouse_sensitivity")) {
                 if (!mouse) continue;
             } else if (!stick && !(aim == "keys" && !std::strcmp(what, "pad_sensitivity"))) continue;
             else if (absolute && std::strcmp(what, "pad_mode")) continue;

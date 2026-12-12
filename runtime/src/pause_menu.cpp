@@ -64,10 +64,11 @@ int arrow_dir(SDL_Keycode k) {
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "offscreen_reload", "rumble", "adaptive_triggers",
+const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "offscreen_reload",
                                     "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro", "p1_gyro_sensitivity",
                                     "p2_pad_mode", "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
-                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity", "skip_launcher"};
+                                    "p1_mouse_sensitivity", "p2_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_rumble",
+                                    "p2_adaptive_triggers", "skip_launcher"};
 
 void destroy() {
     if (g_ctx) {
@@ -404,7 +405,11 @@ void frame(SDL_Window* win) {
             if (!o || settings::crosshair_row_hidden(key)) continue;  // (as in the launcher)
             // A player's stick settings: only while they aim with a gamepad stick (the aim speed also for keys).
             std::string label = o->label;
-            if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
+            const bool feel = std::strstr(key, "_rumble") || std::strstr(key, "_adaptive_triggers");  // (the gamepad: always)
+            if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
+            if (feel) {
+                label = std::string(key[1] == '1' ? "P1 " : "P2 ") + label;
+            } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
                 const bool stick = aim == "pad" || aim == "pad_left";
                 if (std::strstr(key, "_mouse_sensitivity")) {

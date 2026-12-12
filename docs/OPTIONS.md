@@ -48,8 +48,8 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_VOLUME` | Master volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |
 | `VC3_MUSIC_VOLUME` | Music volume (music and movie sound), times the master volume | `1` (100%) down to `0` (off) |
 | `VC3_SFX_VOLUME` | Sound effects volume (effects and voices), times the master volume | `1` (100%) down to `0` (off) |
-| `VC3_RUMBLE` | Rumble (a pulse at each shot, a stronger one when hit) | `0` off (default), `1` on |
-| `VC3_ADAPTIVE_TRIGGERS` | Adaptive triggers (DualSense: the fire and reload triggers resist like the weapon in hand) | `1` on (default), `0` off |
+| `VC3_RUMBLE` | Rumble for both players (a pulse at each shot, a stronger one when hit; otherwise each player's own setting) | `0` off (default), `1` on |
+| `VC3_ADAPTIVE_TRIGGERS` | Adaptive triggers for both players (DualSense: the fire and reload triggers resist like the weapon in hand; otherwise each player's own setting) | `1` on (default), `0` off |
 | `VC3_OUTPUTS` | Recoil / lamp outputs (Controls tab) | `1` on (default), `0` off -- see below |
 | `VC3_RECOIL_MS` | Recoil pulse length: how long `P1/P2_CtmRecoil` stays on per shot (Controls tab) | milliseconds, `50` default (in steps of a game frame, 1/60 s) |
 | `VC3_DAMAGE_MS` | Damage pulse length: how long `P1/P2_Damaged` stays on when hit (Controls tab) | milliseconds, `250` default |

@@ -239,17 +239,21 @@ const std::vector<Option> kOptions = {
     VC3_MOUSE_OPTION("p1")
     VC3_MOUSE_OPTION("p2")
 #undef VC3_MOUSE_OPTION
+    // Per player, the player's gamepad (shown in the player's block whatever they aim with). Until v0.1.27 one setting
+    // each for both players ("rumble", "adaptive_triggers": load() carries a value set then over to both).
+#define VC3_FEEL_OPTIONS(P)                                                                                              \
+    {P "_rumble", nullptr, "Controls", "Rumble",                                                                       \
+     "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit.", {{"0", "Off"}, {"1", "On"}}, "0"}, \
+    {P "_adaptive_triggers", nullptr, "Controls", "Adaptive triggers",                                                 \
+     "On a DualSense gamepad, the fire and reload triggers resist like the weapon in hand: each gun feels different.", \
+     {{"1", "On"}, {"0", "Off"}}, "1"},
+    VC3_FEEL_OPTIONS("p1")
+    VC3_FEEL_OPTIONS("p2")
+#undef VC3_FEEL_OPTIONS
     {"offscreen_reload", "VC3_OFFSCREEN_RELOAD", "Controls", "Off-screen reload",
      "Pulling the trigger with the aim off the screen (at its edge or past it) reloads, as on the arcade cabinet; "
      "the reload button still works too. For light guns, and for any other way of aiming.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
-    {"rumble", "VC3_RUMBLE", "Controls", "Rumble",
-     "Gamepad rumble: a short pulse at each shot and a stronger one when you're hit, on each player's "
-     "gamepad.",
-     {{"0", "Off"}, {"1", "On"}}, "0"},
-    {"adaptive_triggers", "VC3_ADAPTIVE_TRIGGERS", "Controls", "Adaptive triggers",
-     "On a DualSense gamepad, the fire and reload triggers resist like the weapon in hand: each gun feels different.",
-     {{"1", "On"}, {"0", "Off"}}, "1"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
      "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
      "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "
@@ -380,12 +384,14 @@ void load() {
     std::ifstream f(g_file);
     std::string line;
     std::set<std::string> seen;  // keys the file sets
+    std::map<std::string, std::string> old_shared;
     while (std::getline(f, line)) {
         line = trim(line);
         if (line.empty() || line[0] == '#' || line[0] == '[') continue;
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
         const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        if (k == "rumble" || k == "adaptive_triggers") old_shared[k] = v;  // (before v0.1.27: both players)
         const Option* o = find(k.c_str());
         if (!o) continue;
         seen.insert(k);
@@ -421,6 +427,11 @@ void load() {
         else
             for (int i = 0; i < 4; ++i) g_values[kPresetKeys[i]] = p->values[i];
     }
+    // Rumble / adaptive triggers of before (one setting for both players): to each player who hasn't one of their own.
+    for (const auto& [k, v] : old_shared)
+        if (v == "0" || v == "1")
+            for (const char* pl : {"p1_", "p2_"})
+                if (!seen.count(pl + k)) g_values[pl + k] = v;
     // The shared gamepad aim speed of before: to each player who hasn't one of their own.
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})

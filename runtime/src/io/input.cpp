@@ -1235,19 +1235,24 @@ void handle_event(const SDL_Event& e) {
 // low (bits 0-15), high (16-31), duration ms (32-63); 0 = none.
 namespace {
 std::atomic<uint64_t> g_rumble_req[2];
-std::atomic<bool> g_rumble_on{false};  // the setting, copied by update() (the game thread only reads this)
+std::atomic<bool> g_rumble_on[2];  // each player's setting, copied by update() (the game thread only reads this)
 }  // namespace
 
 void rumble(int p, float low, float high, int ms) {
-    if (p < 0 || p > 1 || !g_rumble_on.load(std::memory_order_relaxed)) return;
+    if (p < 0 || p > 1 || !g_rumble_on[p].load(std::memory_order_relaxed)) return;
     const auto u16v = [](float v) { return uint64_t(std::clamp(v, 0.0f, 1.0f) * 65535.0f); };
     g_rumble_req[p].store(u16v(low) | u16v(high) << 16 | uint64_t(std::max(1, ms)) << 32, std::memory_order_relaxed);
 }
 
 namespace {
+// A player's rumble / adaptive triggers setting (VC3_RUMBLE / VC3_ADAPTIVE_TRIGGERS, when set, for both players).
+bool feel_on(int p, const char* what, const char* env) {
+    if (const char* e = std::getenv(env); e && *e) return std::strcmp(e, "0") != 0;
+    return setting(p, what) == "1";
+}
 void apply_rumble() {
-    g_rumble_on.store(settings::get("rumble") == "1", std::memory_order_relaxed);
     for (int p = 0; p < 2; ++p) {
+        g_rumble_on[p].store(feel_on(p, "rumble", "VC3_RUMBLE"), std::memory_order_relaxed);
         const uint64_t r = g_rumble_req[p].exchange(0, std::memory_order_relaxed);
         if (!r) continue;
         SDL_Gamepad* g = player_pad(g_p[p]);
@@ -1343,8 +1348,8 @@ void trigger_weapon(int p, int type, bool empty) {
 }
 
 void update_triggers(bool off) {
-    const bool on = !off && settings::get("adaptive_triggers") != "0";
     for (int p = 0; p < 2; ++p) {
+        const bool on = !off && feel_on(p, "adaptive_triggers", "VC3_ADAPTIVE_TRIGGERS");
         SDL_Gamepad* g = player_pad(g_p[p]);
         TrigSent& sent = g_trig_sent[p];
         if (!g || SDL_GetGamepadType(g) != SDL_GAMEPAD_TYPE_PS5) {
@@ -1666,6 +1671,10 @@ bool crosshair(int p, float& x, float& y) {
 bool pad_lacks_gyro(int p) {
     SDL_Gamepad* g = player_pad(g_p[p & 1]);
     return g && !SDL_GamepadHasSensor(g, SDL_SENSOR_GYRO);
+}
+bool pad_not_dualsense(int p) {
+    SDL_Gamepad* g = player_pad(g_p[p & 1]);
+    return g && SDL_GetGamepadType(g) != SDL_GAMEPAD_TYPE_PS5;
 }
 int raw_device_press(const std::string& aim) {
     // (Wiimotes only: their buttons reach no SDL event. Opening one here starts its reader; the game keeps it.)

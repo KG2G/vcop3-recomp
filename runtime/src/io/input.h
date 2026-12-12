@@ -47,10 +47,10 @@ bool is_pause_event(const SDL_Event& e);
 bool is_exit_event(const SDL_Event& e);
 // Forget held keys and buttons (events missed while the pause menu had them).
 void release_held();
-// Gamepad rumble for player p (any thread; applied by update() on that player's gamepad, setting "rumble").
+// Gamepad rumble for player p (any thread; applied by update() on that player's gamepad, setting p1_/p2_rumble).
 // low / high: the two motors' strength 0-1.
 void rumble(int p, float low, float high, int ms);
-// DualSense adaptive triggers (setting "adaptive_triggers"): the weapon player p holds (the game's weapon type,
+// DualSense adaptive triggers (setting p1_/p2_adaptive_triggers): the weapon player p holds (the game's weapon type,
 // -1 = not playing) and whether it's empty (any thread). update_triggers() sends the matching trigger effect to the
 // player's gamepad when it's a DualSense, every main-loop pass; off = none (paused, quitting).
 void trigger_weapon(int p, int type, bool empty);
@@ -69,6 +69,8 @@ struct Device {
 std::vector<Device> aim_devices();
 // Player p's gamepad is connected and has no gyro (the pause menu hides the gyro settings then).
 bool pad_lacks_gyro(int p);
+// Player p's gamepad is connected and isn't a DualSense (the pause menu hides adaptive triggers then).
+bool pad_not_dualsense(int p);
 // Name of an aim device's button n (0 = left, 1 = right, 2 = middle, ...; "mouse:NAME" bindings), null past the last.
 const char* device_button_name(int n);
 // Raw mice / lightguns found, and whether /dev/input could be read (Linux).

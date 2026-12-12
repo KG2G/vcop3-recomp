@@ -266,7 +266,7 @@ void game_outputs() {
         else if (s.recoil_again) s.recoil_again = false, s.recoil = kRecoilVblanks;
         if (hit) s.damaged = kDamageVblanks;
         else if (s.damaged > 0) --s.damaged;
-        // Gamepad rumble (setting "rumble", off by default): a light pulse per shot, a strong one when hit.
+        // Gamepad rumble (settings p1_/p2_rumble, off by default): a light pulse per shot, a strong one when hit.
         if (shot) io::input::rumble(p, 0.25f, 0.55f, 80);
         if (hit) io::input::rumble(p, 0.9f, 0.6f, 250);
         io::input::trigger_weapon(p, playing ? type : -1, playing && mag == 0);  // (DualSense adaptive triggers)
