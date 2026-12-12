@@ -90,6 +90,7 @@ struct DrawState {
     u32 cull_face = 0x405;
     bool gpu_two_sided = false;  // fragment shader picks back colours by facing
     bool full_screen_2d = false; // 2D draw covering the whole surface (widescreen: stretched)
+    bool half_screen_2d = false; // 2D draw covering the left or right half, full height (two players' damage flash)
     bool big_mesh = false;       // 64+ vertices
     // Textured with real image content (tiny textures, like the 8x8 fill behind letterbox
     // bars, count as solid colour).
@@ -120,6 +121,8 @@ struct DrawState {
         const bool full_w = x0 <= 2.0f && x1 >= float(surf.width) - 2.0f;
         const bool full_h = y0 <= 2.0f && y1 >= float(surf.height) - 2.0f;
         full_screen_2d = flat && full_w && (full_h || !textured());
+        const float mid = float(surf.width) / 2;
+        half_screen_2d = flat && full_h && ((x0 <= 2.0f && std::fabs(x1 - mid) <= 2.0f) || (std::fabs(x0 - mid) <= 2.0f && x1 >= float(surf.width) - 2.0f));
     }
     bool stencil_test = false;
     u32 stencil_func = 0x207, stencil_ref = 0, stencil_func_mask = 0xFF, stencil_write_mask = 0xFF;

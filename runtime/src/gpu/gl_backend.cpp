@@ -1694,7 +1694,9 @@ void setup_draw(const DrawState& d, dev::Program prog) {
                                     // The same buffer carries the mission-load map, a 3D scene rendered
                                     // into it (4:3 content, keeps its shape); the static is flat noise.
                                     !had_3d_this_frame(d.tex[0].base) && !shown_outside_gameplay(d.tex[0].base, d);
-    const bool stretch = (d.full_screen_2d && (!d.textured() || copies_wide || effect_layer)) || centred_transition;
+    // (A half-screen layer -- a player's damage flash in a two-player game -- stretches the same way: its half of the
+    // 4:3 picture becomes its side of the widescreen, out to the edge.)
+    const bool stretch = ((d.full_screen_2d || d.half_screen_2d) && (!d.textured() || copies_wide || effect_layer)) || centred_transition;
     // A full-screen copy of a widened target reads all of it, whatever the destination
     // (blur and glow passes copy the scene into smaller buffers).
     // A mesh drawing the widened scene back over (nearly) the whole screen is a screen

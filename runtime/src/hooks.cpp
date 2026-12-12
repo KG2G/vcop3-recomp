@@ -277,6 +277,7 @@ void game_outputs() {
         o::set(id(o::P1_Life), lives);
         // Turbo fire for the weapons that fire once per pull (not the G36C, MP7 and LMG249).
         io::set_single_shot_weapon(p, playing && type != 2 && type != 3 && type != 10);
+        if (hit && std::getenv("VC3_TRACE_OUTPUTS")) std::fprintf(stderr, "[outputs] P%d hit (%d lives)\n", p + 1, lives);
         if (shot && std::getenv("VC3_TRACE_OUTPUTS")) std::fprintf(stderr, "[outputs] P%d shot (%d left)\n", p + 1, mag);
         if (hit && std::getenv("VC3_TRACE_OUTPUTS")) std::fprintf(stderr, "[outputs] P%d hit (%d lives)\n", p + 1, lives);
     }
