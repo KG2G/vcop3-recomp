@@ -281,7 +281,9 @@ bool handle_event(SDL_Window* win, const SDL_Event& e) {
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: {
             const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-            if (down && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+            // B or Back (Select / View): out of Options, and from the menu back to the game.
+            if (down && (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
                 back();
                 break;
             }

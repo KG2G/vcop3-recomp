@@ -859,6 +859,10 @@ struct Player {
 Player g_p[2];
 float g_mouse_sens[2] = {1.0f, 1.0f};  // mouse sensitivity (main thread: update() sets, handle_event() reads)
 std::vector<SDL_Gamepad*> g_pads;  // connection order
+// Gamepad buttons held when the pause menu closed (the B / Back that closed it): the game sees them only once they
+// were let go (else Back, also the coin button, put a coin in).
+std::mutex g_pad_block_m;
+std::vector<std::pair<SDL_Gamepad*, int>> g_pad_block;
 // Joysticks SDL doesn't know as a gamepad (light guns in joystick mode, ...), open while a player aims with one.
 // Gyro aiming: each gamepad's turn (radians) since update() last took it, summed from its sensor's samples.
 struct Gyro {
@@ -953,7 +957,14 @@ bool held(const Player& p, const Input& in) {
             if (!g) return false;
             if (in.code >= 100)
                 return SDL_GetGamepadAxis(g, in.code == 100 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000;
-            return SDL_GetGamepadButton(g, SDL_GamepadButton(in.code));
+            const bool down = SDL_GetGamepadButton(g, SDL_GamepadButton(in.code));
+            std::lock_guard lk(g_pad_block_m);
+            if (!g_pad_block.empty())
+                if (const auto it = std::find(g_pad_block.begin(), g_pad_block.end(), std::pair<SDL_Gamepad*, int>{g, in.code}); it != g_pad_block.end()) {
+                    if (!down) g_pad_block.erase(it);  // (let go: counts again)
+                    return false;
+                }
+            return down;
         }
     }
     return false;
@@ -1608,6 +1619,11 @@ bool is_pause_event(const SDL_Event& e) {
 void release_held() {
     g_keys_down.clear();
     for (Player& p : g_p) p.mouse_buttons = 0;
+    std::lock_guard lk(g_pad_block_m);
+    g_pad_block.clear();
+    for (SDL_Gamepad* g : g_pads)
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+            if (SDL_GetGamepadButton(g, SDL_GamepadButton(b))) g_pad_block.push_back({g, b});
 }
 
 double take_loop_gap_ms() {
