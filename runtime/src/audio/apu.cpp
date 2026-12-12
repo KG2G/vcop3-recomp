@@ -1062,6 +1062,7 @@ std::atomic<bool> g_quit{false}, g_thread_done{false};
 std::atomic<bool> g_paused{false};  // the pause menu
 // Deterministic mode (det.h): one chunk of voice processing per 256 samples of virtual time, run as an event on
 // the guest-lock owner (no waiting for DSOUND's voice locks: their owner can't run meanwhile). (From hotd3-recomp.)
+float g_det_slowest = 1.0f;  // (the 10 s report) the slowest playback speed det_chunk set
 void det_chunk(uint64_t n) {
     det::schedule(int64_t(n * 256'000'000'000ull / 48000), [n] {
         static float buf[kFrame * kFramesPerChunk * 2];
@@ -1085,10 +1086,25 @@ void det_chunk(uint64_t n) {
             SDL_PutAudioStreamData(g_stream, cushion.data(), int(cushion.size()));
         }
         if (!g_stream || queued < 48000 * 4 * 150 / 1000) output(buf, kFrame * kFramesPerChunk);
-        if (n % (48000 * 10 / 256) == 0 && dry) {  // (every 10 s of game time)
-            std::fprintf(stderr, "[apu] sound ran dry %u times in the last 10 s\n", dry);
+        // The queue's level steers the playback speed a little: the game's clock runs slower than the real one now and
+        // then (a heavy scene below 60 frames a second, a frame held back), and the sound comes from the game's clock --
+        // played a few percent slower meanwhile, it stretches instead of running dry (a click and a gap each time);
+        // ahead, a little faster. VC3_DET_AUDIO_STRETCH=0: off (testing).
+        if (static const bool stretch = !(std::getenv("VC3_DET_AUDIO_STRETCH") && !std::strcmp(std::getenv("VC3_DET_AUDIO_STRETCH"), "0"));
+            g_stream && stretch) {
+            static float ratio = 1.0f, set = 1.0f;
+            constexpr float kTargetMs = 60.0f;
+            const float q_ms = float(SDL_GetAudioStreamQueued(g_stream)) / (48000.0f * 4.0f / 1000.0f);
+            const float want = std::clamp(1.0f + (q_ms - kTargetMs) * 0.0015f, 0.92f, 1.03f);
+            ratio += (want - ratio) * 0.1f;
+            if (std::fabs(ratio - set) > 0.002f) set = ratio, SDL_SetAudioStreamFrequencyRatio(g_stream, set);
+            g_det_slowest = std::min(g_det_slowest, set);
+        }
+        if (n % (48000 * 10 / 256) == 0 && (dry || g_det_slowest < 0.985f)) {  // (every 10 s of game time)
+            std::fprintf(stderr, "[apu] sound ran dry %u times in the last 10 s (slowest playback %.1f%%)\n", dry, g_det_slowest * 100.0f);
             dry = 0;
         }
+        if (n % (48000 * 10 / 256) == 0) g_det_slowest = 1.0f;
         det_chunk(n + 1);
     });
 }

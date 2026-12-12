@@ -765,6 +765,7 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
     return changed;
 }
 
+Uint64 g_np_save_at = 0;  // (ms ticks) the Netplay page's typed values go to settings.ini then (0: nothing waiting)
 std::string g_np_note;    // why the last netplay session ended (VC3_NETPLAY_MESSAGE), on the Netplay page
 bool g_np_focus_ready = false;  // the lobby just opened: the cursor to Ready
 std::string g_np_resume;  // back from a netplay game: "host:port" / "join:address" to do again (Leave / Cancel: no more)
@@ -919,11 +920,13 @@ void netplay_page(float label_w) {
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 4));
     }
+    // (Written to the file a moment after the last change, not at every key: a file write per key press could hold up
+    // the frame -- Windows checks each one.)
     auto save = [&] {
         settings::set("netplay_name", name);
         settings::set("netplay_address", address);
         settings::set("netplay_port", std::to_string(port));
-        settings::save();
+        g_np_save_at = SDL_GetTicks() + 800;
     };
     // B / Esc on a text field gives back the text from before the edit (ImGui's cancel): keep what was typed instead, and
     // save it right away (the field also loses focus when an on-screen keyboard opens).
@@ -1044,6 +1047,7 @@ void netplay_page(float label_w) {
     }
     if (host) {
         save();
+        g_np_save_at = 0, settings::save();  // (now: a session may restart the program)
         err.clear();
         if (!np::host(name, uint16_t(port), err)) err = "Couldn't host: " + err;
     }
@@ -1082,6 +1086,7 @@ void netplay_page(float label_w) {
     if (addr_keys && keys(address, sizeof address, kAddress)) typed_address = address, save();
     if (join) {
         save();
+        g_np_save_at = 0, settings::save();  // (now: a session may restart the program)
         err.clear();
         if (!np::join(name, address, err)) err = "Couldn't join: " + err;
     }
@@ -1683,7 +1688,17 @@ bool run() {
             done = true;
         }
         SDL_RenderPresent(ren);
+        if (g_np_save_at && SDL_GetTicks() >= g_np_save_at) g_np_save_at = 0, settings::save();
+        {  // (the log: launcher frames that took long -- a sticky-feeling menu)
+            static Uint64 last = 0;
+            static int logged = 0;
+            const Uint64 now = SDL_GetTicks();
+            if (last && now - last > 70 && ImGui::GetFrameCount() > 30 && logged < 30)
+                ++logged, std::fprintf(stderr, "[launcher] slow frame: %llu ms\n", (unsigned long long)(now - last));
+            last = now;
+        }
     }
+    if (g_np_save_at) g_np_save_at = 0, settings::save();
 
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
