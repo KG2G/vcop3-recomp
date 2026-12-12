@@ -851,6 +851,7 @@ struct Player {
     RawState* raw = nullptr;
     std::vector<Input> bind[kActionCount];
     float x = 320, y = 240;  // aim (game pixels)
+    bool trigger_off = false;  // the trigger, held, was pulled off screen (reload by shooting off screen)
     unsigned mouse_buttons = 0;  // system mouse (players aiming with it)
     int presses[kActionCount] = {};      // per action: presses since the last update()
     Uint64 press_ns[kActionCount] = {};  // when the first of them happened (event time, for the log)
@@ -1571,6 +1572,17 @@ void update() {
                 if (in.kind == Input::kMouse && p.raw && in.code < 32) pr[a] += raw_presses[i][in.code];
             }
         }
+        // Reload by shooting off screen (option): a trigger pull with the aim at the edge of what it can reach (where a
+        // light gun pointed away from the screen ends up) is a reload; that pull stays one until it's let go (else
+        // moving back onto the screen with the trigger held would fire).
+        if (pr[0] > 0) {
+            const float ext = io::aim_extent();
+            const bool edge = p.x <= -ext + 0.5f || p.x >= 640.0f + ext - 0.5f || p.y <= 0.5f || p.y >= 479.5f;
+            p.trigger_off = edge && settings::get("offscreen_reload") == "1";  // (read each time: the pause menu can switch it)
+        } else if (!st[0]) {
+            p.trigger_off = false;
+        }
+        if (p.trigger_off) st[1] = true, st[0] = false, pr[0] = 0;
         // Reload = the gun's screen sensor reading "off screen"; the game reloads from that
         // alone. No trigger with it: an automatic weapon (G36C) keeps a trigger pull made off
         // screen and fires that round once the gun points back at the screen.

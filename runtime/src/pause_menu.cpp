@@ -64,7 +64,7 @@ int arrow_dir(SDL_Keycode k) {
 float g_list_h = 0;  // the Options rows' own height (unclipped); they scroll when the window is too small for them
 
 // The live settings (key, as in settings.cpp).
-const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "rumble", "adaptive_triggers",
+const char* const kOptionKeys[] = {"volume", "music_volume", "sfx_volume", "fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size", "wide_hud", "haze", "offscreen_reload", "rumble", "adaptive_triggers",
                                     "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro", "p1_gyro_sensitivity",
                                     "p2_pad_mode", "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
                                     "p1_mouse_sensitivity", "p2_mouse_sensitivity", "skip_launcher"};
