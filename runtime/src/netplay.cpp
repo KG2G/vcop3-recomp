@@ -495,11 +495,13 @@ std::string to_setting(uint8_t v) { return v == kMenu ? "menu" : std::to_string(
 }  // namespace
 
 void load_saved(Lobby& l) {
-    // The game settings: this PC's own (the launcher's Game and Cheats pages).
-    l.difficulty = game_value(from_setting("difficulty"), 0, 4);
-    l.life = game_value(from_setting("life"), 1, 9);
-    l.collision = game_value(from_setting("collision"), 1, 5);
-    l.looseness = game_value(from_setting("gun_looseness"), 0, 9);
+    // The difficulty: the lobby's own, apart from playing alone (Normal until the host changes it in a lobby).
+    const char* const* normal = settings::preset_values("normal");
+    l.difficulty = game_value(uint8_t(std::atoi(normal[0])), 0, 4);
+    l.life = game_value(uint8_t(std::atoi(normal[1])), 1, 9);
+    l.collision = game_value(uint8_t(std::atoi(normal[2])), 1, 5);
+    l.looseness = game_value(uint8_t(std::atoi(normal[3])), 0, 9);
+    // The other game settings: this PC's own (the launcher's Game and Cheats pages) until changed in a lobby.
     l.region = game_value(from_setting("region"), 0, 1);
     l.cheats = uint8_t((settings::get("cheat_ammo") == "1" ? kCheatAmmo : 0) | (settings::get("cheat_lives") == "1" ? kCheatLives : 0) |
                        (settings::get("cheat_slowmo") == "1" ? kCheatSlowmo : 0) | (settings::get("cheat_final") == "1" ? kCheatFinal : 0) |
