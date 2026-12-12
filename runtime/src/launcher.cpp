@@ -946,11 +946,16 @@ void netplay_page(float label_w) {
     const bool busy = st.state != np::State::Idle;
     ImGui::BeginDisabled(busy);
     // On-screen keys (a gamepad or a touch screen, e.g. the Steam Deck, has no keyboard): a button by each field shows
-    // them. The name gets letters, the address digits.
-    static bool name_keys = std::getenv("VC3_NETPLAY_KEYS") != nullptr, addr_keys = name_keys;  // (testing: both open)
+    // them. The name gets letters, the address digits and . :, the port digits only.
+    static bool name_keys = std::getenv("VC3_NETPLAY_KEYS") != nullptr, addr_keys = name_keys,
+                port_keys = name_keys;  // (testing: all open)
+    enum Keys { kDigits, kAddress, kLetters };
     const float keys_w = ImGui::CalcTextSize("Keyboard").x + ImGui::GetStyle().FramePadding.x * 2;
-    auto keys = [&](char* buf, size_t size, bool letters) {
+    auto keys = [&](char* buf, size_t size, Keys kind) {
         static bool upper = true;
+        const bool letters = kind == kLetters;
+        ImGui::PushID(buf);  // (each keypad's keys their own IDs: the digit rows are alike)
+        struct PopId { ~PopId() { ImGui::PopID(); } } pop_id;
         bool changed = false;
         const float w = ImGui::GetFrameHeight() * 1.1f, sp = ImGui::GetStyle().ItemSpacing.x;
         auto row = [&](const char* chars) {
@@ -976,6 +981,11 @@ void netplay_page(float label_w) {
         const float wide = w * 2 + sp;
         row("1234567890");
         if (key(del, wide) && buf[0]) buf[std::strlen(buf) - 1] = 0, changed = true;
+        if (kind == kDigits) {
+            row("");  // (Clear on a row of its own: the port row is narrower)
+            if (key(clear, wide) && buf[0]) buf[0] = 0, changed = true;
+            return changed;
+        }
         if (!letters) {
             row(".:");
             if (key(clear, wide) && buf[0]) buf[0] = 0, changed = true;
@@ -1002,7 +1012,7 @@ void netplay_page(float label_w) {
     keep_typed(name, sizeof name, typed_name);
     ImGui::SameLine();
     if (ImGui::Button(name_keys ? "Hide##nk" : "Keyboard##nk", ImVec2(keys_w, 0))) name_keys = !name_keys;
-    if (name_keys && keys(name, sizeof name, true)) typed_name = name, save();
+    if (name_keys && keys(name, sizeof name, kLetters)) typed_name = name, save();
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Host a game");
@@ -1013,7 +1023,26 @@ void netplay_page(float label_w) {
     ImGui::SetNextItemWidth(140);
     if (ImGui::InputInt("##npport", &port, 0, 0)) port = std::clamp(port, 1, 65535), save();
     ImGui::SameLine();
-    if (ImGui::Button("Host")) {
+    if (ImGui::Button(port_keys ? "Hide##pk" : "Keyboard##pk", ImVec2(keys_w, 0))) port_keys = !port_keys;
+    ImGui::SameLine();
+    const bool host = ImGui::Button("Host");
+    if (port_keys) {
+        // (the keys edit this text; the port follows it while it holds a number -- empty after Clear keeps the old one)
+        static char port_text[6] = "";
+        if (port_text[0] && std::atoi(port_text) != port) port_text[0] = 0;
+        if (!port_text[0] && port > 0) std::snprintf(port_text, sizeof port_text, "%d", port);
+        static bool cleared = false;
+        if (cleared) port_text[0] = 0;
+        if (keys(port_text, sizeof port_text, kDigits)) {
+            cleared = !port_text[0];
+            if (!cleared) {
+                port = std::clamp(std::atoi(port_text), 1, 65535);
+                std::snprintf(port_text, sizeof port_text, "%d", port);
+                save();
+            }
+        }
+    }
+    if (host) {
         save();
         err.clear();
         if (!np::host(name, uint16_t(port), err)) err = "Couldn't host: " + err;
@@ -1050,7 +1079,7 @@ void netplay_page(float label_w) {
     if (ImGui::Button(addr_keys ? "Hide##ak" : "Keyboard##ak", ImVec2(keys_w, 0))) addr_keys = !addr_keys;
     ImGui::SameLine();
     bool join = ImGui::Button("Join", ImVec2(-1, 0)) || enter;
-    if (addr_keys && keys(address, sizeof address, false)) typed_address = address, save();
+    if (addr_keys && keys(address, sizeof address, kAddress)) typed_address = address, save();
     if (join) {
         save();
         err.clear();
