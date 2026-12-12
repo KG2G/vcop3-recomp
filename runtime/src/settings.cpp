@@ -123,17 +123,17 @@ const std::vector<Option> kOptions = {
     {"freeplay", "VC3_FREEPLAY", "Game", "Free play",
      "Start and continue without coins (the game shows FREEPLAY instead of the credits).",
      {{"0", "Off (coins)"}, {"1", "On"}}, "0"},
-    // Difficulty presets: each sets the four settings below it (the launcher row; settings.cpp kPresets). Changing one
-    // of them by hand makes it Custom.
+    // Difficulty presets: each sets the four settings below it (settings.cpp kPresets); those show only for Custom.
     {"difficulty_preset", nullptr, "Game", "Difficulty",
-     "Sets the four settings below at once:\n"
+     "Sets enemy reaction time, lives, enemy size and aim forgiveness at once:\n"
      "Very easy: slowest enemies, 5 lives, biggest enemies, most forgiving aim.\n"
      "Easy: slower enemies, 4 lives, bigger enemies, forgiving aim.\n"
      "Normal: the game's factory settings.\n"
      "Hard: faster enemies, smaller enemies, stricter aim.\n"
      "Very hard: fastest enemies, 2 lives, smaller enemies, very strict aim.\n"
      "Impossible: fastest enemies, 1 life, smallest enemies, exact aim.\n"
-     "Custom: the settings below as you set them (changing one of them makes it Custom).",
+     "Custom: shows those four settings, to set each yourself (from the test menu's DIFFICULTY, LIFE, COLLISION and "
+     "GUN LOOSENESS).",
      {{"very_easy", "Very easy"}, {"easy", "Easy"}, {"normal", "Normal"}, {"hard", "Hard"}, {"very_hard", "Very hard"},
       {"impossible", "Impossible"}, {"custom", "Custom"}}, "normal"},
     {"difficulty", "VC3_DIFFICULTY", "Game", "Enemy reaction time",
@@ -496,6 +496,12 @@ void set(const char* key, const std::string& value) {
 // environment": the pause menu greyed every option out after it).
 std::set<std::string> g_external;
 bool g_applied = false;
+
+bool preset_row_hidden(const char* key) {
+    for (const char* k : kPresetKeys)
+        if (!std::strcmp(key, k)) return get("difficulty_preset") != "custom";
+    return false;
+}
 
 bool crosshair_row_hidden(const char* key) {
     if (std::strncmp(key, "crosshair_", 10)) return false;

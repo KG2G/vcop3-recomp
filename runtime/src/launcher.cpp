@@ -823,19 +823,21 @@ void np_lobby(float label_w) {
                     "Automatic follows the connection: more for a slower one.");
     }
     ImGui::SeparatorText("Game");
+    bool lobby_custom = false;
     {  // Difficulty preset: whichever preset the four rows below match (else Custom); choosing one sets them.
         const settings::Option* opt = nullptr;
         for (const auto& o : settings::options())
             if (!std::strcmp(o.key, "difficulty_preset")) opt = &o;
         uint8_t* vals[4] = {&l.difficulty, &l.life, &l.collision, &l.looseness};
         auto as_text = [](uint8_t v) { return v == netplay::kMenu ? std::string("menu") : std::to_string(v); };
+        static bool np_custom = false;  // (Custom chosen here: its rows show though they match a preset)
         const char* cur = "custom";
         const char* cur_label = "Custom";
         for (const auto& c : opt->choices)
             if (const char* const* pv = settings::preset_values(c.value)) {
                 bool match = true;
                 for (int i = 0; i < 4; ++i) match &= as_text(*vals[i]) == pv[i];
-                if (match) cur = c.value, cur_label = c.label;
+                if (match && !(np_custom && can)) cur = c.value, cur_label = c.label;
             }
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(opt->label);
@@ -845,22 +847,27 @@ void np_lobby(float label_w) {
         if (ImGui::BeginCombo("##np_difficulty_preset", cur_label)) {
             for (const auto& c : opt->choices) {
                 const bool sel = !std::strcmp(cur, c.value);
-                if (ImGui::Selectable(c.label, sel) && !sel)
+                if (ImGui::Selectable(c.label, sel) && !sel) {
+                    np_custom = !settings::preset_values(c.value);
                     if (const char* const* pv = settings::preset_values(c.value)) {
                         for (int i = 0; i < 4; ++i) *vals[i] = uint8_t(std::atoi(pv[i]));
                         changed = true;
                     }
+                }
                 if (sel) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", opt->help);
+        lobby_custom = !std::strcmp(cur, "custom");
     }
-    changed |= np_option_row("difficulty", l.difficulty, label_w, can);
-    changed |= np_option_row("life", l.life, label_w, can);
-    changed |= np_option_row("collision", l.collision, label_w, can);
-    changed |= np_option_row("gun_looseness", l.looseness, label_w, can);
+    if (lobby_custom) {  // (the difficulty's four: only for Custom)
+        changed |= np_option_row("difficulty", l.difficulty, label_w, can);
+        changed |= np_option_row("life", l.life, label_w, can);
+        changed |= np_option_row("collision", l.collision, label_w, can);
+        changed |= np_option_row("gun_looseness", l.looseness, label_w, can);
+    }
     changed |= np_option_row("region", l.region, label_w, can);
     ImGui::SeparatorText("Cheats");
     struct Bit { const char* key; uint8_t bit; };
@@ -1445,6 +1452,7 @@ bool run() {
         for (const auto& o : settings::options()) {
             if (o.choices.empty() || std::strcmp(o.section, sec) || !on_page(o.section)) continue;
             if (settings::crosshair_row_hidden(o.key)) continue;  // (crosshair off; colors only for Standard)
+            if (settings::preset_row_hidden(o.key)) continue;  // (the difficulty's four: only for Custom)
             if (std::strcmp(section, o.section)) {
                 section = o.section;
                 ImGui::Spacing();

@@ -41,6 +41,8 @@ bool overridden(const char* key);
 // Crosshair rows that don't apply now (launcher and pause menu): all of them with the crosshair off,
 // the colors unless the style is Standard (the image files: the launcher shows them only for Custom).
 bool crosshair_row_hidden(const char* key);
+// The difficulty preset's four rows (reaction time, lives, collision, gun looseness): shown only for Custom.
+bool preset_row_hidden(const char* key);
 // Exports every option that isn't overridden as its environment variable.
 void apply();
 // Undo apply()'s variables (not the ones set before starting): before starting the program again, so its
