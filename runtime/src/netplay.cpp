@@ -485,28 +485,23 @@ int delay_for(int rtt_ms, int dev_ms) {
     return std::clamp(int(std::ceil((rtt_ms / 2.0 + 1.5 * dev_ms + 12.0) / 16.6667)), 1, 12);
 }
 
-// The settings values ("menu" or a number) <-> the lobby's.
-uint8_t from_setting(const char* key) {
-    const std::string v = settings::get(key);
-    return v.empty() || v == "menu" ? kMenu : uint8_t(std::atoi(v.c_str()));
-}
+// A lobby value as a setting ("menu" or a number).
 std::string to_setting(uint8_t v) { return v == kMenu ? "menu" : std::to_string(v); }
 
 }  // namespace
 
 void load_saved(Lobby& l) {
-    // The difficulty: the lobby's own, apart from playing alone (Normal until the host changes it in a lobby).
+    // The game settings: the lobby's own, apart from playing alone (until the host changes them in a lobby: Normal,
+    // export, no cheats).
     const char* const* normal = settings::preset_values("normal");
     l.difficulty = game_value(uint8_t(std::atoi(normal[0])), 0, 4);
     l.life = game_value(uint8_t(std::atoi(normal[1])), 1, 9);
     l.collision = game_value(uint8_t(std::atoi(normal[2])), 1, 5);
     l.looseness = game_value(uint8_t(std::atoi(normal[3])), 0, 9);
-    // The other game settings: this PC's own (the launcher's Game and Cheats pages) until changed in a lobby.
-    l.region = game_value(from_setting("region"), 0, 1);
-    l.cheats = uint8_t((settings::get("cheat_ammo") == "1" ? kCheatAmmo : 0) | (settings::get("cheat_lives") == "1" ? kCheatLives : 0) |
-                       (settings::get("cheat_slowmo") == "1" ? kCheatSlowmo : 0) | (settings::get("cheat_final") == "1" ? kCheatFinal : 0) |
-                       (settings::get("cheat_turbo") == "1" ? kCheatTurbo : 0));
-    l.weapon = uint8_t(std::atoi(settings::get("cheat_weapon").c_str()));
+    // The rest, also the lobby's own: export, no cheats.
+    l.region = 1;
+    l.cheats = 0;
+    l.weapon = 0;
     // The lobby's own: "slot,auto,frames" and, once the host changed them in a lobby, its game settings
     // ("...,difficulty,life,collision,looseness,region,cheats,weapon").
     unsigned o[10] = {0, 1, 2};
