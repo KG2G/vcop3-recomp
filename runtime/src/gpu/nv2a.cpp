@@ -1556,7 +1556,7 @@ namespace {
 SDL_Window* g_window = nullptr;
 bool g_vsync = true;
 // VC3_CROSSHAIR=on|off and VC3_CROSSHAIR_SIZE (1 = 100%) at start; set_crosshair while playing.
-std::atomic<int> g_crosshair_on{-1};  // -1: from the environment
+std::atomic<int> g_crosshair_on{-1};  // which players get one: bit 0 player 1, bit 1 player 2 (-1: from the environment)
 std::atomic<float> g_crosshair_size{-1.0f};
 // Crosshair colors (0xRRGGBB) per player: VC3_CROSSHAIR_COLOR_P1/_P2 at start, set_crosshair_color while playing.
 std::atomic<uint32_t> g_crosshair_rgb[2] = {0xFF2828u, 0x288CFFu};
@@ -1960,8 +1960,12 @@ void set_crosshair_color(int player, const std::string& rrggbb) {
     const unsigned long v = std::strtoul(rrggbb.c_str(), &end, 16);
     if (end && !*end) g_crosshair_rgb[player] = uint32_t(v);
 }
-void set_crosshair(bool on, float size) {
-    g_crosshair_on = on;
+// "on" (both players), "p1", "p2" (that player only), "off"
+int crosshair_mask(const char* v) {
+    return !v || !std::strcmp(v, "on") ? 3 : !std::strcmp(v, "p1") ? 1 : !std::strcmp(v, "p2") ? 2 : 0;
+}
+void set_crosshair(const char* which, float size) {
+    g_crosshair_on = crosshair_mask(which);
     g_crosshair_size = std::clamp(size > 0 ? size : 1.0f, 0.25f, 4.0f);
 }
 
@@ -2108,7 +2112,7 @@ void select_picture(u32 start) {
     g_src_from_ram = true;
 }
 
-// Crosshairs over the picture (VC3_CROSSHAIR=on|off), for players in a game only: rectangles in window pixels,
+// Crosshairs over the picture (VC3_CROSSHAIR=on|p1|p2|off), for players in a game only: rectangles in window pixels,
 // top-left origin, drawn after the picture (outline first).
 using dev::OverlayRect;
 using dev::OverlayImage;
@@ -2116,7 +2120,7 @@ std::vector<OverlayRect> crosshair_rects(int wh, float x, float y, float pw, flo
     std::vector<OverlayRect> out;
     if (g_crosshair_on < 0) {
         const char* m = std::getenv("VC3_CROSSHAIR");
-        g_crosshair_on = !(m && !std::strcmp(m, "off"));
+        g_crosshair_on = crosshair_mask(m);
         const char* e = std::getenv("VC3_CROSSHAIR_SIZE");
         const float v = e ? float(std::atof(e)) : 1.0f;
         g_crosshair_size = std::clamp(v > 0 ? v : 1.0f, 0.25f, 4.0f);
@@ -2132,7 +2136,7 @@ std::vector<OverlayRect> crosshair_rects(int wh, float x, float y, float pw, flo
               gap = std::max(2, int(s * 0.0067f + 0.5f));
     for (int p = 0; p < 2; ++p) {
         float ax, ay;
-        if (!io::input::crosshair(p, ax, ay) || !vc3::player_in_game(p)) continue;
+        if (!(g_crosshair_on & (1 << p)) || !io::input::crosshair(p, ax, ay) || !vc3::player_in_game(p)) continue;
         const int cx = int(gx0 + ax * gw / 640.0f), cy = int(y + ay * ph / 480.0f);
         // A custom image (VC3_CROSSHAIR_IMAGE_P1/_P2), centred on the aim, fitted into the built-in
         // crosshair's size (5% of the window height at 100%).

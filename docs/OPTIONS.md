@@ -38,7 +38,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_FULLSCREEN` | Display mode | `1` fullscreen (default), `0` windowed |
 | `VC3_WINDOW_SIZE` | Window size (windowed) | e.g. `1280x720` (default), `640x480`, `1920x1080` -- scaled down if larger than the screen; `auto`: the aspect ratio, most of the screen |
 | `VC3_CROSSHAIR_IMAGE_P1`, `VC3_CROSSHAIR_IMAGE_P2` | Crosshair image P1 / P2 | path of an image file (PNG, BMP, TGA, JPG, GIF); used with the Custom style (empty: the built-in crosshair). Larger than the crosshair size, it is scaled down to fit; transparent parts stay see-through |
-| `VC3_CROSSHAIR` | Crosshair | `on`, `off` |
+| `VC3_CROSSHAIR` | Crosshair | `on` (both players), `p1`, `p2` (that player only), `off` |
 | `VC3_CROSSHAIR_STYLE` | Crosshair style | `standard` (default), `game` (the game's own cursor rings from its menus; P1 cyan, P2 red), `custom` (the images below; unset with images set = `custom`) |
 | `VC3_CROSSHAIR_SIZE` | Crosshair size | `0.5` - `3` (1 = 5% of the screen height) |
 | `VC3_CROSSHAIR_COLOR_P1`, `VC3_CROSSHAIR_COLOR_P2` | P1 / P2 crosshair color (Standard style) | a hex colour `rrggbb`, e.g. `ff2828` (red, P1 default), `288cff` (blue, P2 default) |

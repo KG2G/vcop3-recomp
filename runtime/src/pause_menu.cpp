@@ -190,7 +190,7 @@ void apply(const char* key, const std::string& v) {
     else if (!std::strcmp(key, "crosshair_style"))
         gpu::crosshair::set_style(settings::get("crosshair_style"));
     else if (!std::strcmp(key, "crosshair") || !std::strcmp(key, "crosshair_size"))
-        gpu::set_crosshair(settings::get("crosshair") != "off", float(std::atof(settings::get("crosshair_size").c_str())));
+        gpu::set_crosshair(settings::get("crosshair").c_str(), float(std::atof(settings::get("crosshair_size").c_str())));
     else if (!std::strcmp(key, "crosshair_color_p1")) gpu::set_crosshair_color(0, v);
     else if (!std::strcmp(key, "crosshair_color_p2")) gpu::set_crosshair_color(1, v);
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");

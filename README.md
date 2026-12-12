@@ -56,7 +56,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   ratio (4:3, 16:9, 16:10, 21:9) with aiming / shooting across the whole picture and the HUD at the
   screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, shader
   cache (on, or off to keep nothing on disk at the cost of stutter).
-- **Display**: display mode (fullscreen / windowed), window size, crosshair (on / off, style: standard,
+- **Display**: display mode (fullscreen / windowed), window size, crosshair (both players, one of them or off; style: standard,
   the game's own cursor or a custom image per player; size, colours), Sinden lightgun border, vsync.
 - **Sound**: sound on / off, master volume, music volume and sound effects volume (effects include the
   voices).

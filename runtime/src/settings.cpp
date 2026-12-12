@@ -70,8 +70,9 @@ const std::vector<Option> kOptions = {
      "1280x720"},
     {"crosshair", "VC3_CROSSHAIR", "Display", "Crosshair",
      "A crosshair at each player's aim point (colors below), shown while that player is "
-     "in a game (from pressing start until game over; either side can play alone).",
-     {{"on", "On"}, {"off", "Off"}}, "on"},
+     "in a game (from pressing start until game over; either side can play alone). One player only: e.g. "
+     "a light gun player without one and a gamepad player with one.",
+     {{"on", "Both players"}, {"p1", "Player 1 only"}, {"p2", "Player 2 only"}, {"off", "Off"}}, "on"},
     {"crosshair_style", "VC3_CROSSHAIR_STYLE", "Display", "Crosshair style",
      "Standard: a crosshair in each player's color.\nGame cursor: the game's own aiming rings from its menus "
      "(player 1 cyan, player 2 red).\nCustom: an image of your own for each player.",
@@ -522,6 +523,10 @@ bool preset_row_hidden(const char* key) {
 bool crosshair_row_hidden(const char* key) {
     if (std::strncmp(key, "crosshair_", 10)) return false;
     if (get("crosshair") == "off") return true;
+    if (!std::strncmp(key, "crosshair_color_", 16)) {
+        const std::string on = get("crosshair");  // (a player without one: no colour row)
+        if ((on == "p1" && key[17] == '2') || (on == "p2" && key[17] == '1')) return true;
+    }
     return !std::strncmp(key, "crosshair_color_", 16) && get("crosshair_style") != "standard";
 }
 
