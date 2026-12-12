@@ -957,7 +957,7 @@ void netplay_page(float label_w) {
     auto keys = [&](char* buf, size_t size, Keys kind) {
         static bool upper = true;
         const bool letters = kind == kLetters;
-        ImGui::PushID(buf);  // (each keypad's keys their own IDs: the digit rows are alike)
+        ImGui::PushID(static_cast<const void*>(buf));  // (by address, not the text: each keypad's keys their own IDs: the digit rows are alike)
         struct PopId { ~PopId() { ImGui::PopID(); } } pop_id;
         bool changed = false;
         const float w = ImGui::GetFrameHeight() * 1.1f, sp = ImGui::GetStyle().ItemSpacing.x;
@@ -1318,7 +1318,8 @@ bool run() {
                     const size_t j = std::min(s.find(',', i), s.size());
                     const std::string k = s.substr(i, j - i);
                     v.push_back(k == "wheel" ? ImGuiKey_MouseWheelY : k == "l1" ? ImGuiKey_GamepadL1 : k == "r1" ? ImGuiKey_GamepadR1 : k == "start" ? ImGuiKey_GamepadStart
-                                : k == "up" ? ImGuiKey_GamepadDpadUp : ImGuiKey_GamepadDpadDown);
+                                : k == "up" ? ImGuiKey_GamepadDpadUp : k == "a" ? ImGuiKey_GamepadFaceDown : k == "right" ? ImGuiKey_GamepadDpadRight
+                                : k == "left" ? ImGuiKey_GamepadDpadLeft : ImGuiKey_GamepadDpadDown);
                     i = j + 1;
                 }
                 return v;
@@ -1333,6 +1334,13 @@ bool run() {
             }
         }
         ImGui::NewFrame();
+        if (static const bool nl = std::getenv("VC3_LAUNCHER_NAVLOG") != nullptr; nl) {  // (testing) the cursor per frame
+            static ImGuiID last_nav = 0, last_active = 0;
+            if (GImGui->NavId != last_nav || GImGui->ActiveId != last_active)
+                std::fprintf(stderr, "[navlog] frame %d nav %08x active %08x at %.0f,%.0f\n", ImGui::GetFrameCount(), GImGui->NavId, GImGui->ActiveId,
+                             GImGui->NavWindow ? GImGui->NavWindow->NavRectRel[0].Min.x : -1.0f, GImGui->NavWindow ? GImGui->NavWindow->NavRectRel[0].Min.y : -1.0f);
+            last_nav = GImGui->NavId, last_active = GImGui->ActiveId;
+        }
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
         if (g_art.bg) ImGui::SetNextWindowBgAlpha(0.0f);  // (the background shows through)
