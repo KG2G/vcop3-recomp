@@ -43,6 +43,8 @@ bool overridden(const char* key);
 bool crosshair_row_hidden(const char* key);
 // The difficulty preset's four rows (reaction time, lives, collision, gun looseness): shown only for Custom.
 bool preset_row_hidden(const char* key);
+// Both players use the same gamepad (and neither is off): it follows player 1's rumble / adaptive triggers settings.
+bool players_share_pad();
 // Exports every option that isn't overridden as its environment variable.
 void apply();
 // Undo apply()'s variables (not the ones set before starting): before starting the program again, so its

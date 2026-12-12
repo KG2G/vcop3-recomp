@@ -383,6 +383,15 @@ void controls_page(float label_w) {
             }
             ImGui::EndCombo();
         }
+        const bool shared_pad = !one_player && settings::players_share_pad();
+        if (shared_pad) {  // (both players on one gamepad: player 1's rumble / trigger settings for it)
+            ImGui::SetCursorPosX(label_w);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
+                               p == 0 ? "Player 2 uses this gamepad too."
+                                      : "Player 1 uses this gamepad too: player 1's rumble and adaptive trigger settings are used for it.");
+            ImGui::PopTextWrapPos();
+        }
         // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys); the mouse
         // sensitivity only while they aim with a mouse (the system one or a separate one, not a light gun / Wiimote).
         const bool stick = aim == "pad" || aim == "pad_left";
@@ -406,6 +415,7 @@ void controls_page(float label_w) {
             const bool feel = !std::strcmp(what, "rumble") || !std::strcmp(what, "adaptive_triggers");  // (the gamepad: always)
             if (!std::strcmp(what, "adaptive_triggers") && no_dualsense) continue;
             if (feel && std::atoi(pad.c_str()) == 0) continue;  // (no gamepad)
+            if (feel && p == 1 && shared_pad) continue;  // (player 1's settings)
             if (feel) {
             } else if (!std::strcmp(what, "gyro_sensitivity") && !gyro_on) continue;  // (only while gyro aiming is on)
             else if (!std::strncmp(what, "gyro", 4) && (!stick || no_gyro)) continue;

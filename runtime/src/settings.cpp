@@ -508,6 +508,11 @@ void set(const char* key, const std::string& value) {
 std::set<std::string> g_external;
 bool g_applied = false;
 
+bool players_share_pad() {
+    const std::string pad = get("p1_pad");
+    return pad != "0" && !pad.empty() && pad == get("p2_pad") && get("p1_aim") != "none" && get("p2_aim") != "none";
+}
+
 bool preset_row_hidden(const char* key) {
     for (const char* k : kPresetKeys)
         if (!std::strcmp(key, k)) return get("difficulty_preset") != "custom";

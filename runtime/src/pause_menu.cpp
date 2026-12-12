@@ -478,6 +478,7 @@ void frame(SDL_Window* win) {
             if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
             if (feel && settings::get((std::string(key, 3) + "pad").c_str()) == "0") continue;  // (no gamepad)
             if (feel && settings::get((std::string(key, 3) + "aim").c_str()) == "none") continue;  // (the player is off)
+            if (feel && key[1] == '2' && settings::players_share_pad()) continue;  // (player 1's settings for that gamepad)
             if (feel || dev_row) {
             } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
@@ -554,6 +555,13 @@ void frame(SDL_Window* win) {
                 ImGui::EndCombo();
             }
             ImGui::EndDisabled();
+            if (dev_row && key[3] == 'p' && settings::players_share_pad()) {  // (both players on one gamepad)
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
+                                   key[1] == '1' ? "Player 2 uses this gamepad too."
+                                                 : "Player 1 uses this gamepad too: player 1's rumble and adaptive trigger settings are used for it.");
+                ImGui::PopTextWrapPos();
+            }
         }
         // (all rows, whatever the area shows: the last row's bottom plus the area's padding below, as above them)
         g_list_h = ImGui::GetCursorPosY() - st.ItemSpacing.y + ImGui::GetCursorStartPos().y;
