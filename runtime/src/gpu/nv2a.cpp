@@ -338,6 +338,7 @@ std::deque<TailSlot> g_tails;  // (under g.m)
 // (virtual time) or waits for the GPU itself (then it writes nothing meanwhile): the same words on every PC.
 s64 g_release_vt = 0;            // (under g.m) virtual time of the last release
 bool g_guest_waits_gpu = false;  // (under g.m) the guest waits in a drain for the GPU thread
+void det_publish(bool block);
 void gpu_settle(std::unique_lock<std::recursive_mutex>& lk) {
     static const s64 settle = [] {
         const char* e = std::getenv("VC3_DET_SETTLE_US");
@@ -345,6 +346,9 @@ void gpu_settle(std::unique_lock<std::recursive_mutex>& lk) {
     }();
     const s64 until = g_release_vt + settle;
     if (settle <= 0 || det::now_ns() >= until) return;
+    lk.unlock();
+    det_publish(true);
+    lk.lock();
     const auto w0 = Clock::now();
     while (det::now_ns() < until && !g_guest_waits_gpu) g.cv.wait_for(lk, std::chrono::microseconds(100));
     tf("gpu settled", u64(det::now_ns() - g_release_vt) / 1000, g_guest_waits_gpu);
@@ -398,7 +402,8 @@ std::deque<PutRec> g_puts;              // (under g.m) PUT writes past the one t
 u64 g_put_idx = 0;                      // (under g.m) the latest PUT write's number
 u64 g_vis_idx = 0;                      // (under g.m) the guest sees the GPU done up to this one...
 u32 g_vis_get = 0;                      // ...and GET there
-std::atomic<u64> g_done_idx{0};         // the GPU has finished the commands up to this PUT write
+std::atomic<u64> g_done_idx{0};         // the GPU has finished the commands up to this PUT write (for the guest)
+std::atomic<u64> g_proc_idx{0};         // (GPU thread) ... processed them (done once the picture write-backs landed)
 std::atomic<u32> g_watch_val{~0u};      // (GPU thread) the next PUT value to pass (~0: none), and its number
 u64 g_watch_idx = 0;                    // (under g.m)
 bool g_trap_pending = false, g_trap_shown = false;  // (under g.m) a software method reached / shown to the guest
@@ -411,7 +416,7 @@ struct DetMark {
 std::deque<DetMark> g_det_marks;          // (under g.m) render-target marks, shown with their commands
 void det_mark_hook(u32 addr, u32 bytes) {  // (GPU thread)
     std::lock_guard lk(g.m);
-    g_det_marks.push_back({addr, bytes, g_done_idx.load() + 1});
+    g_det_marks.push_back({addr, bytes, g_proc_idx.load() + 1});
 }
 u64 g_get_seen_put = ~0ull, g_get_seen_vis = ~0ull;  // (guest) the last GET read: polling without new commands?
 s64 det_lag_ns() {
@@ -425,7 +430,8 @@ s64 det_lag_ns() {
 void det_passed(u32 base, u32 get) {
     std::lock_guard lk(g.m);
     while (g_watch_val.load(std::memory_order_relaxed) == get) {
-        g_done_idx.store(g_watch_idx, std::memory_order_release);
+        g_proc_idx.store(g_watch_idx, std::memory_order_relaxed);
+        if (!pgraph::glb::readbacks_pending()) g_done_idx.store(g_watch_idx, std::memory_order_release);
         if (get >= 8) g_tails.push_back({g_watch_idx, (base + get - 8) & (mem::kRamSize - 1), g_trap_get == get - 8});
         tf("gpu passed", g_watch_idx, get);
         u32 next = ~0u;
@@ -433,6 +439,16 @@ void det_passed(u32 base, u32 get) {
             if (r.idx > g_watch_idx) { next = r.val, g_watch_idx = r.idx; break; }
         g_watch_val.store(next, std::memory_order_release);
     }
+    g_drain_cv.notify_all();
+}
+// (GPU thread) Commands processed but held back from "done" for a picture write-back on its way: done once it
+// has landed (block: wait for the GPU -- before the thread parks or idles, where the guest may wait for it).
+void det_publish(bool block) {
+    if (g_done_idx.load(std::memory_order_relaxed) == g_proc_idx.load(std::memory_order_relaxed)) return;
+    pgraph::glb::finish_readbacks(block);
+    if (pgraph::glb::readbacks_pending()) return;
+    std::lock_guard lk(g.m);
+    g_done_idx.store(g_proc_idx.load(std::memory_order_relaxed), std::memory_order_release);
     g_drain_cv.notify_all();
 }
 void det_lag_event();
@@ -465,6 +481,7 @@ void det_get_reset_locked() {
     g_puts.clear();
     g_tails.clear();
     g_done_idx.store(g_put_idx);
+    g_proc_idx.store(g_put_idx);
     g_vis_idx = g_put_idx;
     g_vis_get = g.dma_get.load();
     g_watch_val.store(~0u);
@@ -505,6 +522,7 @@ void kelvin_method(u32 method, u32 data) {
                 }
                 tf("gpu flip-stall", f, g_meth_n.load());
             }
+            if (det_pipe()) det_publish(true);  // (the guest may wait for what came before)
             std::unique_lock lk(g.m);
             if (det::g_on && g.flip_modulo) {
                 if (g.flip_read == g.flip_write) {
@@ -541,7 +559,7 @@ void kelvin_method(u32 method, u32 data) {
             const u32 addr = (dma_base(g.kelvin[0x01A8 / 4]) + (data & 0xFFFFFF)) & (mem::kRamSize - 1);
             if (det_pipe()) {
                 std::lock_guard lk(g.m);
-                g_det_writes.push_back({addr, g.report_value, true, g_done_idx.load() + 1});
+                g_det_writes.push_back({addr, g.report_value, true, g_proc_idx.load() + 1});
                 break;
             }
             const u64 ns = u64(gpu_clock_ns());
@@ -558,7 +576,7 @@ void kelvin_method(u32 method, u32 data) {
             if (trace()) std::fprintf(stderr, "[nv2a] SEMAPHORE_RELEASE %08x -> %08x\n", data, addr);
             if (det_pipe()) {
                 std::lock_guard lk(g.m);
-                g_det_writes.push_back({addr & (mem::kRamSize - 1), data, false, g_done_idx.load() + 1});
+                g_det_writes.push_back({addr & (mem::kRamSize - 1), data, false, g_proc_idx.load() + 1});
                 break;
             }
             wr<u32>(addr & (mem::kRamSize - 1), data);
@@ -595,6 +613,7 @@ void method(int subch, u32 m, u32 data) {
     if (s.cls == 0x97 && m == 0x100 && data) {
         // NO_OPERATION with a parameter is D3D's software method: trap it to the CPU
         // (PGRAPH error interrupt) and stall until the ISR acknowledges.
+        if (det_pipe()) det_publish(true);  // (parks next, maybe)
         std::unique_lock lk(g.m);
         if (det_pipe()) {  // (the interrupt and its registers come with the drain that shows it; parked until the ISR answers)
             // A kickoff's last command (it ends at a PUT write): the guest may still patch it either way until it sees
@@ -609,7 +628,7 @@ void method(int subch, u32 m, u32 data) {
             g_trap_regs[1] = data;
             g_trap_pending = true;
             g_trap_shown = false;
-            g_trap_idx = g_done_idx.load() + 1;
+            g_trap_idx = g_proc_idx.load() + 1;
             g_det_trap_parked = true;
             g_drain_cv.notify_all();
             const auto p0 = Clock::now();
@@ -654,6 +673,7 @@ void run_pusher(u32 base) {
     u32 get = g.dma_get.load();
     u32 published = get;  // last value we stored into DMA_GET
     while (get != g.dma_put.load() && guard++ < 1 << 22) {
+        if ((guard & 63) == 0 && det_pipe()) det_publish(false);  // (a held "done": out once the write-back landed)
         // The guest may write DMA_GET itself (D3D does when it resets the push
         // buffer). That write wins: continue from there rather than overwriting it.
         if (const u32 cur = g.dma_get.load(); cur != published) {
@@ -754,6 +774,7 @@ void gpu_thread() {
         run_pusher(base);
         tf("gpu ran", g.dma_get.load(), pgraph::glb::draw_count());
         if (det::g_on) pgraph::glb::poll();  // (pending surface write-backs to guest memory: at a fixed point)
+        if (det_pipe()) det_publish(true);   // (idle next: the held "done" goes out)
         g_pusher_busy = false;
         if (det::g_on) { std::lock_guard lk(g.m); g_drain_cv.notify_all(); }
         const u64 busy_ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
@@ -1479,7 +1500,7 @@ int det_gpu_load() {
 // (netplay, at fixed frames, the same on both PCs) slower / faster modelled GPU.
 void det_cost_adapt(int dir, u32 frame) {
     if (!dir || g_cost_ns_kb <= 0) return;
-    const s64 k = std::clamp<s64>(g_cost_ns_kb + (dir > 0 ? 2000 : -1000), 12000, 40000);
+    const s64 k = std::clamp<s64>(g_cost_ns_kb + (dir > 0 ? 2000 : -1000), 12000, 24000);  // (more: pictures skipped)
     if (k == g_cost_ns_kb) return;
     g_cost_ns_kb = k;
     static u32 last_log = 0;

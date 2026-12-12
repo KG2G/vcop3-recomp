@@ -3015,9 +3015,10 @@ void flush() {
     for (auto& cs : g_color)
         if (cs.gl_dirty && (g_full_sync || displayed(cs.desc.color_base & (mem::kRamSize - 1)))) {
             ++g_n_dl_flip;
-            // (Deterministic mode, netplay: written now, inside the commands that drew it -- the game reads it back,
-            // and an asynchronous copy would land at a different moment on each PC.)
-            if (g_full_sync || det::g_on) download_color(cs);
+            // (Deterministic mode, netplay: asynchronous too -- the GPU keeps working meanwhile -- but the commands that
+            // drew it count as done for the guest only once it has landed: nv2a.cpp det_publish. A synchronous copy
+            // cost ~2 ms a frame and the GPU's overlap.)
+            if (g_full_sync) download_color(cs);
             else start_readback(cs);
         }
     // VC3_CAM_NEAR=x,y,z,r[,stop] (dev): VC3_WINDOW_SHOT only while the camera is within r of the
@@ -3066,6 +3067,15 @@ void flush() {
 
 void poll() {
     if (g_active) poll_readbacks();
+}
+bool readbacks_pending() {
+    for (const auto& cs : g_color)
+        if (cs.pending) return true;
+    return false;
+}
+void finish_readbacks(bool block) {
+    for (auto& cs : g_color)
+        if (cs.pending) finish_readback(cs, block);
 }
 
 void set_share(void* dpy, void* cfg, void* ctx) { dev::gl::set_share(dpy, cfg, ctx); }

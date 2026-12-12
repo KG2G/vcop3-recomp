@@ -116,6 +116,10 @@ bool debug_no_depth();
 bool debug_no_alpha();
 // Complete finished asynchronous write-backs (GPU thread, when otherwise idle).
 void poll();
+// (deterministic mode) the displayed picture's write-backs still on their way to guest memory; finish them (block:
+// wait for the GPU). The commands that drew it count as done only once they have landed (nv2a det_publish).
+bool readbacks_pending();
+void finish_readbacks(bool block);
 // The display start address was programmed (any thread).
 void note_scanout(u32 phys);
 // Surface write-backs into guest RAM: a counter (the picture can have changed) and
