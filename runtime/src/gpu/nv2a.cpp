@@ -426,12 +426,19 @@ s64 det_lag_ns() {
     }();
     return ns;
 }
+// The displayed picture's write-back to guest RAM (asynchronous) doesn't hold back "done": it lands in render-target
+// pages, which aren't game state (the netplay fingerprint skips them; the game logic doesn't read them). Holding it
+// (VC3_DET_RB_HOLD=1, testing) kept the guest waiting ~1.5 ms a frame for the GPU's copy at each frame's trap.
+bool det_rb_hold() {
+    static const bool on = std::getenv("VC3_DET_RB_HOLD") && std::strcmp(std::getenv("VC3_DET_RB_HOLD"), "0");
+    return on;
+}
 // (GPU thread, after each command) passed the watched PUT value: those writes are done.
 void det_passed(u32 base, u32 get) {
     std::lock_guard lk(g.m);
     while (g_watch_val.load(std::memory_order_relaxed) == get) {
         g_proc_idx.store(g_watch_idx, std::memory_order_relaxed);
-        if (!pgraph::glb::readbacks_pending()) g_done_idx.store(g_watch_idx, std::memory_order_release);
+        if (!det_rb_hold() || !pgraph::glb::readbacks_pending()) g_done_idx.store(g_watch_idx, std::memory_order_release);
         if (get >= 8) g_tails.push_back({g_watch_idx, (base + get - 8) & (mem::kRamSize - 1), g_trap_get == get - 8});
         tf("gpu passed", g_watch_idx, get);
         u32 next = ~0u;
@@ -445,6 +452,7 @@ void det_passed(u32 base, u32 get) {
 // has landed (block: wait for the GPU -- before the thread parks or idles, where the guest may wait for it).
 void det_publish(bool block) {
     if (g_done_idx.load(std::memory_order_relaxed) == g_proc_idx.load(std::memory_order_relaxed)) return;
+    if (!det_rb_hold()) return;
     pgraph::glb::finish_readbacks(block);
     if (pgraph::glb::readbacks_pending()) return;
     std::lock_guard lk(g.m);
@@ -1000,12 +1008,14 @@ bool det_drain_to(u64 target) {
     if (!reached() && !stalled()) {
         const auto t0 = Clock::now();
         g_guest_waits_gpu = true;
+        tf("guest wait cause/T", g_drain_cause, (T << 20) | g_done_idx.load());
         g.cv.notify_all();
         while (!g_drain_cv.wait_for(lk, std::chrono::seconds(2), [&] { return reached() || stalled(); }))
             std::fprintf(stderr, "[det] GPU drain waiting: get %08x put %08x done %llu of %llu (target %llu) parked %d/%d\n", g.dma_get.load(),
                          g.dma_put.load(), (unsigned long long)g_done_idx.load(), (unsigned long long)g_put_idx, (unsigned long long)T,
                          int(g_det_flip_parked), int(g_det_trap_parked));
         g_guest_waits_gpu = false;
+        tf("guest waited us/stalled", u64(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count()), stalled());
         const u64 w = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         g_drain_wait_ns += w;
         if (static const bool tr = std::getenv("VC3_DET_TRACE_DRAIN"); tr) g_drain_causes[g_drain_cause].second += w;
@@ -1107,6 +1117,7 @@ void det_drain_get() {
     }
     det_drain_to(target == ~0ull ? det_lag_target() : target);
     std::lock_guard lk(g.m);
+    tf("guest get vis/get", (g_vis_idx << 20) | g_put_idx, g_vis_get);
     g_get_seen_put = g_put_idx;
     g_get_seen_vis = g_vis_idx;
 }
