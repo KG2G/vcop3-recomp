@@ -400,10 +400,6 @@ void load() {
             if (v == c.value) g_values[k] = v;
     }
     f.close();
-    // "Aim with: None" is no longer offered: such a player gets the default aim back (mouse / gamepad).
-    for (const char* k : {"p1_aim", "p2_aim"})
-        if (g_values[k] == "none")
-            if (const Option* o = find(k)) g_values[k] = o->def;
     // Nunchuk C / Z (v0.1.24) in the defaults: buttons still as the old defaults get them -- in settings saved before
     // (without p1_gyro, also new then), so a player who takes them out again keeps that.
     static const char* const kNunchukDefaults[][2] = {{"p1_pedal", "key:Space,pad:a"}, {"p1_change", "mouse:middle,key:E,pad:x"},

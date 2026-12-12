@@ -1689,7 +1689,8 @@ const char* device_button_name(int n) { return n >= 0 && n < int(std::size(kDevB
 
 std::vector<Device> aim_devices() {
     std::vector<Device> d = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"},
-                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"}};
+                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
+                             {"none", "None (no aiming; buttons only)"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
     for (const auto& j : joystick_list()) d.push_back({"joy:" + j.second, j.second + " (joystick, absolute)"});
 #ifdef __linux__
