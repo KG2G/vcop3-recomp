@@ -823,6 +823,40 @@ void np_lobby(float label_w) {
                     "Automatic follows the connection: more for a slower one.");
     }
     ImGui::SeparatorText("Game");
+    {  // Difficulty preset: whichever preset the four rows below match (else Custom); choosing one sets them.
+        const settings::Option* opt = nullptr;
+        for (const auto& o : settings::options())
+            if (!std::strcmp(o.key, "difficulty_preset")) opt = &o;
+        uint8_t* vals[4] = {&l.difficulty, &l.life, &l.collision, &l.looseness};
+        auto as_text = [](uint8_t v) { return v == netplay::kMenu ? std::string("menu") : std::to_string(v); };
+        const char* cur = "custom";
+        const char* cur_label = "Custom";
+        for (const auto& c : opt->choices)
+            if (const char* const* pv = settings::preset_values(c.value)) {
+                bool match = true;
+                for (int i = 0; i < 4; ++i) match &= as_text(*vals[i]) == pv[i];
+                if (match) cur = c.value, cur_label = c.label;
+            }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(opt->label);
+        ImGui::SameLine(label_w);
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::BeginCombo("##np_difficulty_preset", cur_label)) {
+            for (const auto& c : opt->choices) {
+                const bool sel = !std::strcmp(cur, c.value);
+                if (ImGui::Selectable(c.label, sel) && !sel)
+                    if (const char* const* pv = settings::preset_values(c.value)) {
+                        for (int i = 0; i < 4; ++i) *vals[i] = uint8_t(std::atoi(pv[i]));
+                        changed = true;
+                    }
+                if (sel) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", opt->help);
+    }
     changed |= np_option_row("difficulty", l.difficulty, label_w, can);
     changed |= np_option_row("life", l.life, label_w, can);
     changed |= np_option_row("collision", l.collision, label_w, can);

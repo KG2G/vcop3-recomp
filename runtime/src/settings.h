@@ -32,6 +32,9 @@ bool relocate(const std::string& dir);
 // Remove the per-user folder if nothing is left in it (everything lives in the player's own folder).
 void tidy_default_folder();
 std::string get(const char* key);
+// A difficulty preset's values (difficulty_preset's choices) for difficulty, life, collision and gun_looseness, in that
+// order; nullptr for Custom.
+const char* const* preset_values(const std::string& preset);
 void set(const char* key, const std::string& value);
 // The environment already sets this option (it can't be changed from the launcher).
 bool overridden(const char* key);

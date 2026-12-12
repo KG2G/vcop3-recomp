@@ -135,7 +135,7 @@ const std::vector<Option> kOptions = {
      "Impossible: fastest enemies, 1 life, smallest enemies, exact aim.\n"
      "Custom: the settings below as you set them (changing one of them makes it Custom).",
      {{"very_easy", "Very easy"}, {"easy", "Easy"}, {"normal", "Normal"}, {"hard", "Hard"}, {"very_hard", "Very hard"},
-      {"impossible", "Impossible"}, {"custom", "Custom"}}, "custom"},
+      {"impossible", "Impossible"}, {"custom", "Custom"}}, "normal"},
     {"difficulty", "VC3_DIFFICULTY", "Game", "Enemy reaction time",
      "How quickly enemies shoot at you.\nTest menu: DIFFICULTY (Very slow = VERY EASY, Normal = NORMAL, Very fast = "
      "VERY HARD).\nTest menu selection: whatever is set in the game's test menu.",
@@ -365,6 +365,10 @@ bool preset_matches(const Preset& p) {
         if (g_values[kPresetKeys[i]] != p.values[i]) return false;
     return true;
 }
+const char* const* preset_values(const std::string& preset) {
+    const Preset* p = find_preset(preset);
+    return p ? p->values : nullptr;
+}
 
 void load() {
     for (const auto& o : kOptions) g_values[o.key] = o.def;
@@ -400,9 +404,19 @@ void load() {
     // Crosshair images from before the style setting: they were used whenever set, so the style is Custom.
     if (!seen.count("crosshair_style") && (!g_values["crosshair_image_p1"].empty() || !g_values["crosshair_image_p2"].empty()))
         g_values["crosshair_style"] = "custom";
-    // A preset whose settings were changed in the file by hand: Custom.
-    if (const Preset* p = find_preset(g_values["difficulty_preset"]); p && !preset_matches(*p))
-        g_values["difficulty_preset"] = "custom";
+    // Difficulty preset (v0.1.27; Normal by default). Settings from before it: Custom if they set any of its four
+    // settings themselves (their choices stay), else Normal. A preset whose settings were changed in the file by hand:
+    // Custom. Otherwise the preset's values (a new settings file: Normal's).
+    if (!seen.count("difficulty_preset"))
+        for (const char* k : kPresetKeys)
+            if (seen.count(k) && g_values[k] != "menu") g_values["difficulty_preset"] = "custom";
+    if (const Preset* p = find_preset(g_values["difficulty_preset"])) {
+        bool own = false;  // (the file sets one of them, differently)
+        for (int i = 0; i < 4; ++i) own |= seen.count(kPresetKeys[i]) && g_values[kPresetKeys[i]] != p->values[i];
+        if (own && seen.count("difficulty_preset")) g_values["difficulty_preset"] = "custom";
+        else
+            for (int i = 0; i < 4; ++i) g_values[kPresetKeys[i]] = p->values[i];
+    }
     // The shared gamepad aim speed of before: to each player who hasn't one of their own.
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})
