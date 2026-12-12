@@ -239,7 +239,7 @@ const std::vector<Option> kOptions = {
     VC3_MOUSE_OPTION("p1")
     VC3_MOUSE_OPTION("p2")
 #undef VC3_MOUSE_OPTION
-    {"offscreen_reload", "VC3_OFFSCREEN_RELOAD", "Controls", "Reload by shooting off screen",
+    {"offscreen_reload", "VC3_OFFSCREEN_RELOAD", "Controls", "Off-screen reload",
      "Pulling the trigger with the aim off the screen (at its edge or past it) reloads, as on the arcade cabinet; "
      "the reload button still works too. For light guns, and for any other way of aiming.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
