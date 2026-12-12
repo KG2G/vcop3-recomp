@@ -40,6 +40,7 @@ std::mutex g_ui_m;
 std::shared_ptr<const gpu::dev::UiDraw> g_ui;  // (g_ui_m) null: nothing to show
 uint64_t g_ui_version = 0;
 int g_ui_h = 0;  // the shown picture's panel height
+int g_ui_ww = 0, g_ui_wh = 0;  // and the window's size it was made for
 std::map<int, std::shared_ptr<const gpu::dev::UiTexture>> g_textures;
 int g_next_tex = 1;
 void publish(std::shared_ptr<const gpu::dev::UiDraw> d) {
@@ -609,8 +610,9 @@ void frame(SDL_Window* win) {
     static uint64_t shown_hash = 0;
     const bool showing = [] { std::lock_guard lk(g_ui_m); return g_ui != nullptr; }();
     ImGui::SetCurrentContext(prev);
-    if (!fitted) {  // (the panel's size is still settling: keep the last picture if it has this height)
-        if (showing && !(g_ui_h == ph)) publish(nullptr);
+    if (!fitted) {  // (the panel's size is still settling: keep showing the last picture -- the page before, when one
+                    // opened (dropping it flickered) -- unless the window's size changed: it'd be in the wrong place)
+        if (showing && (g_ui_ww != ww || g_ui_wh != wh)) publish(nullptr);
         return;
     }
     if (h == shown_hash && showing) return;
@@ -639,6 +641,7 @@ void frame(SDL_Window* win) {
     d->version = ++g_ui_version;
     shown_hash = h;
     g_ui_h = ph;
+    g_ui_ww = ww, g_ui_wh = wh;
     publish(std::move(d));
     if (std::getenv("VC3_TRACE_MENU"))
         std::fprintf(stderr, "[menu] picture %llu made in %.2f ms (%zu vertices)\n", (unsigned long long)g_ui_version,
