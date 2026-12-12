@@ -376,9 +376,11 @@ void controls_page(float label_w) {
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##pad", pad_label(std::atoi(pad.c_str())).c_str())) {
-            for (int s = 0; s <= 4; ++s)  // (0: none -- no gamepad for this player)
+            for (int n = 1; n <= 5; ++n) {  // (None, 0, last: no gamepad for this player)
+                const int s = n % 5;
                 if (ImGui::Selectable(pad_label(s).c_str(), std::atoi(pad.c_str()) == s))
                     settings::set(key_of(p, "pad").c_str(), std::to_string(s));
+            }
             ImGui::EndCombo();
         }
         // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys); the mouse
