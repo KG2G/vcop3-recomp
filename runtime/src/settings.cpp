@@ -251,6 +251,11 @@ const std::vector<Option> kOptions = {
     VC3_FEEL_OPTIONS("p1")
     VC3_FEEL_OPTIONS("p2")
 #undef VC3_FEEL_OPTIONS
+    {"pad_join", nullptr, "Controls", "Press Start to join",
+     "A gamepad no player has joins as player 2 when its Start is pressed -- while player 2 aims with a gamepad "
+     "stick but has no gamepad of their own (none in their slot, or player 1's). Player 2's own aim and button "
+     "settings are used. Not in netplay.",
+     {{"1", "On"}, {"0", "Off"}}, "1"},
     {"offscreen_reload", "VC3_OFFSCREEN_RELOAD", "Controls", "Off-screen reload",
      "Pulling the trigger with the aim off the screen (at its edge or past it) reloads, as on the arcade cabinet; "
      "the reload button still works too. For light guns, and for any other way of aiming.",

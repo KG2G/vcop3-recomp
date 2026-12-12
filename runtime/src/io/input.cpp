@@ -1097,6 +1097,23 @@ void count_press(Input::Kind kind, int code, Uint64 when_ns, SDL_JoystickID pad 
     }
 }
 
+// Press Start to join (setting pad_join): Start on a gamepad no player has, while player 2 aims with a gamepad stick but
+// has no gamepad of their own (none connected in their slot, or player 1's), makes it player 2's -- their own aim and
+// button settings stay; the press goes on to the game as their Start. Not in netplay (one player per PC there).
+void join_with(SDL_JoystickID id) {
+    if (netplay::in_game() || settings::get("pad_join") == "0") return;
+    int slot = 0;
+    for (size_t i = 0; i < g_pads.size(); ++i)
+        if (SDL_GetGamepadID(g_pads[i]) == id) slot = int(i) + 1;
+    const Player &p1 = g_p[0], &p2 = g_p[1];
+    if (!slot || slot == p1.pad || !pad_aim(p2)) return;
+    if (player_pad(p2) && player_pad(p2) != player_pad(p1)) return;  // (player 2 has a gamepad already)
+    set_aim(1, p2.aim, slot);
+    settings::set("p2_pad", std::to_string(slot));
+    settings::save();
+    std::fprintf(stderr, "[input] gamepad %d (%s) joined as player 2\n", slot, SDL_GetGamepadName(g_pads[size_t(slot - 1)]));
+}
+
 void handle_event(const SDL_Event& e) {
     switch (e.type) {
         case SDL_EVENT_MOUSE_MOTION:  // already in game coordinates (gpu::to_screen_coords)
@@ -1141,6 +1158,7 @@ void handle_event(const SDL_Event& e) {
             count_press(Input::kKey, int(e.key.scancode), e.key.timestamp);
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START) join_with(e.gbutton.which);
             count_press(Input::kPad, int(e.gbutton.button), e.gbutton.timestamp, e.gbutton.which);
             break;
         case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
