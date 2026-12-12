@@ -860,6 +860,8 @@ struct Player {
 Player g_p[2];
 float g_mouse_sens[2] = {1.0f, 1.0f};  // mouse sensitivity (main thread: update() sets, handle_event() reads)
 std::vector<SDL_Gamepad*> g_pads;  // connection order
+RawState* g_start_raw[2] = {};  // each player's separate device from the start (kept, for switching back to it)
+std::string g_start_aim[2];
 // Gamepad buttons held when the pause menu closed (the B / Back that closed it): the game sees them only once they
 // were let go (else Back, also the coin button, put a coin in).
 std::mutex g_pad_block_m;
@@ -1057,6 +1059,8 @@ void init() {
         for (int a = 0; a < kActionCount; ++a) pl.bind[a] = parse(setting(p, kActions[a]));
         if (pl.aim.rfind("raw:", 0) == 0) pl.raw = open_raw(pl.aim.substr(4));
         if (pl.aim.rfind("joy:", 0) == 0) pl.raw = new RawState{.name = pl.aim.substr(4)};  // (fed by update())
+        g_start_aim[p] = pl.aim;
+        g_start_raw[p] = pl.raw;
         std::fprintf(stderr, "[input] player %d: aim %s, gamepad %d\n", p + 1, pl.aim.c_str(), pl.pad);
     }
     {  // separate mice / lightguns / Wiimotes available (for bug reports)
@@ -1651,6 +1655,33 @@ double take_loop_gap_ms() {
     return ms;
 }
 
+// Aiming device / gamepad changed while playing (set_aim, pause menu): crosshair() reads them on the renderer's thread.
+std::mutex g_aim_m;
+
+void set_aim(int p, const std::string& aim, int pad) {
+    if (p < 0 || p > 1) return;
+    std::lock_guard lk(g_aim_m);
+    Player& pl = g_p[p];
+    if (pl.aim == aim && pl.pad == pad) return;
+    const bool same_device = pl.aim == aim;
+    pl.aim = aim;
+    pl.pad = pad;
+    if (!same_device) {
+        // A separate mouse / light gun / Wiimote / joystick only as the one the player started with (its reader runs on).
+        pl.raw = aim == g_start_aim[p] ? g_start_raw[p] : nullptr;
+        pl.mouse_buttons = 0;
+        pl.x = 320, pl.y = 240;  // (the crosshair starts from the middle)
+        pl.trigger_off = false;
+    }
+    std::fprintf(stderr, "[input] player %d: aim %s, gamepad %d (changed while playing)\n", p + 1, aim.c_str(), pad);
+}
+
+std::string start_aim(int p) { return p >= 0 && p <= 1 ? g_start_aim[p] : std::string(); }
+
+std::string gamepad_name(int slot) {
+    return slot >= 1 && slot <= int(g_pads.size()) ? SDL_GetGamepadName(g_pads[size_t(slot - 1)]) : std::string();
+}
+
 bool crosshair(int p, float& x, float& y) {
     if (netplay::sync_active()) {
         // Netplay: this PC's player aims with this PC's Player 1 controls (drawn live, without the input delay);
@@ -1661,6 +1692,7 @@ bool crosshair(int p, float& x, float& y) {
         }
         p = 0;
     }
+    std::lock_guard lk(g_aim_m);
     const Player& pl = g_p[p & 1];
     x = pl.x;
     y = pl.y;

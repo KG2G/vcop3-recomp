@@ -71,6 +71,12 @@ std::vector<Device> aim_devices();
 bool pad_lacks_gyro(int p);
 // Player p's gamepad is connected and isn't a DualSense (the pause menu hides adaptive triggers then).
 bool pad_not_dualsense(int p);
+// Change player p's aiming device and gamepad slot while playing (the pause menu): "mouse", "pad", "pad_left", "keys",
+// "none", or the separate device they started with (start_aim). The crosshair starts from the middle.
+void set_aim(int p, const std::string& aim, int pad);
+std::string start_aim(int p);
+// A connected gamepad's name by slot (1-based); "" when none is there.
+std::string gamepad_name(int slot);
 // Name of an aim device's button n (0 = left, 1 = right, 2 = middle, ...; "mouse:NAME" bindings), null past the last.
 const char* device_button_name(int n);
 // Raw mice / lightguns found, and whether /dev/input could be read (Linux).

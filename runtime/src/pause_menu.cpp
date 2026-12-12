@@ -76,8 +76,8 @@ const Category kCategories[] = {
     {"Graphics", {"wide_hud", "haze"}},
     {"Display", {"fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size"}},
     {"Sound", {"volume", "music_volume", "sfx_volume"}},
-    {"Controls", {"offscreen_reload", "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro",
-                  "p1_gyro_sensitivity", "p1_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_pad_mode",
+    {"Controls", {"offscreen_reload", "p1_aim", "p1_pad", "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro",
+                  "p1_gyro_sensitivity", "p1_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_aim", "p2_pad", "p2_pad_mode",
                   "p2_pad_sensitivity", "p2_pad_deadzone", "p2_pad_curve", "p2_gyro", "p2_gyro_sensitivity",
                   "p2_mouse_sensitivity", "p2_rumble", "p2_adaptive_triggers"}},
 };
@@ -470,11 +470,15 @@ void frame(SDL_Window* win) {
             if (!o || settings::crosshair_row_hidden(key)) continue;  // (as in the launcher)
             // A player's stick settings: only while they aim with a gamepad stick (the aim speed also for keys).
             std::string label = o->label;
+            // A player's aiming device and gamepad (changed live: io::input::set_aim); the gamepad not for None.
+            const bool dev_row = (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) &&
+                                 (!std::strcmp(key + 2, "_aim") || !std::strcmp(key + 2, "_pad"));
+            if (dev_row && key[3] == 'p' && settings::get((std::string(key, 3) + "aim").c_str()) == "none") continue;
             const bool feel = std::strstr(key, "_rumble") || std::strstr(key, "_adaptive_triggers");  // (the gamepad: always)
             if (feel && std::strstr(key, "_adaptive_triggers") && io::input::pad_not_dualsense(key[1] - '1')) continue;
             if (feel && settings::get((std::string(key, 3) + "pad").c_str()) == "0") continue;  // (no gamepad)
             if (feel && settings::get((std::string(key, 3) + "aim").c_str()) == "none") continue;  // (the player is off)
-            if (feel) {
+            if (feel || dev_row) {
             } else if (!std::strncmp(key, "p1_", 3) || !std::strncmp(key, "p2_", 3)) {
                 const std::string aim = settings::get((std::string(key, 3) + "aim").c_str());
                 const bool stick = aim == "pad" || aim == "pad_left";
@@ -498,9 +502,30 @@ void frame(SDL_Window* win) {
             }
             std::string cur = settings::get(key);
             if (!std::strcmp(key, "fullscreen")) cur = gpu::fullscreen_on() ? "1" : "0";  // (F11 may have switched)
-            const char* cur_label = cur.c_str();
-            for (const auto& c : o->choices)
-                if (cur == c.value) cur_label = c.label;
+            std::vector<std::pair<std::string, std::string>> choices;  // value, label
+            for (const auto& c : o->choices) choices.emplace_back(c.value, c.label);
+            if (dev_row && key[3] == 'a') {
+                // The simple devices; a separate mouse / light gun / Wiimote / joystick only the one the player started with.
+                label = "Aiming device";
+                choices = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"}, {"pad_left", "Gamepad (left stick)"},
+                           {"keys", "Keyboard / buttons"}};
+                const std::string start = io::input::start_aim(key[1] - '1');
+                if (start.rfind("raw:", 0) == 0) choices.emplace_back(start, start.substr(4));
+                else if (start.rfind("joy:", 0) == 0) choices.emplace_back(start, start.substr(4) + " (joystick)");
+                choices.emplace_back("none", "None (player off)");
+            } else if (dev_row) {
+                label = "Gamepad";
+                for (int n = 1; n <= 5; ++n) {
+                    const int slot = n % 5;
+                    const std::string name = io::input::gamepad_name(slot);
+                    choices.emplace_back(std::to_string(slot), slot == 0 ? std::string("None")
+                                                                         : "Gamepad " + std::to_string(slot) +
+                                                                               (name.empty() ? " (not connected)" : " - " + name));
+                }
+            }
+            std::string cur_label = cur;
+            for (const auto& c : choices)
+                if (cur == c.first) cur_label = c.second;
             const bool locked = settings::overridden(key);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(label.c_str());
@@ -511,13 +536,18 @@ void frame(SDL_Window* win) {
             if (first_row) g_first_row_id = ImGui::GetID((std::string("##") + key).c_str()), first_row = false;
             if (focus_last && g_last_row_key == key) ImGui::SetKeyboardFocusHere();
             last_row = key;
-            if (ImGui::BeginCombo((std::string("##") + key).c_str(), cur_label)) {
-                for (const auto& c : o->choices) {
-                    const bool sel = cur == c.value;
-                    if (ImGui::Selectable(c.label, sel) && !sel) {
-                        settings::set(key, c.value);
+            if (ImGui::BeginCombo((std::string("##") + key).c_str(), cur_label.c_str())) {
+                for (const auto& c : choices) {
+                    const bool sel = cur == c.first;
+                    if (ImGui::Selectable(c.second.c_str(), sel) && !sel) {
+                        settings::set(key, c.first);
                         if (g_saving) settings::save();
-                        apply(key, c.value);
+                        apply(key, c.first);
+                        if (dev_row) {
+                            const std::string pre(key, 3);
+                            io::input::set_aim(key[1] - '1', settings::get((pre + "aim").c_str()),
+                                               std::atoi(settings::get((pre + "pad").c_str()).c_str()));
+                        }
                     }
                     if (sel) ImGui::SetItemDefaultFocus();
                 }
