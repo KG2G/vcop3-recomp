@@ -450,7 +450,7 @@ void controls_page(float label_w) {
         for (int n = 0; n < io::input::kActionCount; ++n) {
             const int a = (n + io::input::kActionCount - 1) % io::input::kActionCount;
             if (!std::strcmp(io::input::kActions[a], "recenter") && !(stick && gyro_on && !no_gyro)) continue;
-            if (!std::strcmp(io::input::kActions[a], "rapid") && settings::get("cheat_turbo") != "2") continue;  // (Turbo fire's button)
+            if (!std::strcmp(io::input::kActions[a], "rapid")) continue;  // (Turbo fire's button: on the Game page, with the cheat)
             ImGui::PushID(a);
             const std::string k = key_of(p, io::input::kActions[a]);
             const bool cap = g_cap.player == p && g_cap.action == a;
@@ -1542,6 +1542,32 @@ bool run() {
                 if (ImGui::Button("Default##ffkey", ImVec2(dw, 0)))
                     for (const auto& d : settings::options())
                         if (!std::strcmp(d.key, "fast_forward")) settings::set("fast_forward", d.def);
+            }
+            if (!std::strcmp(o.key, "cheat_turbo") && cur == "2") {  // each player's Turbo button, right under the cheat
+                const ImGuiStyle& st = ImGui::GetStyle();
+                const int a = 10;  // (io::input::kActions: "rapid")
+                for (int p = 0; p < 2; ++p) {
+                    ImGui::PushID(1000 + p);
+                    const std::string k = key_of(p, io::input::kActions[a]);
+                    const bool cap = g_cap.player == p && g_cap.action == a;
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(p == 0 ? "Turbo button (player 1)" : "Turbo button (player 2)");
+                    ImGui::SameLine(label_w);
+                    const float bw = ImGui::CalcTextSize("Clear").x + st.FramePadding.x * 2;
+                    const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + st.ItemSpacing.x);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                    ImGui::Button(cap ? capture_prompt().c_str() : pretty_list(settings::get(k.c_str())).c_str(), ImVec2(tw, 0));
+                    ImGui::PopStyleVar();
+                    if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                        tooltip("Hold it to keep firing (the guns that fire once per pull). Set: press the key or button.");
+                    ImGui::SameLine();
+                    if (ImGui::Button("Set", ImVec2(bw, 0))) g_cap = {p, a, false, SDL_GetTicks()};
+                    ImGui::SameLine();
+                    if (ImGui::Button("+", ImVec2(bw, 0))) g_cap = {p, a, true, SDL_GetTicks()};
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k.c_str(), "");
+                    ImGui::PopID();
+                }
             }
             if (!std::strcmp(o.key, "crosshair_size") && settings::get("crosshair_style") == "custom")
                 crosshair_image_rows(win, label_w);  // (only for the Custom style)

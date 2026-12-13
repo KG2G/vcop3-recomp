@@ -43,7 +43,7 @@ const char* const kActions[kActionCount] = {"trigger", "reload", "pedal", "chang
                                             "up",      "down",   "left",  "right",  "rapid", "recenter"};
 const char* const kActionLabels[kActionCount] = {"Trigger", "Reload", "Pedal (E.S. slow motion)", "Change weapon", "Start",
                                                  "Insert coin", "Aim up", "Aim down", "Aim left", "Aim right",
-                                                 "Rapid fire", "Recenter (gyro)"};
+                                                 "Turbo button", "Recenter (gyro)"};
 constexpr int kRapid = 10, kRecenter = 11;
 constexpr int kButtons = 6;  // actions 0-5 are cabinet buttons; 6-9 move the aim
 
@@ -1627,7 +1627,7 @@ void update() {
             p.trigger_off = false;
         }
         if (p.trigger_off) st[1] = true, st[0] = false, pr[0] = 0;
-        // Turbo fire cheat on its own button (cheat_turbo 2): while Rapid fire is held, the trigger is pulled 4 polls,
+        // Turbo fire cheat on its own button (cheat_turbo 2): while the Turbo button is held, the trigger is pulled 4 polls,
         // let go 4 (~7.5 shots a second, a pull at once) with a gun that fires once per pull; a machine gun's trigger is
         // just held. Made here, as the trigger itself: netplay sends it like any other pull.
         {

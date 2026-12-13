@@ -171,10 +171,10 @@ const std::vector<Option> kOptions = {
      "After you press Start, the game goes straight to the final stage (no mission select).", {{"0", "Off"}, {"1", "On"}}, "0"},
     {"cheat_turbo", "VC3_CHEAT_TURBO", "Cheats", "Turbo fire",
      "Rapid fire with the guns that fire once per pull (handgun, shotgun, magnum, missile launcher); the machine "
-     "guns fire as usual. Hold the trigger: holding the trigger keeps firing. Rapid-fire button: the trigger fires "
-     "once per pull as usual, and holding the Rapid fire button (set it in Controls) keeps firing. "
+     "guns fire as usual. Hold the trigger: holding the trigger keeps firing. Turbo button: the trigger fires "
+     "once per pull as usual, and holding each player's Turbo button (set below) keeps firing. "
      "Reloading is still up to you.",
-     {{"0", "Off"}, {"1", "Hold the trigger"}, {"2", "Rapid-fire button"}}, "0"},
+     {{"0", "Off"}, {"1", "Hold the trigger"}, {"2", "Turbo button"}}, "0"},
     {"cheat_fast_forward", "VC3_CHEAT_FAST_FORWARD", "Cheats", "Fast-forward",
      "While its key (Tab unless changed, next to this) is held, the game runs this many times as fast -- to "
      "get through a section quickly. Sound and music don't keep up while it's held.",
