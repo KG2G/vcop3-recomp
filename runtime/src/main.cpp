@@ -419,21 +419,25 @@ int main(int argc, char** argv) {
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                 (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
                 gpu::toggle_fullscreen();
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) capture();
+            // F6-F9: developer keys, only with VC3_DEV_KEYS=1 (players pressed F7 by accident: fences, windows and
+            // truck tarpaulins turned solid -- and F9 writes a 128 MB capture each time).
+            static const bool dev_keys = std::getenv("VC3_DEV_KEYS") && *std::getenv("VC3_DEV_KEYS") == '1';
+            if (!dev_keys) {}
+            else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) capture();
             // F6 (developer): depth test off / on, for telling a surface hidden by a wrong depth.
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F6) {
+            if (dev_keys && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F6) {
                 const bool off = gpu::pgraph::glb::toggle_no_depth_test();
                 std::fprintf(stderr, "[debug] depth test %s (F6)\n", off ? "OFF" : "on");
                 SDL_SetWindowTitle(win, off ? "Virtua Cop 3 (recomp) - depth test OFF (F6)" : "Virtua Cop 3 (recomp)");
             }
             // F7 (developer): alpha test off / on, for telling a surface discarded by its alpha.
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7) {
+            if (dev_keys && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7) {
                 const bool off = gpu::pgraph::glb::toggle_no_alpha_test();
                 std::fprintf(stderr, "[debug] alpha test %s (F7)\n", off ? "OFF" : "on");
                 SDL_SetWindowTitle(win, off ? "Virtua Cop 3 (recomp) - alpha test OFF (F7)" : "Virtua Cop 3 (recomp)");
             }
             // F8 (developer): face culling off / on, for telling a wrongly culled surface.
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8) {
+            if (dev_keys && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8) {
                 const bool off = gpu::pgraph::glb::toggle_no_cull();
                 std::fprintf(stderr, "[debug] face culling %s (F8)\n", off ? "OFF" : "on");
                 SDL_SetWindowTitle(win, off ? "Virtua Cop 3 (recomp) - face culling OFF (F8)" : "Virtua Cop 3 (recomp)");
