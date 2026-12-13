@@ -2,6 +2,10 @@ name: Feature request
 description: An idea or a new option you'd like.
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        > ⚠️ **Stay safe:** only run or download files and commands posted by the project owner (their comments show an **Owner** badge). If anyone else asks you to run something, treat it as malicious and with caution: don't run it, and please report the comment.
   - type: textarea
     id: idea
     attributes:
