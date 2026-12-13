@@ -170,9 +170,11 @@ const std::vector<Option> kOptions = {
     {"cheat_final", "VC3_CHEAT_FINAL", "Cheats", "Start at the final stage",
      "After you press Start, the game goes straight to the final stage (no mission select).", {{"0", "Off"}, {"1", "On"}}, "0"},
     {"cheat_turbo", "VC3_CHEAT_TURBO", "Cheats", "Turbo fire",
-     "Holding the trigger keeps firing, as fast as the gun allows, with the guns that fire once per pull "
-     "(handgun, shotgun, magnum, missile launcher); the machine guns fire as usual. Reloading is still up to you.",
-     {{"0", "Off"}, {"1", "On"}}, "0"},
+     "Rapid fire with the guns that fire once per pull (handgun, shotgun, magnum, missile launcher); the machine "
+     "guns fire as usual. Hold the trigger: holding the trigger keeps firing. Rapid-fire button: the trigger fires "
+     "once per pull as usual, and holding the Rapid fire button (set it in Controls) keeps firing. "
+     "Reloading is still up to you.",
+     {{"0", "Off"}, {"1", "Hold the trigger"}, {"2", "Rapid-fire button"}}, "0"},
     {"cheat_fast_forward", "VC3_CHEAT_FAST_FORWARD", "Cheats", "Fast-forward",
      "While its key (Tab unless changed, next to this) is held, the game runs this many times as fast -- to "
      "get through a section quickly. Sound and music don't keep up while it's held.",
@@ -289,6 +291,7 @@ const std::vector<Option> kOptions = {
     {"p1_down", nullptr, "Controls", "", "", {}, "key:Down,pad:dpdown"},
     {"p1_left", nullptr, "Controls", "", "", {}, "key:Left,pad:dpleft"},
     {"p1_right", nullptr, "Controls", "", "", {}, "key:Right,pad:dpright"},
+    {"p1_rapid", nullptr, "Controls", "", "", {}, "pad:rightshoulder"},
     {"p1_recenter", nullptr, "Controls", "", "", {}, "pad:rightstick"},
     {"p2_aim", nullptr, "Controls", "", "", {}, "pad"},
     {"p2_pad", nullptr, "Controls", "", "", {}, "2"},
@@ -302,6 +305,7 @@ const std::vector<Option> kOptions = {
     {"p2_down", nullptr, "Controls", "", "", {}, "pad:dpdown"},
     {"p2_left", nullptr, "Controls", "", "", {}, "pad:dpleft"},
     {"p2_right", nullptr, "Controls", "", "", {}, "pad:dpright"},
+    {"p2_rapid", nullptr, "Controls", "", "", {}, "pad:rightshoulder"},
     {"p2_recenter", nullptr, "Controls", "", "", {}, "pad:rightstick"},
     {"test", nullptr, "Controls", "", "", {}, "key:F2"},
     {"service", nullptr, "Controls", "", "", {}, "key:F3"},

@@ -90,8 +90,9 @@ std::vector<std::string> unopenable_devices();
 
 // Default bindings per player and action (for the launcher's reset).
 std::string default_binding(int player, const char* action);
-constexpr int kActionCount = 11;
-// trigger, reload, pedal, change, start, coin, up, down, left, right, recenter (gyro aiming: the crosshair to the middle)
+constexpr int kActionCount = 12;
+// trigger, reload, pedal, change, start, coin, up, down, left, right, rapid (Turbo fire cheat's button), recenter
+// (gyro aiming: the crosshair to the middle)
 extern const char* const kActions[kActionCount];
 extern const char* const kActionLabels[kActionCount];
 

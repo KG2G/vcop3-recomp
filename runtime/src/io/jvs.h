@@ -43,6 +43,7 @@ void set_wide_aim(bool on);  // (the pause menu)
 // Turbo fire cheat (VC3_CHEAT_TURBO): while the trigger is held, the game sees it pressed and
 // released over and over -- for a weapon that fires once per pull (set each vblank from the game).
 void set_single_shot_weapon(int p, bool single);
+bool single_shot_weapon(int p);  // (the Turbo fire cheat's Rapid fire button)
 // The weapon cheat takes the Change weapon button over (hooks.cpp): the game doesn't see it then.
 void set_change_taken(int p, bool taken);
 bool change_taken(int p);

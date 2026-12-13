@@ -19,7 +19,7 @@ constexpr uint16_t kDefaultPort = 27031;
 enum class State { Idle, Hosting, Joining, Connected };
 
 // Cheats both games use (the host's choice; the same on both PCs).
-enum Cheat : uint8_t { kCheatAmmo = 1, kCheatLives = 2, kCheatSlowmo = 4, kCheatFinal = 8, kCheatTurbo = 16 };
+enum Cheat : uint8_t { kCheatAmmo = 1, kCheatLives = 2, kCheatSlowmo = 4, kCheatFinal = 8, kCheatTurbo = 16, kCheatTurboButton = 32 };  // (button: with kCheatTurbo)
 constexpr uint8_t kMenu = 255;  // a game setting left at the test menu's (a fresh netplay save: the factory one)
 
 struct Lobby {

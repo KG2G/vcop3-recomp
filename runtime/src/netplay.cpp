@@ -165,7 +165,7 @@ Lobby get_lobby(Reader& r) {
     l.seq = r.u32(); l.settings_seq = r.u32(); l.host_slot = r.u8() & 1; l.delay_auto = r.u8() & 1;
     l.delay_frames = std::clamp<uint8_t>(r.u8(), 1, 10);
     l.difficulty = game_value(r.u8(), 0, 4); l.life = game_value(r.u8(), 1, 9); l.collision = game_value(r.u8(), 1, 5);
-    l.looseness = game_value(r.u8(), 0, 9); l.region = game_value(r.u8(), 0, 1); l.cheats = r.u8() & 31; l.weapon = weapon_value(r.u8());
+    l.looseness = game_value(r.u8(), 0, 9); l.region = game_value(r.u8(), 0, 1); l.cheats = r.u8() & 63; l.weapon = weapon_value(r.u8());
     l.host_ready = r.u8() & 1; l.guest_ready = r.u8() & 1; l.starting = r.u8() & 1;
     l.delay_fixed = std::clamp<uint8_t>(r.u8(), 1, 12); l.aspect_milli = [](uint16_t v) { return v ? std::clamp<uint16_t>(v, 1000, 4000) : uint16_t(0); }(r.u16());
     return l;
@@ -517,7 +517,7 @@ void load_saved(Lobby& l) {
         l.collision = game_value(uint8_t(std::min(o[5], 255u)), 1, 5);
         l.looseness = game_value(uint8_t(std::min(o[6], 255u)), 0, 9);
         l.region = game_value(uint8_t(std::min(o[7], 255u)), 0, 1);
-        l.cheats = uint8_t(o[8] & 31);
+        l.cheats = uint8_t(o[8] & 63);
         l.weapon = uint8_t(std::min(o[9], 255u));
     }
 }
@@ -733,7 +733,7 @@ void force_game_settings() {
     set("VC3_CHEAT_LIVES", l.cheats & kCheatLives ? "1" : "0");
     set("VC3_CHEAT_SLOWMO", l.cheats & kCheatSlowmo ? "1" : "0");
     set("VC3_CHEAT_FINAL", l.cheats & kCheatFinal ? "1" : "0");
-    set("VC3_CHEAT_TURBO", l.cheats & kCheatTurbo ? "1" : "0");
+    set("VC3_CHEAT_TURBO", !(l.cheats & kCheatTurbo) ? "0" : l.cheats & kCheatTurboButton ? "2" : "1");
     set("VC3_CHEAT_WEAPON", std::to_string(l.weapon));
     set("VC3_CHEAT_FAST_FORWARD", "0");
     // The host's picture shape on both PCs (the view and aiming into the sides are part of the game).

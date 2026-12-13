@@ -65,7 +65,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_CHEAT_LIVES` | Infinite lives | `1`, `0` |
 | `VC3_CHEAT_SLOWMO` | Infinite E.S. slow motion | `1`, `0` |
 | `VC3_CHEAT_FINAL` | Start at the final stage | `1`, `0` |
-| `VC3_CHEAT_TURBO` | Turbo fire | `1`, `0` (holding the trigger keeps firing the single-shot guns) |
+| `VC3_CHEAT_TURBO` | Turbo fire | `0`, `1` (holding the trigger keeps firing the single-shot guns), `2` (the Rapid fire button does that; the trigger fires once per pull) |
 | `VC3_CHEAT_FAST_FORWARD` | Fast-forward | `0` off, `2`, `4`, `8` (times as fast while its key is held: set next to it in the launcher, `fast_forward` in `settings.ini`, default `key:Tab`) |
 | `VC3_CHEAT_WEAPON` | Weapon | `0` none, `3` G36C, `4` MP7, `5` M4, `6` M629, `10` SAM-92A, `11` LMG249, `99` all weapons |
 

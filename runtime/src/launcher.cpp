@@ -450,6 +450,7 @@ void controls_page(float label_w) {
         for (int n = 0; n < io::input::kActionCount; ++n) {
             const int a = (n + io::input::kActionCount - 1) % io::input::kActionCount;
             if (!std::strcmp(io::input::kActions[a], "recenter") && !(stick && gyro_on && !no_gyro)) continue;
+            if (!std::strcmp(io::input::kActions[a], "rapid") && settings::get("cheat_turbo") != "2") continue;  // (Turbo fire's button)
             ImGui::PushID(a);
             const std::string k = key_of(p, io::input::kActions[a]);
             const bool cap = g_cap.player == p && g_cap.action == a;
@@ -902,9 +903,17 @@ void np_lobby(float label_w) {
     ImGui::SeparatorText("Cheats");
     struct Bit { const char* key; uint8_t bit; };
     for (const Bit& b : {Bit{"cheat_ammo", np::kCheatAmmo}, Bit{"cheat_lives", np::kCheatLives}, Bit{"cheat_slowmo", np::kCheatSlowmo},
-                         Bit{"cheat_final", np::kCheatFinal}, Bit{"cheat_turbo", np::kCheatTurbo}}) {
+                         Bit{"cheat_final", np::kCheatFinal}}) {
         uint8_t v = (l.cheats & b.bit) ? 1 : 0;
         if (np_option_row(b.key, v, label_w, can)) l.cheats = uint8_t(v == 1 ? (l.cheats | b.bit) : (l.cheats & ~b.bit)), changed = true;
+    }
+    {  // Turbo fire: off / the trigger held / its own button
+        uint8_t v = !(l.cheats & np::kCheatTurbo) ? 0 : (l.cheats & np::kCheatTurboButton) ? 2 : 1;
+        if (np_option_row("cheat_turbo", v, label_w, can)) {
+            l.cheats = uint8_t(l.cheats & ~(np::kCheatTurbo | np::kCheatTurboButton));
+            if (v) l.cheats = uint8_t(l.cheats | np::kCheatTurbo | (v == 2 ? np::kCheatTurboButton : 0));
+            changed = true;
+        }
     }
     changed |= np_option_row("cheat_weapon", l.weapon, label_w, can);
     if (changed) np::change_settings(l);

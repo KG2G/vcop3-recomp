@@ -39,11 +39,12 @@ extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE,
 
 namespace vc3::io::input {
 
-const char* const kActions[kActionCount] = {"trigger", "reload", "pedal", "change", "start",
-                                            "coin",    "up",     "down",  "left",   "right", "recenter"};
+const char* const kActions[kActionCount] = {"trigger", "reload", "pedal", "change", "start", "coin",
+                                            "up",      "down",   "left",  "right",  "rapid", "recenter"};
 const char* const kActionLabels[kActionCount] = {"Trigger", "Reload", "Pedal (E.S. slow motion)", "Change weapon", "Start",
                                                  "Insert coin", "Aim up", "Aim down", "Aim left", "Aim right",
-                                                 "Recenter (gyro)"};
+                                                 "Rapid fire", "Recenter (gyro)"};
+constexpr int kRapid = 10, kRecenter = 11;
 constexpr int kButtons = 6;  // actions 0-5 are cabinet buttons; 6-9 move the aim
 
 std::string default_binding(int player, const char* action) {
@@ -59,6 +60,7 @@ std::string default_binding(int player, const char* action) {
         if (a == "down") return "key:Down,pad:dpdown";
         if (a == "left") return "key:Left,pad:dpleft";
         if (a == "right") return "key:Right,pad:dpright";
+        if (a == "rapid") return "pad:rightshoulder";
         if (a == "recenter") return "pad:rightstick";
     } else {
         if (a == "trigger") return "mouse:left,pad:righttrigger";
@@ -71,6 +73,7 @@ std::string default_binding(int player, const char* action) {
         if (a == "down") return "pad:dpdown";
         if (a == "left") return "pad:dpleft";
         if (a == "right") return "pad:dpright";
+        if (a == "rapid") return "pad:rightshoulder";
         if (a == "recenter") return "pad:rightstick";
     }
     return "";
@@ -1549,7 +1552,7 @@ void update() {
                     // The Recenter button (gyro aiming): the crosshair to the middle, once per press.
                     static bool was_recenter[2] = {false, false};
                     bool recenter = false;
-                    for (const Input& in : p.bind[10]) recenter = recenter || held(p, in);
+                    for (const Input& in : p.bind[kRecenter]) recenter = recenter || held(p, in);
                     if (gyro && recenter && !was_recenter[i]) {
                         p.x = 320, p.y = 240;
                         std::fprintf(stderr, "[input] %.2f s: P%d recenter\n", double(now) / 1e9, i + 1);
@@ -1624,6 +1627,32 @@ void update() {
             p.trigger_off = false;
         }
         if (p.trigger_off) st[1] = true, st[0] = false, pr[0] = 0;
+        // Turbo fire cheat on its own button (cheat_turbo 2): while Rapid fire is held, the trigger is pulled 4 polls,
+        // let go 4 (~7.5 shots a second, a pull at once) with a gun that fires once per pull; a machine gun's trigger is
+        // just held. Made here, as the trigger itself: netplay sends it like any other pull.
+        {
+            static const bool rapid_mode = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) == 2;
+            static Uint64 rapid_since[2] = {0, 0};
+            static long long rapid_phase[2] = {-1, -1};
+            bool rapid = false;
+            if (rapid_mode && p.aim != "none" && !p.trigger_off)
+                for (const Input& in : p.bind[kRapid]) rapid = rapid || held(p, in);
+            if (!rapid) {
+                rapid_since[i] = 0, rapid_phase[i] = -1;
+            } else {
+                if (!rapid_since[i]) rapid_since[i] = now;
+                constexpr Uint64 kHalf = 4'000'000'000ull / 60;  // 4 polls
+                const long long phase = (long long)((now - rapid_since[i]) / kHalf);
+                const bool pulled = !io::single_shot_weapon(i) || phase % 2 == 0;  // (a machine gun: held)
+                const bool single = io::single_shot_weapon(i);
+                if (phase != rapid_phase[i] && phase % 2 == 0 && (single || rapid_phase[i] < 0)) {  // a new pull
+                    if (!pr[0]) p.press_ns[0] = now;
+                    ++pr[0];
+                }
+                rapid_phase[i] = phase;
+                st[0] = st[0] || pulled;
+            }
+        }
         // Reload = the gun's screen sensor reading "off screen"; the game reloads from that
         // alone. No trigger with it: an automatic weapon (G36C) keeps a trigger pull made off
         // screen and fires that round once the gun points back at the screen.
@@ -1753,8 +1782,7 @@ const char* device_button_name(int n) { return n >= 0 && n < int(std::size(kDevB
 
 std::vector<Device> aim_devices() {
     std::vector<Device> d = {{"mouse", "System mouse"}, {"pad_left", "Gamepad (left stick)"},
-                             {"pad", "Gamepad (right stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
-                             {"none", "None (player off)"}};
+                             {"pad", "Gamepad (right stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
     for (const auto& j : joystick_list()) d.push_back({"joy:" + j.second, j.second + " (joystick, absolute)"});
 #ifdef __linux__
@@ -1763,6 +1791,7 @@ std::vector<Device> aim_devices() {
 #ifdef _WIN32
     for (const WinWii& w : scan_wii_win()) d.push_back({"raw:" + w.name, w.name + " (IR pointer, sensor bar; experimental)"});
 #endif
+    d.push_back({"none", "None (player off)"});  // always last, after the separate devices too
     return d;
 }
 

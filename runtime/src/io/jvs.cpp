@@ -109,16 +109,18 @@ static const bool g_aim_init = [] {
     return true;
 }();
 
-// Turbo fire: polls the trigger has been held (counted per poll); 2 polls pressed, 2 released
-// (~15 pulls a second at the game's 60 polls a second), the first one at once.
+// Turbo fire (cheat_turbo 1, the trigger held): polls the trigger has been held (counted per poll); 4 polls pressed,
+// 4 released (~7.5 pulls a second at the game's 60 polls a second), the first one at once. (2 and 2 before: at ~15 a
+// second the game let some of the shots go without a hit, user 2026-12-13.) cheat_turbo 2 (its own button): input.cpp.
 static unsigned g_turbo_polls[2] = {0, 0};
 static std::atomic<bool> g_single_shot[2] = {false, false};
 void set_single_shot_weapon(int p, bool single) { g_single_shot[p & 1] = single; }
+bool single_shot_weapon(int p) { return g_single_shot[p & 1]; }
 static std::atomic<bool> g_change_taken[2] = {false, false};
 void set_change_taken(int p, bool taken) { g_change_taken[p & 1] = taken; }
 bool change_taken(int p) { return g_change_taken[p & 1]; }
 static bool turbo_on() {
-    static const bool on = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) != 0;
+    static const bool on = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) == 1;
     return on;
 }
 static CabinetState g_det_state;  // (det_latch)
@@ -143,7 +145,7 @@ CabinetState state() {
     CabinetState st = det::g_on ? g_det_state : live_state();
     if (turbo_on())
         for (int p = 0; p < 2; ++p)
-            if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 4 < 2;
+            if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 8 < 4;
     return st;
 }
 
