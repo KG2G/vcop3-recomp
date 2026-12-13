@@ -508,7 +508,7 @@ void frame(SDL_Window* win) {
             if (dev_row && key[3] == 'a') {
                 // The simple devices; a separate mouse / light gun / Wiimote / joystick only the one the player started with.
                 label = "Aiming device";
-                choices = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"}, {"pad_left", "Gamepad (left stick)"},
+                choices = {{"mouse", "System mouse"}, {"pad_left", "Gamepad (left stick)"}, {"pad", "Gamepad (right stick)"},
                            {"keys", "Keyboard / buttons"}};
                 const std::string start = io::input::start_aim(key[1] - '1');
                 if (start.rfind("raw:", 0) == 0) choices.emplace_back(start, start.substr(4));

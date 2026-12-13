@@ -1752,8 +1752,8 @@ int raw_device_press(const std::string& aim) {
 const char* device_button_name(int n) { return n >= 0 && n < int(std::size(kDevButtons)) ? kDevButtons[n] : nullptr; }
 
 std::vector<Device> aim_devices() {
-    std::vector<Device> d = {{"mouse", "System mouse"}, {"pad", "Gamepad (right stick)"},
-                             {"pad_left", "Gamepad (left stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
+    std::vector<Device> d = {{"mouse", "System mouse"}, {"pad_left", "Gamepad (left stick)"},
+                             {"pad", "Gamepad (right stick)"}, {"keys", "Keyboard / buttons (Aim up/down/left/right)"},
                              {"none", "None (player off)"}};
     for (const std::string& n : raw_device_names()) d.push_back({"raw:" + n, n + " (raw)"});
     for (const auto& j : joystick_list()) d.push_back({"joy:" + j.second, j.second + " (joystick, absolute)"});
