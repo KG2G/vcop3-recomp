@@ -1132,7 +1132,12 @@ constexpr u64 kHudTextures[] = {
     0x036c40758a50879bull,  // score digits
     0xcde6b4b6c95f6c73ull,  // ammo digits
     0x2f811f12202e0fabull,  // ammo gauge bullets
+    0x2d19bb0999480be7ull,  // status font (FREEPLAY, the attract screens' texts)
+    0x99d5c96c163bab0cull,  // status line pictures ("PRESS START BUTTON" / "INSERT COIN(S)" of a free player slot)
 };
+constexpr u64 kScoreFont = 0x036c40758a50879bull;   // also "HOLD YOUR FIRE"
+constexpr u64 kStatusFont = 0x2d19bb0999480be7ull;
+constexpr u64 kStatusText = 0x99d5c96c163bab0cull;
 bool hud_texture(u64 content) {
     for (u64 h : kHudTextures)
         if (h == content) return true;
@@ -1146,6 +1151,15 @@ bool hud_texture(u64 content) {
 // the end of each frame and the result is used for the next (HUD and text are static);
 // a piece not seen in the last frame uses its own zone test meanwhile.
 struct TriBox { float x0, y0, x1, y1, u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
+// The status line at the bottom ("HOLD YOUR FIRE", a free slot's "PRESS START BUTTON", FREEPLAY) is also drawn
+// over cutscenes and the briefing, where the gameplay HUD isn't (no score panel): those texts move out too, so
+// they stay where they are in gameplay (user 2026-12-13). Centred ones stay in the middle (zone_side's dead zone).
+bool status_line_draw(u64 tex, const std::vector<TriBox>& tris) {
+    if (tex != kScoreFont && tex != kStatusFont && tex != kStatusText) return false;
+    for (const TriBox& b : tris)
+        if (b.y0 < 400.0f || b.y1 > 480.0f) return false;
+    return true;
+}
 int zone_side(float x0, float y0, float x1, float y1);
 // Centred HUD areas (box, last frame seen): see close_hud_frame.
 std::vector<std::pair<TriBox, u64>> g_hud_center;
@@ -1379,7 +1393,8 @@ bool hud_enabled(const DrawState& d) {
     if (g_draw_tex0_hash == kHudAtlas)
         for (const TriBox& b : g_draw_tris)  // the score panel frame: ~190 px wide, in a top corner
             if (b.y0 < 16 && b.y1 < 70 && b.x1 - b.x0 > 170 && b.x1 - b.x0 < 220 && (b.x0 < 16 || b.x1 > 624)) g_score_seen_epoch = g_epoch;
-    if (g_score_seen_epoch == ~0ull || g_score_seen_epoch + 1 < g_epoch) return false;  // not in gameplay
+    if ((g_score_seen_epoch == ~0ull || g_score_seen_epoch + 1 < g_epoch) && !status_line_draw(g_draw_tex0_hash, g_draw_tris))
+        return false;  // not in gameplay (but the status line moves out in cutscenes too)
     if (g_hud_frame != g_epoch) {
         close_hud_frame();
         g_hud_frame = g_epoch;
@@ -1434,8 +1449,9 @@ bool hud_enabled(const DrawState& d) {
         // a panel's bars and slivers (7-14 px). New ones appear near a shot all the time -- a digit changing, the text
         // coming up, the weapon panel of a picked-up weapon -- and the spark rules below left them in the 4:3 part
         // while the rest moved out: player 2's ammo numbers, "HOLD Y" apart from "OUR FIRE" (2026-12-05).
-        const bool glyph_texture = g_draw_tex0_hash == 0x036c40758a50879bull || g_draw_tex0_hash == 0xf80c121fe47f2e37ull ||
-                                   g_draw_tex0_hash == 0xcde6b4b6c95f6c73ull;
+        const bool glyph_texture = g_draw_tex0_hash == kScoreFont || g_draw_tex0_hash == 0xf80c121fe47f2e37ull ||
+                                   g_draw_tex0_hash == 0xcde6b4b6c95f6c73ull || g_draw_tex0_hash == kStatusFont ||
+                                   g_draw_tex0_hash == kStatusText;
         const bool thin_part = atlas_draw && std::min(tb.x1 - tb.x0, tb.y1 - tb.y0) <= 14.0f;
         const bool never_spark = glyph_texture || thin_part;
         if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !never_spark)
