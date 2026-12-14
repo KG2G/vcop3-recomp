@@ -1627,8 +1627,8 @@ void update() {
             p.trigger_off = false;
         }
         if (p.trigger_off) st[1] = true, st[0] = false, pr[0] = 0;
-        // Turbo fire cheat on its own button (cheat_turbo 2): while the Turbo button is held, the trigger is pulled 4 polls,
-        // let go 4 (~7.5 shots a second, a pull at once) with a gun that fires once per pull; a machine gun's trigger is
+        // Turbo fire cheat on its own button (cheat_turbo 2): while the Turbo button is held, the trigger is pulled 5 polls,
+        // let go 5 (6 shots a second, a pull at once; as jvs.cpp) with a gun that fires once per pull; a machine gun's trigger is
         // just held. Made here, as the trigger itself: netplay sends it like any other pull.
         {
             static const bool rapid_mode = std::getenv("VC3_CHEAT_TURBO") && std::atoi(std::getenv("VC3_CHEAT_TURBO")) == 2;
@@ -1641,7 +1641,7 @@ void update() {
                 rapid_since[i] = 0, rapid_phase[i] = -1;
             } else {
                 if (!rapid_since[i]) rapid_since[i] = now;
-                constexpr Uint64 kHalf = 4'000'000'000ull / 60;  // 4 polls
+                constexpr Uint64 kHalf = 5'000'000'000ull / 60;  // 5 polls
                 const long long phase = (long long)((now - rapid_since[i]) / kHalf);
                 const bool pulled = !io::single_shot_weapon(i) || phase % 2 == 0;  // (a machine gun: held)
                 const bool single = io::single_shot_weapon(i);
