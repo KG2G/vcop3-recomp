@@ -878,7 +878,10 @@ void maybe_screenshot() {
     static const long every = std::getenv("VC3_SHOT_EVERY") ? std::atol(std::getenv("VC3_SHOT_EVERY")) : 0;
     if (every <= 0 || g.frames % u64(every) != 0) return;
     // Optional capture window (vblank numbers), e.g. for recording a video.
-    static const u64 from = std::getenv("VC3_SHOT_FROM") ? std::strtoull(std::getenv("VC3_SHOT_FROM"), nullptr, 10) : 0;
+    // (VC3_SHOT_FROM=stop: from VC3_FAST_STOP_FRAME's stop on)
+    static const bool from_stop = std::getenv("VC3_SHOT_FROM") && !std::strcmp(std::getenv("VC3_SHOT_FROM"), "stop");
+    static const u64 from = std::getenv("VC3_SHOT_FROM") && !from_stop ? std::strtoull(std::getenv("VC3_SHOT_FROM"), nullptr, 10) : 0;
+    if (from_stop && !g_fast_stop.load(std::memory_order_relaxed)) return;
     static const u64 to = std::getenv("VC3_SHOT_TO") ? std::strtoull(std::getenv("VC3_SHOT_TO"), nullptr, 10) : ~0ull;
     if (g.frames < from || g.frames > to) return;
     const u32 start = g.pcrtc_start & (mem::kRamSize - 1);
