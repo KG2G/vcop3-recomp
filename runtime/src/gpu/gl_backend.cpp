@@ -2362,23 +2362,25 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
             "layout(location = 0) in vec2 vTex;\nlayout(location = 0) out vec4 oColor;\n"
             "void main() {\n"
             "    float v = uV.x + vTex.y * uV.y;\n"
-            "    vec3 l = texture(src, vec2(uU.x, v)).rgb, r = texture(src, vec2(uU.y, v)).rgb;\n"
+            "    vec4 l4 = texture(src, vec2(uU.x, v)), r4 = texture(src, vec2(uU.y, v));\n"
+            "    vec3 l = l4.rgb, r = r4.rgb;\n"
             "    if (l.r < 0.12 || r.r < 0.12) discard;  // only the red line (at both edges)\n"
             "    // On the Normal/Hard maps the line lies over the blue city (added to it): its red is the line's; its colour\n"
             "    // is the same red on every map (green 0.11, blue 0.03 of the red, measured).\n"
             "    vec2 k = min(vec2(l.g, l.b) / l.r, vec2(r.g, r.b) / r.r);\n"
             "    if (k.x > 0.5) discard;\n"
             "    k = vec2(0.11, 0.03);\n"
-            "    float lr = vTex.x < 0.5 ? l.r : r.r;\n"
+            "    float lr = vTex.x < 0.5 ? l.r * l4.a : r.r * r4.a;  // (as the map draws it: colour x its alpha)\n"
             "    // The map's own pixel here (none beyond its edges: black there).\n"
             "    float ou = uU.z + vTex.x * uU.w;\n"
-            "    float o = ou >= uV.z && ou <= uV.w ? texture(src, vec2(ou, v)).r : 0.0;\n"
+            "    vec4 o4 = ou >= uV.z && ou <= uV.w ? texture(src, vec2(ou, v)) : vec4(0.0);\n"
+            "    float o = o4.r * o4.a;\n"
             "    // Added on top: only what the map's own pixel here lacks of the line (none on its own line, all of it\n"
             "    // over its black), at the map's fade -- the sum is the line at any fade, without an overlap.\n"
             "    oColor = vec4(max(lr - o, 0.0) * vec3(1.0, k) * uTint.rgb * uTint.a, 0.0);\n"
             "}\n");
-    // The map's dark background (black, see-through only as the map fades) out to the screen edges: per row, black
-    // with the map picture's alpha at its own edge column (never its colours: nothing of the map is smeared).
+    // The map's dark background out to the screen edges: black, fading with the map (its opacity; never its colours:
+    // nothing of the map is smeared). The Normal/Hard maps' city reaches their 4:3 edges; it stops there.
     static dev::Program edge_prog;
     if (!edge_prog)
         edge_prog = g_dev->program(
@@ -2386,15 +2388,23 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
             "void main() {\n    vec2 p = vec2((VERTEX_ID << 1) & 2, VERTEX_ID & 2);\n    vTex = p;\n"
             "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
             "#version 450\n"
-            "layout(std140, binding = 0) uniform MapTitle { vec4 uU; vec4 uV; vec4 uTint; };  // u at left/right edges; v = x + y * gy\n"
+            "layout(std140, binding = 0) uniform MapTitle { vec4 uU; vec4 uV; vec4 uTint; };  // u at left/right samples; v = x + y * gy\n"
             "layout(binding = 4) uniform sampler2D src;\n"
             "layout(location = 0) in vec2 vTex;\nlayout(location = 0) out vec4 oColor;\n"
+            "bool red(vec4 c) { return c.r * c.a >= 0.12 && c.g <= 0.5 * c.r; }\n"
             "void main() {\n"
-            "    float a = texture(src, vec2(vTex.x < 0.5 ? uU.x : uU.y, uV.x + vTex.y * uV.y)).a * uTint.a;\n"
+            "    float a = uTint.a;  // (the map covers its whole 4:3 picture: its fade is its opacity)\n"
             "    if (a < 0.004) discard;\n"
+            "    // Only the briefing map: its red title line (rows 30-56) at both sample columns.\n"
+            "    bool line = false;\n"
+            "    for (int y = 30; y <= 56 && !line; y += 2) {\n"
+            "        float v = uV.x + float(y) / 480.0 * uV.y;\n"
+            "        line = red(texture(src, vec2(uU.x, v))) && red(texture(src, vec2(uU.y, v)));\n"
+            "    }\n"
+            "    if (!line) discard;\n"
             "    oColor = vec4(0.0, 0.0, 0.0, a);\n"
             "}\n");
-    constexpr float kSampleX = 40.0f, kBandY = 80.0f, kEdgeX = 2.5f;
+    constexpr float kSampleX = 40.0f, kBandY = 80.0f;
     const float W = float(g_cur_native_w), H = float(d.surf.height);
     auto u_at = [&](float x) { return (qu0 + (x - qx0) * (qu1 - qu0) / (qx1 - qx0)) / tw; };
     // v at screen row fraction f (0 top .. 1 bottom): guest y = f * H.
@@ -2431,7 +2441,7 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     dc.first = 0;
     dc.count = 3;
     dc.prog = edge_prog;
-    if (!params(dc, kEdgeX)) return;
+    if (!params(dc, kSampleX)) return;
     dc.rs.sy = 0;
     dc.rs.sh = g_cur_gh;
     dc.rs.sw = side_w;
