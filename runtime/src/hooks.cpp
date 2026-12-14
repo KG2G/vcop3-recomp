@@ -25,7 +25,6 @@
 #include "pause.h"
 #include "scheduler.h"
 #include "io/jvs.h"
-#include "audio/apu.h"
 #include "det.h"
 
 #include "gpu/gl_backend.h"
@@ -661,55 +660,64 @@ void train_retired(Cpu& c) {
 }
 }  // namespace
 
-// Voice lines one at a time. The game starts its voice lines (the radio talk, the replies) at fixed
-// frames of a scene's timeline, and the sound engine plays each at once, so in places (hard mission
-// section 2, the talk after the manhole) a line starts while the previous one still plays. Each line
-// is a note-on (status 0x9N, velocity != 0) for the voice sample bank (low byte 0x0F). Here, on the
-// sound thread, a line that comes while another still plays is held (its request becomes a no-op) and
-// put back into the engine's request ring (the one its loop fn_0010f180 is running, 0x3A0, write
-// index +0x5B5, count +0x5A0 -- as fn_0010ed60 adds) once no line plays. Not in deterministic mode
-// (netplay): when a voice ends isn't the same on both PCs.
+// Voice lines at the arcade's pace. The game starts its voice lines (the radio talk, the characters'
+// lines) at fixed frames of a scene's timeline (route events), counted in game frames. The arcade runs
+// the hard mission's rainy section 2 well below 60 fps (its blur pass is heavy): measured on an arcade
+// recording of the talk after the manhole, the lines came at the game's frame spacing at ~41.5 fps
+// (90 frames -> 2.18 s, 12 -> 0.28 s, 31 -> 0.75 s), so they follow one another as recorded; at our
+// 60 fps they ran into each other. So while that blur is drawn (shown or not), a voice line starts the
+// game's frame gap after the previous line at 41.5 fps; elsewhere (the arcade keeps 60) as the game
+// times it. A line is a note-on (status 0x9N, velocity != 0) for the voice sample bank (low byte 0x0F);
+// a line not due yet is held on the sound thread (its request becomes a no-op) and put back into the
+// engine's request ring (the one its loop fn_0010f180 runs, 0x3A0, write index +0x5B5, count +0x5A0 --
+// as fn_0010ed60 adds) when due. Not in deterministic mode (netplay): wall-clock timing would differ.
 namespace {
-constexpr uint32_t kSoundState = 0x005B890C;
-struct HeldLine { uint32_t cmd; std::chrono::steady_clock::time_point at; };
+constexpr uint32_t kSoundState = 0x005B890C, kStageFrame = 0x003DDC60;
+constexpr double kArcadeSlowFps = 41.5;
+constexpr int kSameTalkFrames = 600;  // lines further apart are timed afresh
+using SteadyClock = std::chrono::steady_clock;
+struct HeldLine { uint32_t cmd; SteadyClock::time_point due; };
 std::vector<HeldLine> g_held_lines;
 HeldLine g_reposted{};  // put back into the ring, not run yet (cmd 0: none)
+int g_last_line_frame = -1;
+SteadyClock::time_point g_last_line_due{};
 
 bool is_voice_line(uint32_t cmd) {
     return (cmd >> 28) == 0x9 && (cmd & 0xFF) == 0x0F && (cmd & 0x7F00) != 0;
 }
 
-void voice_lines_one_at_a_time(Cpu& c) {
-    static const bool off = std::getenv("VC3_VOICE_QUEUE") && !std::strcmp(std::getenv("VC3_VOICE_QUEUE"), "0");  // (testing)
+void voice_lines_at_arcade_pace(Cpu& c) {
+    static const bool off = std::getenv("VC3_VOICE_PACE") && !std::strcmp(std::getenv("VC3_VOICE_PACE"), "0");  // (testing)
     if (det::g_on || off) return;
     static const bool trace = std::getenv("VC3_TRACE_SOUND") != nullptr;
     const uint32_t cmd = rd<uint32_t>(c.esp + 4);
-    const bool line = is_voice_line(cmd);
-    const auto now = std::chrono::steady_clock::now();
-    // Lines held too long (a scene that ended meanwhile) are dropped.
-    while (!g_held_lines.empty() && now - g_held_lines.front().at > std::chrono::seconds(8)) {
-        if (trace) std::fprintf(stderr, "[sound] voice line %08x dropped (waited 8 s)\n", g_held_lines.front().cmd);
-        g_held_lines.erase(g_held_lines.begin());
-    }
-    if (line && cmd == g_reposted.cmd) {  // a held line's turn
-        g_reposted.cmd = 0;
-        audio::apu::line_arm(true);
+    const auto now = SteadyClock::now();
+    if (is_voice_line(cmd)) {
+        if (cmd == g_reposted.cmd) {  // a held line, now due
+            g_reposted.cmd = 0;
+            return;
+        }
+        const int frame = rd<int32_t>(kStageFrame);
+        const bool slow = now.time_since_epoch().count() - gpu::pgraph::glb::blur_seen_ns() < 1'000'000'000;
+        auto due = now;
+        if (slow && g_last_line_frame >= 0 && frame >= g_last_line_frame && frame - g_last_line_frame < kSameTalkFrames)
+            due = std::max(now, g_last_line_due + std::chrono::duration_cast<SteadyClock::duration>(
+                                    std::chrono::duration<double>((frame - g_last_line_frame) / kArcadeSlowFps)));
+        g_last_line_frame = frame;
+        g_last_line_due = due;
+        if (due - now > std::chrono::milliseconds(20) || !g_held_lines.empty() || g_reposted.cmd) {
+            if (g_held_lines.size() < 16) g_held_lines.push_back({cmd, due});
+            if (trace)
+                std::fprintf(stderr, "[sound] voice line %08x (stage frame %d) held %.2f s: arcade pace\n", cmd, frame,
+                             std::chrono::duration<double>(due - now).count());
+            wr<uint32_t>(c.esp + 4, 0);  // the engine ignores requests below 0x80000000
+        }
         return;
     }
-    if (g_reposted.cmd && now - g_reposted.at > std::chrono::seconds(1)) g_reposted.cmd = 0;  // (never came)
-    const double left = audio::apu::line_time_left();
-    const bool busy = left > 0 || g_reposted.cmd;
-    // (a line that comes as the previous one is ending -- under 0.1 s of sound left -- goes as the game times it)
-    const bool collides = left > 0.1 || g_reposted.cmd || !g_held_lines.empty();
-    if (line && collides) {
-        if (g_held_lines.size() < 8) g_held_lines.push_back({cmd, now});
-        if (trace) std::fprintf(stderr, "[sound] voice line %08x held (another still plays)\n", cmd);
-        wr<uint32_t>(c.esp + 4, 0);  // the engine ignores requests below 0x80000000
-        audio::apu::line_arm(false);
-        return;
-    }
-    audio::apu::line_arm(line);
-    if (busy || line || g_held_lines.empty()) return;
+    if (g_reposted.cmd && now - g_reposted.due > std::chrono::seconds(1)) g_reposted.cmd = 0;  // (never came)
+    while (!g_held_lines.empty() && now - g_held_lines.front().due > std::chrono::seconds(3))
+        g_held_lines.erase(g_held_lines.begin());  // (no requests ran meanwhile: stale)
+    if (g_reposted.cmd || g_held_lines.empty() || g_held_lines.front().due > now) return;
     const uint32_t s = rd<uint32_t>(kSoundState);
     const uint8_t count = rd<uint8_t>(s + 0x5A0);
     if (count >= 0x3F) return;
@@ -717,7 +725,7 @@ void voice_lines_one_at_a_time(Cpu& c) {
     wr<uint32_t>(s + 0x3A0 + w * 4u, g_held_lines.front().cmd);
     wr<uint8_t>(s + 0x5B5, uint8_t((w + 1) & 0x3F));
     wr<uint8_t>(s + 0x5A0, uint8_t(count + 1));
-    if (trace) std::fprintf(stderr, "[sound] voice line %08x started after the previous one\n", g_held_lines.front().cmd);
+    if (trace) std::fprintf(stderr, "[sound] voice line %08x started\n", g_held_lines.front().cmd);
     g_reposted = {g_held_lines.front().cmd, now};
     g_held_lines.erase(g_held_lines.begin());
 }
@@ -861,7 +869,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
             train_retired(c);
             break;
         case 0x0010e130: {  // the sound thread runs a request (cmd word in [esp+4]) -- VC3_TRACE_SOUND
-            voice_lines_one_at_a_time(c);
+            voice_lines_at_arcade_pace(c);
             static const bool trace = std::getenv("VC3_TRACE_SOUND") != nullptr;
             if (!trace) break;
             const uint32_t cmd = rd<uint32_t>(c.esp + 4);

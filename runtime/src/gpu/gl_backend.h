@@ -116,6 +116,9 @@ void set_wide_hud(bool on);
 // The "Haze / blur effect" setting (VC3_HAZE=1: on, as on the arcade) and the mission being played (set-stage hook).
 void set_haze(bool on);
 void set_stage(int stage);
+// When the game last drew the hard mission's section-2 blur (steady-clock ns, 0: never), shown or not:
+// the arcade slows down while it's on (hooks.cpp times voice lines to that).
+int64_t blur_seen_ns();
 // The draw's position array (physical address), for the draw trace (draws.txt "vb").
 void set_trace_vb(uint32_t base);
 // Where the GPU thread's decoding went per guest frame since the last call (the log's minute line).

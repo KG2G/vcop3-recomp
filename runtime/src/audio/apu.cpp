@@ -158,14 +158,7 @@ void notifiers_in_progress(uint16_t v) {
     }
 }
 
-// Voice lines (line_arm, hooks.cpp): the voices started while armed, until each stops.
-std::atomic<bool> g_line_arm{false};
-std::atomic<int> g_line_count{0};
-std::atomic<bool> g_line_voice[kMaxVoices];
-uint32_t g_line_end[kMaxVoices];  // a voice line's buffer offset where its sound ends (its silent tail after)
-
 void voice_off(uint16_t v) {
-    if (g_line_voice[v].exchange(false)) --g_line_count;
     vset(v, V_STATE, ST_ACTIVE, 0);
     int n = kNotifierSslaDone;
     if (vget(v, V_FMT) & FMT_STREAM) n += g_vh[v].ssl_index & 1;
@@ -191,40 +184,10 @@ void reset_host(uint16_t v) {
 
 uint32_t sge_addr(uint32_t linear);
 
-void adpcm_decode(const uint8_t* in, int channels, int16_t* out);
-
-// A voice line's end for line_time_left(): the offset of its last sample above -36 dB, so a line's
-// silent tail doesn't hold the next one back. Only mono ADPCM buffers (the game's voice lines);
-// others: their end offset.
-uint32_t sound_end(uint16_t v) {
-    const uint32_t fmt = vget(v, V_FMT), ebo = vget(v, V_NEXT) & 0xFFFFFF, base = vget(v, V_BA) & 0xFFFFFF;
-    if ((fmt & (FMT_STREAM | FMT_STEREO | FMT_LOOP)) || (fmt >> 30) != 2 || ((fmt >> 16) & 0x1F) != 0) return ebo;
-    for (int64_t b = ebo / 64; b >= 0; --b) {
-        uint8_t raw[36];
-        for (uint32_t i = 0; i < 36; i += 4) {
-            const uint32_t w = rd<uint32_t>(sge_addr(base + uint32_t(b) * 36 + i) & 0x7FFFFFF);
-            std::memcpy(raw + i, &w, 4);
-        }
-        int16_t pcm[64];
-        adpcm_decode(raw, 1, pcm);
-        for (int i = 63; i >= 0; --i)
-            if (std::abs(pcm[i]) > 520 && uint32_t(b * 64 + i) <= ebo)
-                return uint32_t(b * 64 + i);
-    }
-    return 0;
-}
-
 // ---------------------------------------------------------------- FE methods
 void voice_on(uint32_t arg) {
     const uint16_t v = uint16_t(arg);
     if (v >= kMaxVoices) return;
-    if (g_line_arm.load(std::memory_order_relaxed)) {
-        g_line_end[v] = sound_end(v);
-        if (g_trace)
-            std::fprintf(stderr, "[apu] voice %u is a voice line: sound ends at %u of %u\n", v, g_line_end[v],
-                         vget(v, V_NEXT) & 0xFFFFFF);
-        if (!g_line_voice[v].exchange(true)) ++g_line_count;
-    }
     if (g_trace && (vget(v, V_STATE) & ST_ACTIVE))
         std::fprintf(stderr, "[apu] voice %u started again while still playing\n", v);
     const uint32_t list = (reg(FEAV) >> 16) & 3;
@@ -1424,19 +1387,6 @@ void set_paused(bool paused) {
 void set_volume(float v) { g_volume = v; }
 void set_music_volume(float v) { g_music_volume = v; }
 void set_sfx_volume(float v) { g_sfx_volume = v; }
-void line_arm(bool on) { g_line_arm.store(on, std::memory_order_relaxed); }
-double line_time_left() {
-    if (g_line_count.load() == 0) return 0;
-    double left = 0;
-    for (uint16_t v = 0; v < kMaxVoices; ++v) {
-        if (!g_line_voice[v].load(std::memory_order_relaxed) || !(vget(v, V_STATE) & ST_ACTIVE)) continue;
-        const uint32_t at = vget(v, V_OFFSET) & 0xFFFFFF;
-        if (at >= g_line_end[v]) continue;
-        const double rate = 48000 * std::exp2(int16_t(vget(v, V_PITCH_LINK) >> 16) / 4096.0);
-        left = std::max(left, (g_line_end[v] - at) / rate);
-    }
-    return left;
-}
 
 void init(bool play) {
     g_trace = std::getenv("VC3_TRACE_APU") != nullptr;
