@@ -924,6 +924,10 @@ public:
         return true;
     }
 
+    void query_forget_below(u32 id) override {  // (pending ones go when their command buffer comes round again)
+        oq_done_.erase(oq_done_.begin(), oq_done_.lower_bound(id));
+    }
+
     bool query_result(u32 id, u64& samples) override {
         if (auto d = oq_done_.find(id); d != oq_done_.end()) {
             samples = d->second;

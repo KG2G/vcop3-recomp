@@ -1171,6 +1171,13 @@ public:
         return true;
     }
 
+    void query_forget_below(u32 id) override {
+        const auto end = q_busy_.lower_bound(id);
+        for (auto it = q_busy_.begin(); it != end; ++it) q_free_.push_back(it->second);  // (reusable while in flight)
+        q_busy_.erase(q_busy_.begin(), end);
+        q_done_.erase(q_done_.begin(), q_done_.lower_bound(id));
+    }
+
     Sync fence() override {
         GLsync f = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         glFlush();  // another context may wait on it

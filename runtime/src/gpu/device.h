@@ -219,6 +219,8 @@ public:
     // Samples passed by the draw made with DrawCall::query == id (0 if it drew nothing): true once known (the id is then
     // forgotten), false while the GPU hasn't got there. Never waits.
     virtual bool query_result(u32 id, u64& samples) = 0;
+    // Ids below `id` will never be asked for: drop what's kept for them.
+    virtual void query_forget_below(u32 id) = 0;
 
     // ---- synchronisation and frames
     virtual Sync fence() = 0;                 // completion of everything submitted so far

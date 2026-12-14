@@ -2176,6 +2176,7 @@ void zpass_finished(std::vector<std::pair<u32, u32>>& out) {
     for (const ZReport& r : g_zreports)
         if (!r.draws.empty()) keep = std::min(keep, r.draws.front().id);
     g_zcount.erase(g_zcount.begin(), g_zcount.lower_bound(keep));
+    g_dev->query_forget_below(keep);
 }
 
 void submit_draw() {
@@ -2188,6 +2189,9 @@ void submit_draw() {
         if (++g_zpass_id == 0) ++g_zpass_id;
         g_dc.query = g_zpass_id;
         g_zpass_draws.push_back({g_zpass_id, g_scale});
+        // The game may count for a long time without a clear or report (whole scenes): keep the newest draws only, so
+        // the queries of the rest are let go (a lens flare's count is a few draws; 1 GB a minute leaked otherwise).
+        if (g_zpass_draws.size() > 4096) g_zpass_draws.erase(g_zpass_draws.begin(), g_zpass_draws.begin() + 2048);
     }
     u8* p = g_dev->stream(sizeof(DrawUbo), g_dev->ubo_align(), g_dc.ubo0);
     std::memcpy(p, &g_draw_ubo, sizeof(DrawUbo));
