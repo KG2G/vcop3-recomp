@@ -892,7 +892,9 @@ void maybe_screenshot() {
     if (!start) return;
     std::filesystem::create_directories("work/shots");
     char name[64];
-    std::snprintf(name, sizeof name, "work/shots/frame_%05llu.ppm", (unsigned long long)g.frames);
+    static const bool with_stage = std::getenv("VC3_SHOT_STAGE") != nullptr;  // (testing: the stage frame in the name too)
+    if (with_stage) std::snprintf(name, sizeof name, "work/shots/frame_%05llu_s%05d.ppm", (unsigned long long)g.frames, rd<int32_t>(0x003DDC60));
+    else std::snprintf(name, sizeof name, "work/shots/frame_%05llu.ppm", (unsigned long long)g.frames);
     std::FILE* f = std::fopen(name, "wb");
     if (!f) return;
     std::fprintf(f, "P6\n640 480\n255\n");
