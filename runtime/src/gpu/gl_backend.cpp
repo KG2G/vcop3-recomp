@@ -6,6 +6,7 @@ namespace vc3::gpu { extern std::atomic<bool> g_fast_stop; }
 #include "gpu/device.h"
 #include "gpu/timed_device.h"
 #include "gpu/gl_device.h"
+#include "gpu/grade.h"
 #include "gpu/smaa.h"
 #include "platform.h"
 #include "log.h"
@@ -3083,6 +3084,8 @@ bool draw_vp(const DrawState& d, const FfState& f, const GpuArrays& arr, const s
 namespace {
 }  // namespace
 
+dev::Tex g_grade_tmp;  // SMAA's output when the picture adjustments follow
+int g_grade_tmp_w = 0, g_grade_tmp_h = 0;
 // Copy a displayed surface into the next display slot and publish it for the window.
 u64 gpu_guest_flips();
 void publish(const ColorSurface& cs) {
@@ -3118,7 +3121,20 @@ void publish(const ColorSurface& cs) {
     const auto aa = g_smaa_done.find(cs.desc.color_base);
     const bool aa_done = aa != g_smaa_done.end() && aa->second == g_epoch && !g_smaa_dirty[cs.desc.color_base];
     const bool scene_3d = g_3d_epoch == g_epoch;  // movies, menus, transitions: left alone
-    if (aa_done || !scene_3d || !smaa::apply(*g_dev, cs.tex, sl.tex, w, h)) g_dev->copy(cs.tex, sl.tex, w, h);
+    // Then the picture adjustments (brightness, contrast, gamma), if any: SMAA into a spare texture first.
+    const bool graded = grade::enabled();
+    dev::Tex pic = cs.tex;
+    if (!aa_done && scene_3d && smaa::enabled()) {
+        if (graded && (!g_grade_tmp || g_grade_tmp_w != w || g_grade_tmp_h != h)) {
+            if (g_grade_tmp) g_dev->destroy_texture(g_grade_tmp);
+            g_grade_tmp = g_dev->create_texture(w, h, 1, dev::Fmt::BGRA8);
+            g_grade_tmp_w = w;
+            g_grade_tmp_h = h;
+        }
+        const dev::Tex t = graded ? g_grade_tmp : sl.tex;
+        if (smaa::apply(*g_dev, cs.tex, t, w, h)) pic = t;
+    }
+    if (!(graded && grade::apply(*g_dev, pic, sl.tex, w, h)) && pic != sl.tex) g_dev->copy(pic, sl.tex, w, h);
     g_smaa_dirty[cs.desc.color_base] = false;
     const dev::Sync fence = g_dev->fence();  // visible to the window's context/queue
     std::lock_guard lk(g_display_m);

@@ -43,6 +43,9 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_CROSSHAIR_SIZE` | Crosshair size | `0.5` - `3` (1 = 5% of the screen height) |
 | `VC3_CROSSHAIR_COLOR_P1`, `VC3_CROSSHAIR_COLOR_P2` | P1 / P2 crosshair color (Standard style) | a hex colour `rrggbb`, e.g. `ff2828` (red, P1 default), `288cff` (blue, P2 default) |
 | `VC3_SINDEN_BORDER` | Sinden lightgun border | `0` off, or its thickness in percent of the screen height (`1` - `7`) |
+| `VC3_GAMMA` | Gamma (mid-tones; black and white stay) | `0.8` ... `1` (original) ... `1.6` |
+| `VC3_CONTRAST` | Contrast | `0.8` ... `1` (original) ... `1.3` |
+| `VC3_BRIGHTNESS` | Brightness (added evenly) | `-0.1` ... `0` (original) ... `0.2` |
 | `VC3_VSYNC` | Vertical sync | `1`, `0` |
 | `VC3_AUDIO` | Sound | `1`, `0` |
 | `VC3_VOLUME` | Master volume | `1` (100%) down to `0.1` (10%) in the launcher; any factor works (e.g. `0.25`) |

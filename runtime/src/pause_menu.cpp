@@ -1,3 +1,4 @@
+#include "gpu/grade.h"
 #include "pause_menu.h"
 #include "netplay.h"
 #include "gpu/crosshair_image.h"
@@ -74,7 +75,7 @@ struct Category {
 };
 const Category kCategories[] = {
     {"Graphics", {"wide_hud", "haze"}},
-    {"Display", {"fullscreen", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size"}},
+    {"Display", {"fullscreen", "vsync", "gamma", "contrast", "brightness", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size"}},
     {"Sound", {"volume", "music_volume", "sfx_volume"}},
     {"Controls", {"offscreen_reload", "pad_join", "p1_aim", "p1_pad", "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro",
                   "p1_gyro_sensitivity", "p1_mouse_sensitivity", "p1_rumble", "p1_adaptive_triggers", "p2_aim", "p2_pad", "p2_pad_mode",
@@ -195,6 +196,9 @@ void apply(const char* key, const std::string& v) {
     else if (!std::strcmp(key, "crosshair_color_p2")) gpu::set_crosshair_color(1, v);
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");
     else if (!std::strcmp(key, "haze")) gpu::pgraph::glb::set_haze(v == "1");
+    else if (!std::strcmp(key, "gamma") || !std::strcmp(key, "contrast") || !std::strcmp(key, "brightness"))
+        gpu::grade::set(float(std::atof(settings::get("brightness").c_str())), float(std::atof(settings::get("contrast").c_str())),
+                        float(std::atof(settings::get("gamma").c_str())));
 }
 
 const settings::Option* find_option(const char* key) {
