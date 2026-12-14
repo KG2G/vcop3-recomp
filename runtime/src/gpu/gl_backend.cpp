@@ -1093,9 +1093,77 @@ bool g_wide_hud = true;
 //    32x32 noise texture and the picture itself (offset by the noise). The hard mission's underwater intro
 //    draws the same way, which is why this one is matched by mission.
 //  - Hard mission (stage 2), section 2: the blur -- the scene shrunk into a 256x256 buffer with 4 taps, that
-//    buffer added back over the picture with 4 taps of itself (the add is left out; the shrink is harmless).
+//    buffer added back over the picture with 4 taps of itself (the add is left out; the shrink is harmless). That
+//    add is also a glow, which makes the rainy area much brighter (arcade video: the same view's mean ~100 vs ~40
+//    without it): blur_glow() adds the same amount from the sharp picture instead.
 bool g_haze = false;
 std::atomic<int> g_stage{-1};
+// The hard mission's blur composite done without the blur: one additive draw a frame of the 256x256 buffer (the scene
+// shrunk, brightened on the way), 4 taps x c0, x alpha (a = the final combiner's constant alpha, 0.067). Measured (the
+// composite on every other frame, pixel by pixel): it adds  a * min(1, 10 * picture), blurred -- ~0.7x the picture in
+// the dark, at most a. Here the same from the sharp picture, once a frame (x N: last frame's composites, 1 so far).
+dev::Tex g_glow_tmp;
+int g_glow_w = 0, g_glow_h = 0;
+u64 g_glow_epoch = ~0ull;
+int g_glow_n = 0, g_glow_prev_n = 0;
+void blur_glow(const DrawState& d) {
+    if (g_glow_epoch == g_epoch) {
+        ++g_glow_n;
+        return;
+    }
+    if (g_glow_epoch + 1 == g_epoch) g_glow_prev_n = g_glow_n;  // (a frame between without it: start over)
+    else g_glow_prev_n = 0;
+    g_glow_epoch = g_epoch;
+    g_glow_n = 1;
+    const int n = g_glow_prev_n ? g_glow_prev_n : 1;
+    const float a = d.comb.fc0.a, c0 = d.comb.st[0].c0.r;
+    if (a <= 0.0f || c0 <= 0.0f) return;
+    ColorSurface* cs = bind_target(d.surf);
+    if (!cs) return;
+    if (!g_glow_tmp || g_glow_w != cs->gw || g_glow_h != cs->gh) {
+        if (g_glow_tmp) g_dev->destroy_texture(g_glow_tmp);
+        g_glow_tmp = g_dev->create_texture(cs->gw, cs->gh, 1, dev::Fmt::BGRA8);
+        g_glow_w = cs->gw;
+        g_glow_h = cs->gh;
+    }
+    g_dev->copy(cs->tex, g_glow_tmp, cs->gw, cs->gh);
+    cs = bind_target(d.surf);  // (as after the SMAA passes)
+    if (!cs) return;
+    static dev::Program prog;
+    if (!prog)
+        prog = g_dev->program(
+            "#version 450\n"
+            "void main() {\n    vec2 p = vec2((VERTEX_ID << 1) & 2, VERTEX_ID & 2);\n    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+            "#version 450\n"
+            "layout(std140, binding = 0) uniform Glow { vec4 uK; };  // x: gain, y: a, z: draws\n"
+            "layout(binding = 4) uniform sampler2D src;\n"
+            "layout(location = 0) out vec4 oColor;\n"
+            "void main() {\n"
+            "    vec3 c = texelFetch(src, ivec2(gl_FragCoord.xy), 0).rgb;\n"
+            "    oColor = vec4(uK.z * uK.y * min(vec3(1.0), uK.x * c), 0.0);\n"
+            "}\n");
+    dev::DrawCall dc;
+    float* u = reinterpret_cast<float*>(g_dev->stream(16, g_dev->ubo_align(), dc.ubo0));
+    if (!u) return;
+    u[0] = 10.0f * (c0 / 0.698f);  // (measured at the game's c0 of 0.698)
+    u[1] = a;
+    u[2] = float(n);
+    u[3] = 0.0f;
+    dc.tex[0] = g_glow_tmp;
+    dc.samp[0].min = dc.samp[0].mag = dev::kNearest;
+    dc.samp[0].mip = dev::kMipNone;
+    dc.samp[0].wrap_u = dc.samp[0].wrap_v = dev::kClampEdge;
+    dc.rs.blend = true;
+    dc.rs.blend_src = dev::kOne;
+    dc.rs.blend_dst = dev::kOne;
+    dc.rs.blend_eq = dev::kAdd;
+    dc.rs.color_mask = 7;  // (colour only)
+    dc.first = 0;
+    dc.count = 3;
+    dc.prog = prog;
+    g_dev->draw(dc);
+    cs->gl_dirty = true;
+}
 bool skip_haze(const DrawState& d) {
     if (g_haze || !d.blend) return false;
     const int st = g_stage.load(std::memory_order_relaxed);
@@ -1117,8 +1185,9 @@ bool skip_haze(const DrawState& d) {
         int taps = 0;
         for (int i = 0; i < 4; ++i) taps += d.tex[i].enabled && d.tex[i].base == d.tex[0].base;
         if (taps >= 2) {
+            blur_glow(d);
             static bool logged = false;
-            if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: blur left out (Haze / blur effect off)\n", ::vc3::log::uptime());
+            if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: blur left out, its glow kept (Haze / blur effect off)\n", ::vc3::log::uptime());
         }
         return taps >= 2;
     }
