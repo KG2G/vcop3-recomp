@@ -94,10 +94,18 @@ struct Controller {
     usb::Device* device[kPorts] = {};
     u16 frame = 0;
     bool irq_pending = false;
+    // The TDs on our done queue (done_head's chain) with the control word written when each was retired. The queue
+    // waits for the driver to take the previous one (WDH): meanwhile the driver may cancel a transfer and free its TDs
+    // -- after a long stall, e.g. the start-up shader hold (Windows desktop crash 2026-12-13, fn_001ac5a4 walking a
+    // freed TD). At hand-over a TD whose control word or NextTD changed since is no longer ours: left out, the rest
+    // relinked. (The crash's freed TDs had NextTD 0xFFFFFFFF.)
+    struct Retired { u32 td, t0, link; };  // (link: the NextTD written then)
+    std::vector<Retired> retired;
 
     void reset() {
         control = command = int_status = int_enable = hcca = 0;
         control_head = control_cur = bulk_head = bulk_cur = done_head = 0;
+        retired.clear();
         fm_interval = 0x2EDF;
         for (int p = 0; p < kPorts; ++p) port[p] = PPS | (device[p] ? (CCS | CSC) : 0);
     }
@@ -197,6 +205,8 @@ struct Controller {
             wr<u32>(td, t0);
             wr<u32>(td + 4, done >= len ? 0 : addr_at(done));
             wr<u32>(td + 8, done_head);
+            std::erase_if(retired, [td](const Retired& r) { return r.td == td; });  // (queued again: the newest counts)
+            retired.push_back({td, t0, done_head});
             done_head = td;
             worked = true;
             if (cc != CC_NOERROR) break;
@@ -226,6 +236,30 @@ struct Controller {
             if (!process_list(bulk_head)) command &= ~BLF;
         }
         if (done_head && !(int_status & INT_WDH) && hcca) {
+            // Only TDs still as we retired them (see `retired`), relinked newest first like the chain was.
+            if (!retired.empty()) {
+                u32 head = 0;
+                size_t dropped = 0;
+                for (const Retired& r : retired) {
+                    if (rd<u32>(r.td) != r.t0 || rd<u32>(r.td + 8) != r.link) {
+                        ++dropped;
+                        continue;
+                    }
+                    wr<u32>(r.td + 8, head);
+                    head = r.td;
+                }
+                if (dropped) {
+                    static int logged = 0;
+                    if (logged++ < 10)
+                        std::fprintf(stderr, "[ohci] %s: %zu finished TD(s) changed by the driver before hand-over: left out\n", name, dropped);
+                }
+                retired.clear();
+                done_head = head;
+                if (!done_head) {
+                    update_irq();
+                    return;
+                }
+            }
             wr<u32>(hcca + 0x84, done_head);
             note('D', hcca, done_head);
             done_head = 0;
@@ -302,7 +336,7 @@ void write(void* ctx, u32 addr, u32 v, unsigned size) {
         case 0x24: h.control_cur = v; break;
         case 0x28: h.bulk_head = v; break;
         case 0x2C: h.bulk_cur = v; break;
-        case 0x30: h.done_head = v; break;
+        case 0x30: h.done_head = v, h.retired.clear(); break;
         case 0x34: h.fm_interval = v; break;
         case 0x40: h.periodic_start = v; break;
         case 0x44: h.ls_threshold = v; break;
