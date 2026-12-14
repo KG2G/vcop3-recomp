@@ -882,8 +882,12 @@ void maybe_screenshot() {
     static const bool from_stop = std::getenv("VC3_SHOT_FROM") && !std::strcmp(std::getenv("VC3_SHOT_FROM"), "stop");
     static const u64 from = std::getenv("VC3_SHOT_FROM") && !from_stop ? std::strtoull(std::getenv("VC3_SHOT_FROM"), nullptr, 10) : 0;
     if (from_stop && !g_fast_stop.load(std::memory_order_relaxed)) return;
+    // (VC3_SHOT_COUNT=N: N screenshots at most)
+    static const long max_shots = std::getenv("VC3_SHOT_COUNT") ? std::atol(std::getenv("VC3_SHOT_COUNT")) : 0;
+    static long shots = 0;
     static const u64 to = std::getenv("VC3_SHOT_TO") ? std::strtoull(std::getenv("VC3_SHOT_TO"), nullptr, 10) : ~0ull;
     if (g.frames < from || g.frames > to) return;
+    if (max_shots > 0 && shots++ >= max_shots) return;
     const u32 start = g.pcrtc_start & (mem::kRamSize - 1);
     if (!start) return;
     std::filesystem::create_directories("work/shots");
