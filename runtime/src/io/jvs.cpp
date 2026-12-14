@@ -109,9 +109,9 @@ static const bool g_aim_init = [] {
     return true;
 }();
 
-// Turbo fire (cheat_turbo 1, the trigger held): polls the trigger has been held (counted per poll); 5 polls pressed,
-// 5 released (6 pulls a second at the game's 60 polls a second), the first one at once. (2 and 2, then 4 and 4 before:
-// at ~15 and ~7.5 a second the game let some of the shots go without a hit, user 2026-12-13.) cheat_turbo 2 (its own button): input.cpp.
+// Turbo fire (cheat_turbo 1, the trigger held): polls the trigger has been held (counted per poll); 2 polls pressed,
+// 2 released (~15 pulls a second at the game's 60 polls a second), the first one at once. (Shots that went without a
+// hit at this pace were the game's bullet pool running out: hooks.cpp free_spent_bullets.) cheat_turbo 2: input.cpp.
 static unsigned g_turbo_polls[2] = {0, 0};
 static std::atomic<bool> g_single_shot[2] = {false, false};
 void set_single_shot_weapon(int p, bool single) { g_single_shot[p & 1] = single; }
@@ -145,7 +145,7 @@ CabinetState state() {
     CabinetState st = det::g_on ? g_det_state : live_state();
     if (turbo_on())
         for (int p = 0; p < 2; ++p)
-            if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 10 < 5;
+            if (st.gun[p].trigger && g_single_shot[p] && g_turbo_polls[p] > 0) st.gun[p].trigger = (g_turbo_polls[p] - 1) % 4 < 2;
     return st;
 }
 
