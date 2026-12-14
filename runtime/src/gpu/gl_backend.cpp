@@ -2335,9 +2335,10 @@ void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
 // it fades and shrinks away.
 void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || g_skip_draw) return;
-    // (Re-rendered only while it moves: a rendered 512x512 picture. Anything else drawn from such a buffer -- the
-    // game-over static -- has no red line in the title band.)
-    if (!rendered_texture(d.tex[0]) || d.tex[0].w != 512 || d.tex[0].h != 512) return;
+    // A 512x512 picture: first a plain one fading in over the mission select, then the game's rendered one (redrawn
+    // while it moves). Other full-screen 512x512 pictures (the game-over static) have no red line in the title band:
+    // a row is only carried on where it is red at both sample columns.
+    if (d.tex[0].w != 512 || d.tex[0].h != 512) return;
     const int side_w = (g_cur_gw - g_cur_native_w * g_scale) / 2;
     if (side_w <= 0) return;
     float qx0 = 1e9f, qx1 = -1e9f, qy0 = 1e9f, qy1 = -1e9f, qu0 = 0, qu1 = 0, qv0 = 0, qv1 = 0;
@@ -2359,28 +2360,56 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
             "layout(std140, binding = 0) uniform MapTitle { vec4 uU; vec4 uV; vec4 uTint; };  // u at left/right samples; v = x + y * gy\n"
             "layout(binding = 4) uniform sampler2D src;\n"
             "layout(location = 0) in vec2 vTex;\nlayout(location = 0) out vec4 oColor;\n"
+            "bool red(vec3 c) { return c.r >= 0.12 && c.g <= 0.5 * c.r && c.b <= 0.5 * c.r; }\n"
             "void main() {\n"
-            "    vec2 uv = vec2(vTex.x < 0.5 ? uU.x : uU.y, uV.x + vTex.y * uV.y);\n"
-            "    vec3 c = texture(src, uv).rgb;\n"
-            "    if (c.r < 0.12 || c.g > 0.5 * c.r || c.b > 0.5 * c.r) discard;  // only the red line\n"
-            "    oColor = vec4(c * uTint.rgb, uTint.a);\n"
+            "    float v = uV.x + vTex.y * uV.y;\n"
+            "    vec3 l = texture(src, vec2(uU.x, v)).rgb, r = texture(src, vec2(uU.y, v)).rgb;\n"
+            "    if (!red(l) || !red(r)) discard;  // only the red line (red at both edges)\n"
+            "    vec3 c = vTex.x < 0.5 ? l : r, o = texture(src, vec2(uU.z + vTex.x * uU.w, v)).rgb;\n"
+            "    // Added on top: only what the map's own pixel here lacks of the line (none on its own line, all of it\n"
+            "    // over its black), at the map's fade -- the sum is the line at any fade, without an overlap.\n"
+            "    oColor = vec4(max(c - o, 0.0) * uTint.rgb * uTint.a, 0.0);\n"
             "}\n");
-    constexpr float kSampleX = 40.0f, kBandY = 80.0f;
+    // The map's dark background (black, see-through only as the map fades) out to the screen edges: per row, black
+    // with the map picture's alpha at its own edge column (never its colours: nothing of the map is smeared).
+    static dev::Program edge_prog;
+    if (!edge_prog)
+        edge_prog = g_dev->program(
+            "#version 450\nlayout(location = 0) out vec2 vTex;\n"
+            "void main() {\n    vec2 p = vec2((VERTEX_ID << 1) & 2, VERTEX_ID & 2);\n    vTex = p;\n"
+            "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+            "#version 450\n"
+            "layout(std140, binding = 0) uniform MapTitle { vec4 uU; vec4 uV; vec4 uTint; };  // u at left/right edges; v = x + y * gy\n"
+            "layout(binding = 4) uniform sampler2D src;\n"
+            "layout(location = 0) in vec2 vTex;\nlayout(location = 0) out vec4 oColor;\n"
+            "void main() {\n"
+            "    float a = texture(src, vec2(vTex.x < 0.5 ? uU.x : uU.y, uV.x + vTex.y * uV.y)).a * uTint.a;\n"
+            "    if (a < 0.004) discard;\n"
+            "    oColor = vec4(0.0, 0.0, 0.0, a);\n"
+            "}\n");
+    constexpr float kSampleX = 40.0f, kBandY = 80.0f, kEdgeX = 2.5f;
     const float W = float(g_cur_native_w), H = float(d.surf.height);
     auto u_at = [&](float x) { return (qu0 + (x - qx0) * (qu1 - qu0) / (qx1 - qx0)) / tw; };
-    dev::DrawCall dc;
-    dc.prog = prog;
-    float* u = reinterpret_cast<float*>(g_dev->stream(48, g_dev->ubo_align(), dc.ubo0));
-    if (!u) return;
-    u[0] = u_at(kSampleX);
-    u[1] = u_at(W - kSampleX);
-    u[2] = u[3] = 0.0f;
     // v at screen row fraction f (0 top .. 1 bottom): guest y = f * H.
     const float dv = (qv1 - qv0) / (qy1 - qy0);
-    u[4] = (qv0 + (0.0f - qy0) * dv) / th;
-    u[5] = H * dv / th;
-    u[6] = u[7] = 0.0f;
-    for (int i = 0; i < 4; ++i) u[8 + i] = tris[0].d0[size_t(i)];  // the map's fade (diffuse colour)
+    auto params = [&](dev::DrawCall& dc, float x) {
+        float* u = reinterpret_cast<float*>(g_dev->stream(48, g_dev->ubo_align(), dc.ubo0));
+        if (!u) return false;
+        u[0] = u_at(x);
+        u[1] = u_at(W - x);
+        // u of the map picture under this very pixel (screen fraction -> guest x -> u)
+        // (+1/4 pixel: where the map draw's own filtering lands, measured -- no step at the line's soft end)
+        constexpr float kOwnX = 0.25f;
+        const float gx0 = -float(side_w) / float(g_scale) + kOwnX, gx1 = float(g_cur_gw - side_w) / float(g_scale) + kOwnX;
+        u[2] = u_at(gx0);
+        u[3] = u_at(gx1) - u[2];
+        u[4] = (qv0 + (0.0f - qy0) * dv) / th;
+        u[5] = H * dv / th;
+        u[6] = u[7] = 0.0f;
+        for (int i = 0; i < 4; ++i) u[8 + i] = tris[0].d0[size_t(i)];  // the map's fade (diffuse colour)
+        return true;
+    };
+    dev::DrawCall dc;
     dc.tex[0] = g_dc.tex[0];
     dc.samp[0].min = dc.samp[0].mag = dev::kLinear;
     dc.samp[0].mip = dev::kMipNone;
@@ -2391,11 +2420,23 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     dc.rs.blend_eq = dev::kAdd;
     dc.rs.color_mask = g_dc.rs.color_mask;
     dc.rs.scissor = true;
-    dc.rs.sy = 0;
-    dc.rs.sh = int(kBandY) * g_scale;
-    dc.rs.sw = side_w + int(kSampleX) * g_scale;  // from the screen edge to the sample column
     dc.first = 0;
     dc.count = 3;
+    dc.prog = edge_prog;
+    if (!params(dc, kEdgeX)) return;
+    dc.rs.sy = 0;
+    dc.rs.sh = g_cur_gh;
+    dc.rs.sw = side_w;
+    for (int side = 0; side < 2; ++side) {
+        dc.rs.sx = side ? g_cur_gw - side_w : 0;
+        g_dev->draw(dc);
+    }
+    dc.prog = prog;
+    if (!params(dc, kSampleX)) return;
+    dc.rs.blend_src = dev::kOne;
+    dc.rs.blend_dst = dev::kOne;
+    dc.rs.sh = int(kBandY) * g_scale;
+    dc.rs.sw = side_w + int(kSampleX) * g_scale;  // from the screen edge to the sample column
     for (int side = 0; side < 2; ++side) {
         dc.rs.sx = side ? g_cur_gw - dc.rs.sw : 0;
         g_dev->draw(dc);
