@@ -25,6 +25,7 @@
 #include "pause.h"
 #include "scheduler.h"
 #include "io/jvs.h"
+#include "audio/apu.h"
 #include "det.h"
 
 #include "gpu/gl_backend.h"
@@ -660,27 +661,51 @@ void train_retired(Cpu& c) {
 }
 }  // namespace
 
-// Voice lines at the arcade's pace. The game starts its voice lines (the radio talk, the characters'
-// lines) at fixed frames of a scene's timeline (route events), counted in game frames. The arcade runs
-// the hard mission's rainy section 2 well below 60 fps (its blur pass is heavy): measured on an arcade
-// recording of the talk after the manhole, the lines came at the game's frame spacing at ~41.5 fps
-// (90 frames -> 2.18 s, 12 -> 0.28 s, 31 -> 0.75 s), so they follow one another as recorded; at our
-// 60 fps they ran into each other. So while that blur is drawn (shown or not), a voice line starts the
-// game's frame gap after the previous line at 41.5 fps; elsewhere (the arcade keeps 60) as the game
-// times it. A line is a note-on (status 0x9N, velocity != 0) for the voice sample bank (low byte 0x0F);
-// a line not due yet is held on the sound thread (its request becomes a no-op) and put back into the
-// engine's request ring (the one its loop fn_0010f180 runs, 0x3A0, write index +0x5B5, count +0x5A0 --
-// as fn_0010ed60 adds) when due. Not in deterministic mode (netplay): wall-clock timing would differ.
+// Voice lines at the arcade's pace. The game starts most of its voice lines (the radio talk) at fixed
+// frames of a scene's timeline, counted in game frames, so their spacing in seconds depends on the frame
+// rate. The arcade runs many of those scenes below 60 fps (vsync drops to 30, or ~40-50 in the final
+// stage), so its lines come further apart than at our 60. Measured from a full arcade (Chihiro)
+// playthrough: each line's exact sample found in the recording's audio (cross-correlation), the time
+// between consecutive scripted lines divided into their frame gap = the arcade's frame rate there
+// (kArcadeLinePace, for gaps of up to 260 frames; longer ones can include waiting on enemies). A line in
+// the table starts its frame gap after the previous line at that rate, whatever our frame rate; others
+// keep the game's timing (lines the game chains on the previous one ending, e.g. mission 2's intro, are
+// right at any speed). A line is a note-on (status 0x9N, velocity != 0) for the voice sample bank (low
+// byte 0x0F); one not due yet is held on the sound thread (its request becomes a no-op) and put back into
+// the engine's request ring (the one its loop fn_0010f180 runs, 0x3A0, write index +0x5B5, count +0x5A0
+// -- as fn_0010ed60 adds) when due. Not in deterministic mode (netplay): wall-clock timing would differ.
 namespace {
 constexpr uint32_t kSoundState = 0x005B890C, kStageFrame = 0x003DDC60;
-constexpr double kArcadeSlowFps = 41.5;
-constexpr int kSameTalkFrames = 600;  // lines further apart are timed afresh
+struct LinePace { int stage; uint32_t cmd; double fps; };
+constexpr LinePace kArcadeLinePace[] = {
+    // stage 1 (simple mission), the late talk: the arcade at 30 fps
+    {1, 0x9f167a0f, 30.0}, {1, 0x9f4d7a0f, 29.9}, {1, 0x9f4e7a0f, 30.2}, {1, 0x9f4f7a0f, 30.1},
+    {1, 0x9f507a0f, 29.9}, {1, 0x9f1b7a0f, 47.7},
+    // stage 2 (hard mission), section 2, the talk after the manhole
+    {2, 0x9f397a0f, 41.3}, {2, 0x9f3a7a0f, 42.9}, {2, 0x9f3b7a0f, 41.3},
+    // stage 3 (final stage)
+    {3, 0x9f017a0f, 44.7}, {3, 0x9f237a0f, 39.5}, {3, 0x9f287a0f, 42.4}, {3, 0x9f2a7a0f, 40.4},
+    {3, 0x9f277a0f, 49.8}, {3, 0x9f067a0f, 50.8}, {3, 0x9f077a0f, 40.2}, {3, 0x9f087a0f, 44.5},
+    {3, 0x9f0a7d0f, 36.3}, {3, 0x9f0c7a0f, 40.0}, {3, 0x9f0d7a0f, 46.9}, {3, 0x9f1b7a0f, 42.3},
+    {3, 0x9f227d0f, 49.9},
+};
+constexpr int kMaxPacedGap = 260;  // frames
+std::atomic<int> g_line_stage{-1};  // the stage being played (set-stage hook)
 using SteadyClock = std::chrono::steady_clock;
 struct HeldLine { uint32_t cmd; SteadyClock::time_point due; };
 std::vector<HeldLine> g_held_lines;
 HeldLine g_reposted{};  // put back into the ring, not run yet (cmd 0: none)
 int g_last_line_frame = -1;
-SteadyClock::time_point g_last_line_due{};
+SteadyClock::time_point g_last_line_due{}, g_last_line_at{};
+const bool g_dump_voices = std::getenv("VC3_DUMP_VOICES") != nullptr;
+std::mutex g_post_frame_mutex;
+std::map<uint32_t, int> g_post_frame;  // request (as the sound thread sees it) -> game frame posted
+
+double arcade_line_fps(int stage, uint32_t cmd) {
+    for (const auto& p : kArcadeLinePace)
+        if (p.stage == stage && p.cmd == cmd) return p.fps;
+    return 60.0;
+}
 
 bool is_voice_line(uint32_t cmd) {
     return (cmd >> 28) == 0x9 && (cmd & 0xFF) == 0x0F && (cmd & 0x7F00) != 0;
@@ -698,13 +723,18 @@ void voice_lines_at_arcade_pace(Cpu& c) {
             return;
         }
         const int frame = rd<int32_t>(kStageFrame);
-        const bool slow = now.time_since_epoch().count() - gpu::pgraph::glb::blur_seen_ns() < 1'000'000'000;
         auto due = now;
-        if (slow && g_last_line_frame >= 0 && frame >= g_last_line_frame && frame - g_last_line_frame < kSameTalkFrames)
+        // (the game running faster than 70 frames a second meanwhile = fast-forward: the game's timing)
+        const double since = std::chrono::duration<double>(now - g_last_line_at).count();
+        const bool fast = since > 0 && (frame - g_last_line_frame) / since > 70.0;
+        if (g_last_line_frame >= 0 && frame >= g_last_line_frame && frame - g_last_line_frame <= kMaxPacedGap && !fast) {
+            const double fps = arcade_line_fps(g_line_stage.load(std::memory_order_relaxed), cmd);
             due = std::max(now, g_last_line_due + std::chrono::duration_cast<SteadyClock::duration>(
-                                    std::chrono::duration<double>((frame - g_last_line_frame) / kArcadeSlowFps)));
+                                    std::chrono::duration<double>((frame - g_last_line_frame) / fps)));
+        }
         g_last_line_frame = frame;
         g_last_line_due = due;
+        g_last_line_at = now;
         if (due - now > std::chrono::milliseconds(20) || !g_held_lines.empty() || g_reposted.cmd) {
             if (g_held_lines.size() < 16) g_held_lines.push_back({cmd, due});
             if (trace)
@@ -836,6 +866,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
                 const int32_t s = rd<int32_t>(c.esp + 4);
                 static const char* const kNames[] = {"mission 1", "mission 2", "mission 3", "final stage"};
                 gpu::pgraph::glb::set_stage(s);
+                g_line_stage.store(s, std::memory_order_relaxed);
                 std::fprintf(stderr, "[game] %.0f s: %s\n", log::uptime(),
                              s >= 0 && s <= 3 ? kNames[s] : s == 9 ? "attract demo" : "stage");
             }
@@ -868,7 +899,19 @@ void guest_hook(Cpu& c, uint32_t entry) {
         case 0x0008ae90:  // an object's "retired" update handler ([esp+4]: the object)
             train_retired(c);
             break;
+        case 0x00115f80: {  // the sound thread starts a sequence ([esp+4]) -- VC3_DUMP_VOICES (testing)
+            if (!g_dump_voices) break;
+            const uint32_t cmd = rd<uint32_t>(c.esp + 4);
+            int frame = -1;
+            {
+                std::lock_guard<std::mutex> lk(g_post_frame_mutex);
+                if (auto it = g_post_frame.find(cmd & ~0x40u); it != g_post_frame.end()) frame = it->second;
+            }
+            audio::apu::set_sequence_tag(cmd, frame);
+            break;
+        }
         case 0x0010e130: {  // the sound thread runs a request (cmd word in [esp+4]) -- VC3_TRACE_SOUND
+            audio::apu::set_request_tag(rd<uint32_t>(c.esp + 4));
             voice_lines_at_arcade_pace(c);
             static const bool trace = std::getenv("VC3_TRACE_SOUND") != nullptr;
             if (!trace) break;
@@ -881,6 +924,10 @@ void guest_hook(Cpu& c, uint32_t entry) {
             break;
         }
         case 0x0010dc10: {  // the sound engine's request post (cmd word in [esp+4]) -- VC3_TRACE_SOUND
+            if (g_dump_voices) {  // (testing) the game frame each request was posted at, for VC3_DUMP_VOICES
+                std::lock_guard<std::mutex> lk(g_post_frame_mutex);
+                g_post_frame[__builtin_bswap32(rd<uint32_t>(c.esp + 4))] = rd<int32_t>(kStageFrame);
+            }
             static const bool trace = std::getenv("VC3_TRACE_SOUND") != nullptr;
             if (!trace) break;
             const uint32_t cmd = rd<uint32_t>(c.esp + 4);

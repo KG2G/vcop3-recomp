@@ -1096,9 +1096,8 @@ bool g_wide_hud = true;
 //    buffer added back over the picture with 4 taps of itself (the add is left out; the shrink is harmless).
 bool g_haze = false;
 std::atomic<int> g_stage{-1};
-std::atomic<int64_t> g_blur_seen{0};
 bool skip_haze(const DrawState& d) {
-    if (!d.blend) return false;
+    if (g_haze || !d.blend) return false;
     const int st = g_stage.load(std::memory_order_relaxed);
     if (st == 0) {
         bool self = false, noise = false;
@@ -1107,7 +1106,6 @@ bool skip_haze(const DrawState& d) {
             if (d.tex[i].base == d.surf.color_base) self = true;
             else if (d.tex[i].w <= 64 && d.tex[i].h <= 64) noise = true;
         }
-        if (g_haze) return false;
         if (self && noise) {
             static bool logged = false;
             if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: heat haze left out (Haze / blur effect off)\n", ::vc3::log::uptime());
@@ -1118,8 +1116,6 @@ bool skip_haze(const DrawState& d) {
         d.tex[0].base != d.surf.color_base && d.surf.width == 640) {
         int taps = 0;
         for (int i = 0; i < 4; ++i) taps += d.tex[i].enabled && d.tex[i].base == d.tex[0].base;
-        if (taps >= 2) g_blur_seen.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
-        if (g_haze) return false;
         if (taps >= 2) {
             static bool logged = false;
             if (!logged) logged = true, std::fprintf(stderr, "[haze] %.0f s: blur left out (Haze / blur effect off)\n", ::vc3::log::uptime());
@@ -3572,7 +3568,6 @@ void shader_stats(u64& n, u64& ns) { n = dev::shader_store::compile_n.load(); ns
 
 void set_wide_hud(bool on) { g_wide_hud = on; }
 void set_haze(bool on) { g_haze = on; }
-int64_t blur_seen_ns() { return g_blur_seen.load(std::memory_order_relaxed); }
 void set_stage(int stage) { g_stage = stage; }
 void set_trace_vb(uint32_t base) { g_trace_vb = base; }
 u64 ram_writes() { return g_ram_writes.load(std::memory_order_acquire); }

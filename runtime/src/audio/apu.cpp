@@ -184,10 +184,62 @@ void reset_host(uint16_t v) {
 
 uint32_t sge_addr(uint32_t linear);
 
+void adpcm_decode(const uint8_t* in, int channels, int16_t* out);
+
+// VC3_DUMP_VOICES=dir (testing): every one-shot mono voice (ADPCM or 16-bit) that starts is logged to
+// dir/voices.log (time, stage frame, the sound request being run, voice, sample hash, length, pitch) and
+// its samples saved once as dir/<hash>.raw (s16 mono) -- for matching the game's lines to arcade recordings.
+std::atomic<uint32_t> g_request_tag{0}, g_sequence_tag{0};
+std::atomic<int> g_sequence_frame{-1};
+void dump_voice(uint16_t v) {
+    static const char* dir = std::getenv("VC3_DUMP_VOICES");
+    if (!dir || !*dir) return;
+    const uint32_t fmt = vget(v, V_FMT);
+    const uint32_t cs = fmt >> 30, ss = (fmt >> 28) & 3;
+    if ((fmt & (FMT_STREAM | FMT_STEREO | FMT_LOOP | FMT_MULTIPASS)) || ((fmt >> 16) & 0x1F) != 0) return;
+    if (!(cs == 2 || (cs == 1 && ss == 1))) return;
+    const uint32_t ebo = vget(v, V_NEXT) & 0xFFFFFF, base = vget(v, V_BA) & 0xFFFFFF;
+    std::vector<int16_t> pcm;
+    pcm.reserve(ebo + 64);
+    if (cs == 2) {
+        for (uint32_t b = 0; b <= ebo / 64; ++b) {
+            uint8_t raw[36];
+            for (uint32_t i = 0; i < 36; i += 4) {
+                const uint32_t w = rd<uint32_t>(sge_addr(base + b * 36 + i) & 0x7FFFFFF);
+                std::memcpy(raw + i, &w, 4);
+            }
+            int16_t out[64];
+            adpcm_decode(raw, 1, out);
+            pcm.insert(pcm.end(), out, out + 64);
+        }
+        pcm.resize(ebo + 1);
+    } else {
+        for (uint32_t i = 0; i <= ebo; ++i) pcm.push_back(rd<int16_t>(sge_addr(base + i * 2) & 0x7FFFFFF));
+    }
+    uint64_t h = 1469598103934665603ull;
+    for (int16_t x : pcm) h = (h ^ uint16_t(x)) * 1099511628211ull;
+    static std::mutex m;
+    static std::set<uint64_t> saved;
+    std::lock_guard<std::mutex> lk(m);
+    char name[512];
+    if (saved.insert(h).second) {
+        std::snprintf(name, sizeof name, "%s/%016llx.raw", dir, (unsigned long long)h);
+        if (FILE* f = std::fopen(name, "wb")) { std::fwrite(pcm.data(), 2, pcm.size(), f); std::fclose(f); }
+    }
+    static FILE* log = [] { char n[512]; std::snprintf(n, sizeof n, "%s/voices.log", std::getenv("VC3_DUMP_VOICES")); return std::fopen(n, "w"); }();
+    if (log) {
+        std::fprintf(log, "%.4f sf %d req %08x voice %u sample %016llx len %zu pitch %d seq %08x posted %d\n", now_ns() / 1e9,
+                     rd<int32_t>(0x003DDC60), g_request_tag.load(), v, (unsigned long long)h, pcm.size(),
+                     int(int16_t(vget(v, V_PITCH_LINK) >> 16)), g_sequence_tag.load(), g_sequence_frame.load());
+        std::fflush(log);
+    }
+}
+
 // ---------------------------------------------------------------- FE methods
 void voice_on(uint32_t arg) {
     const uint16_t v = uint16_t(arg);
     if (v >= kMaxVoices) return;
+    dump_voice(v);
     if (g_trace && (vget(v, V_STATE) & ST_ACTIVE))
         std::fprintf(stderr, "[apu] voice %u started again while still playing\n", v);
     const uint32_t list = (reg(FEAV) >> 16) & 3;
@@ -1387,6 +1439,11 @@ void set_paused(bool paused) {
 void set_volume(float v) { g_volume = v; }
 void set_music_volume(float v) { g_music_volume = v; }
 void set_sfx_volume(float v) { g_sfx_volume = v; }
+void set_request_tag(uint32_t cmd) { g_request_tag.store(cmd, std::memory_order_relaxed); }
+void set_sequence_tag(uint32_t cmd, int posted_frame) {
+    g_sequence_tag.store(cmd, std::memory_order_relaxed);
+    g_sequence_frame.store(posted_frame, std::memory_order_relaxed);
+}
 
 void init(bool play) {
     g_trace = std::getenv("VC3_TRACE_APU") != nullptr;
