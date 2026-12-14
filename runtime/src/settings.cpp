@@ -50,10 +50,6 @@ const std::vector<Option> kOptions = {
      "The heat haze in section 2 of the normal mission and the blur in section 2 of the hard mission. "
      "On is arcade accurate.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
-    {"arcade_slowdown", "VC3_ARCADE_SLOWDOWN", "Graphics", "Arcade slowdowns",
-     "Some cutscenes run at 30 frames a second on the arcade (in the hard mission, the close-up after the "
-     "manhole). Off plays them at 60. On is arcade accurate.",
-     {{"0", "Off"}, {"1", "On"}}, "0"},
     {"shader_cache", "VC3_SHADER_CACHE", "Graphics", "Shader cache",
      "On: shaders the game has used are kept on disk (about 50 MB in work/shadercache) and built at "
      "startup, so play is smooth. Off: nothing is kept; every shader is built the first time it is "

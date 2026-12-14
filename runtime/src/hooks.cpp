@@ -160,21 +160,6 @@ void free_spent_bullets() {
     for (int k = 0; k < spent_n && free_n < kKeepFree; ++k, ++free_n) wr<uint32_t>(spent[k].second, 0);
 }
 
-// Arcade slowdowns (VC3_ARCADE_SLOWDOWN, default 0 = off): timed scene sequences (fn_000abc20: states 0-6) ask for 2
-// vblanks a frame (fn_00084020(2), from 0xABCDB) for ~180 game frames, until their flag 0x08 (+0x6BC) is set -- 30 fps
-// for ~6 s. Seen in the hard mission: the agent's close-up cutscene after the manhole (HOLD YOUR FIRE, flags 0x05) and
-// the helicopter's escape into the INTERIM REPORT after the searchlight targets (flags 0x07: bit 0x02). Off: the
-// sequences without bit 0x02 get 1 instead, and their own step (the same local, read back right after the call: its
-// time scale x the interval) 1 too, so the cutscene runs at 60; the report keeps the arcade's 30 (user's wish).
-// Not in netplay's deterministic mode.
-void keep_60(Cpu& c) {
-    if (det::g_on || cheat_setting("VC3_ARCADE_SLOWDOWN") || rd<uint32_t>(c.esp) != 0x000ABCDB || rd<uint32_t>(c.esp + 4) != 2 ||
-        (rd<uint32_t>(c.esi + 0x6BC) & 0x02))
-        return;
-    wr<uint32_t>(c.esp + 4, 1);
-    wr<uint32_t>(c.esp + 0x18, 1);  // (the caller's [esp+0x10], read back as [esp+0x14] with the argument still pushed)
-}
-
 // The weapon cheat (VC3_CHEAT_WEAPON = weapon type + 1; types: 2 G36C, 3 MP7, 4 M4 shotgun,
 // 5 M629 magnum, 9 SAM-92A missile launcher, 10 LMG249 (6: a 99-round handgun, not offered); 7 is
 // the handgun, 0, 1 and 8 unused; 99 = all weapons). Runs in the player's update (hook at
@@ -810,9 +795,6 @@ void guest_hook(Cpu& c, uint32_t entry) {
                              rd_f32(c.esp + 8));
             break;
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
-        case 0x00084020:  // the frames' vblank interval (1 = 60 fps, 2 = 30)
-            keep_60(c);
-            break;
         case 0x0007ed30:  // player update
             weapon_cheat(c);
             free_spent_bullets();  // (before its shot this frame)
