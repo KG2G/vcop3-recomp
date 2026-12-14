@@ -2219,6 +2219,80 @@ void smaa_before_overlay(const DrawState& d, ColorSurface*& cs) {
 bool samples_wide_target(const Texture& t);
 std::atomic<uint64_t> g_draw_n{0};  // (testing traces) draws so far
 uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
+// Widescreen sides of a menu background (the mission select): the 4:3 picture keeps its shape, and the side areas
+// continue its pattern seamlessly instead of staying black. Only what runs sideways carries on -- the scan lines, the
+// frame lines, the blue tone: each texture row's typical colour (per-channel median, which skips the thin vertical
+// traces) in a clean strip at the picture's edge (kStrip 4:3 pixels; the title's glow and the timer ring lie further
+// in). The sides are drawn with that row colour from a texture the background's size, with the background draw's own
+// texture coordinates, stretched to the full width and cut to the side areas: rows sample exactly as in the picture
+// (any resolution scale), out to the edges of any widescreen shape. The picture itself is never stretched.
+constexpr u64 kSideFillBackgrounds[] = {
+    0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
+};
+void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
+    if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || d.tex[0].linear) return;
+    if (std::find(std::begin(kSideFillBackgrounds), std::end(kSideFillBackgrounds), g_draw_tex0_hash) == std::end(kSideFillBackgrounds))
+        return;
+    const int side_w = (g_cur_gw - g_cur_native_w * g_scale) / 2;
+    if (side_w <= 0) return;
+    // Texture u at the 4:3 screen's left and right edges (an axis-aligned quad; it may reach past them -- the
+    // mission select's is 1024 wide, x -192..832, with the art only in the visible middle).
+    float qx0 = tris[0].x, qx1 = tris[0].x, qu0 = tris[0].t[0][0], qu1 = tris[0].t[0][0];
+    for (const Vertex& v : tris) {
+        if (v.x < qx0) qx0 = v.x, qu0 = v.t[0][0];
+        if (v.x > qx1) qx1 = v.x, qu1 = v.t[0][0];
+    }
+    const float xl = 0.0f, xr = float(g_cur_native_w);
+    if (qx0 > xl + 0.5f || qx1 < xr - 0.5f || qu1 <= qu0) return;
+    const float ul = qu0 + (xl - qx0) * (qu1 - qu0) / (qx1 - qx0), ur = qu0 + (xr - qx0) * (qu1 - qu0) / (qx1 - qx0);
+    static std::map<u64, dev::Tex> fills;
+    dev::Tex& fill = fills[g_draw_tex0_hash];
+    const int tw = int(d.tex[0].w), th = int(d.tex[0].h);
+    if (!fill) {
+        std::vector<u32> px(size_t(tw) * size_t(th));
+        g_dev->read(g_dc.tex[0], tw, th, px.data());  // once per picture
+        constexpr float kStrip = 24.0f;
+        const float texels_per_px = (ur - ul) * float(tw) / (xr - xl);
+        const int span = std::clamp(int(std::lround(kStrip * texels_per_px)), 1, tw);
+        const int cl = std::clamp(int(std::floor(ul * float(tw))), 0, tw - span);
+        const int cr = std::clamp(int(std::ceil(ur * float(tw))) - span, 0, tw - span);
+        const int mid = std::clamp(int(std::lround((ul + ur) / 2 * float(tw))), 1, tw - 1);
+        std::vector<u32> out(px.size());
+        std::vector<u8> ch(static_cast<size_t>(span));
+        for (int y = 0; y < th; ++y)
+            for (int side = 0; side < 2; ++side) {
+                const u32* row = &px[size_t(y) * size_t(tw) + size_t(side ? cr : cl)];
+                u32 c = 0;
+                for (int k = 0; k < 32; k += 8) {
+                    for (int x = 0; x < span; ++x) ch[size_t(x)] = u8(row[x] >> k);
+                    std::nth_element(ch.begin(), ch.begin() + span / 2, ch.end());
+                    c |= u32(ch[size_t(span / 2)]) << k;
+                }
+                u32* o = &out[size_t(y) * size_t(tw)];
+                std::fill(o + (side ? mid : 0), o + (side ? tw : mid), c);
+            }
+        fill = g_dev->create_texture(tw, th, 1, dev::Fmt::BGRA8);
+        g_dev->upload(fill, 0, 0, 0, 0, tw, th, out.data(), out.size() * 4);
+    }
+    const dev::DrawCall saved = g_dc;
+    const float saved_wide = g_draw_ubo.wide;
+    g_dc.tex[0] = fill;
+    g_dc.rs.depth_test = g_dc.rs.depth_write = false;
+    g_dc.rs.scissor = true;
+    g_dc.rs.sy = 0;
+    g_dc.rs.sh = g_cur_gh;
+    // One 4:3 pixel further in: the picture's own edge column is darker (its filtering reaches the texture's black
+    // beyond the art), a dark seam beside the fill.
+    g_dc.rs.sw = side_w + g_scale;
+    g_draw_ubo.wide = -1.0f;  // the full width
+    for (int side = 0; side < 2; ++side) {
+        g_dc.rs.sx = side ? g_cur_gw - side_w - g_scale : 0;
+        submit_draw();
+    }
+    g_dc = saved;
+    g_draw_ubo.wide = saved_wide;
+}
+
 void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     if (tris.empty() || skip_stale_map(d_in, tris) || skip_haze(d_in)) return;
     g_draw_n.fetch_add(1, std::memory_order_relaxed);
@@ -2307,6 +2381,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     g_dc.count = u32(tris.size());
     g_draw_ubo.hud_base = 0;  // vertex ids start at 0 in this draw's own slice
     submit_draw();
+    side_fill(d, tris);
     if (d.color_mask_bits) cs->gl_dirty = true;
 }
 
