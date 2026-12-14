@@ -160,13 +160,17 @@ void free_spent_bullets() {
     for (int k = 0; k < spent_n && free_n < kKeepFree; ++k, ++free_n) wr<uint32_t>(spent[k].second, 0);
 }
 
-// Arcade slowdowns (VC3_ARCADE_SLOWDOWN, default 0 = off): timed scene sequences (fn_000abc20: states 0-6, e.g.
-// the hard mission after the manhole and before the light tower; the simple mission's late talk) ask for 2 vblanks
-// a frame (fn_00084020(2), from 0xABCDB) for ~180 game frames, until their flag 0x08 (+0x6BC) is set -- 30 fps and
-// half speed for ~6 s. Off: 1 instead, and the sequence's own step (the same local, read back right after the call:
-// its time scale x the interval) 1 too, so it runs as the rest of the game. Not in netplay's deterministic mode.
+// Arcade slowdowns (VC3_ARCADE_SLOWDOWN, default 0 = off): timed scene sequences (fn_000abc20: states 0-6) ask for 2
+// vblanks a frame (fn_00084020(2), from 0xABCDB) for ~180 game frames, until their flag 0x08 (+0x6BC) is set -- 30 fps
+// for ~6 s. Seen in the hard mission: the agent's close-up cutscene after the manhole (HOLD YOUR FIRE, flags 0x05) and
+// the helicopter's escape into the INTERIM REPORT after the searchlight targets (flags 0x07: bit 0x02). Off: the
+// sequences without bit 0x02 get 1 instead, and their own step (the same local, read back right after the call: its
+// time scale x the interval) 1 too, so the cutscene runs at 60; the report keeps the arcade's 30 (user's wish).
+// Not in netplay's deterministic mode.
 void keep_60(Cpu& c) {
-    if (det::g_on || cheat_setting("VC3_ARCADE_SLOWDOWN") || rd<uint32_t>(c.esp) != 0x000ABCDB || rd<uint32_t>(c.esp + 4) != 2) return;
+    if (det::g_on || cheat_setting("VC3_ARCADE_SLOWDOWN") || rd<uint32_t>(c.esp) != 0x000ABCDB || rd<uint32_t>(c.esp + 4) != 2 ||
+        (rd<uint32_t>(c.esi + 0x6BC) & 0x02))
+        return;
     wr<uint32_t>(c.esp + 4, 1);
     wr<uint32_t>(c.esp + 0x18, 1);  // (the caller's [esp+0x10], read back as [esp+0x14] with the argument still pushed)
 }
