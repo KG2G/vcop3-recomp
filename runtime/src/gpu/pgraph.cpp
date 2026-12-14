@@ -650,6 +650,42 @@ Vertex fetch_array_vertex(u32 index) {
     return transform(s);
 }
 
+// Screen position only (x, y, z, w as transform() gives them) -- for bounds checks of many small draws
+// (sparks, debris: thousands per frame), where lighting, texture coordinates and the full Vertex copy cost
+// the GPU thread a third of its time at 16:9. Fixed function only; vertex programs take the full path.
+struct ScreenPos { float x, y, z, w; };
+ScreenPos fetch_array_position(u32 index) {
+    if (g_ff.program) {
+        const Vertex v = fetch_array_vertex(index);
+        return {v.x, v.y, v.z, v.w};
+    }
+    auto attr = [&](int a) {
+        const ArrayAttr& at = g_arrays[a];
+        return at.enabled ? decode_attr(at.fmt, ram(at.base + index * at.stride)) : g_current[a];
+    };
+    const FfState& f = g_ff;
+    const Vec4 pos = attr(0);
+    Vec4 p;
+    if (f.skin_count == 0) {
+        p = mul(pos, f.composite);
+    } else {  // (same sums as fixed_function: eye space, then the composite matrix)
+        const Vec4 wt = attr(1);
+        Vec4 epos{};
+        float rest = 1.0f;
+        for (int i = 0; i < f.skin_count; ++i) {
+            float w;
+            if (f.skin_mix && i == f.skin_count - 1) w = rest;
+            else { w = wt[i]; rest -= w; }
+            const Vec4 q = mul(pos, f.mv[i]);
+            for (int c = 0; c < 4; ++c) epos[c] += q[c] * w;
+        }
+        p = mul(epos, f.composite);
+    }
+    float w = p[3];
+    if (std::fabs(w) < 5.42101e-20f) w = std::copysign(5.42101e-20f, w == 0 ? 1.0f : w);
+    return {p[0] / w + f.vp_off[0], p[1] / w + f.vp_off[1], p[2] / w, w};
+}
+
 // ================================================================ surfaces
 
 u32 swizzle_offset(u32 x, u32 y, u32 log_w, u32 log_h) {
@@ -1680,8 +1716,7 @@ bool try_draw_ff_gpu() {
         // the vertex program interpreter, thousands per draw (frame drops in 16:9 otherwise).
         const bool big = hi - lo >= 64;
         for (u32 i = lo; i <= hi; ++i) {
-            vs.push_back(fetch_array_vertex(i));
-            const Vertex& vx = vs.back();
+            const ScreenPos vx = fetch_array_position(i);
             flat = flat && std::fabs(vx.w - 1.0f) < 1e-4f;
             x0 = std::min(x0, vx.x); x1 = std::max(x1, vx.x);
             y0 = std::min(y0, vx.y); y1 = std::max(y1, vx.y);
@@ -1690,6 +1725,7 @@ bool try_draw_ff_gpu() {
         d.classify_wide(flat, x0, x1, y0, y1);
         // HUD pieces: triangle bounds for the backend's per-element decision.
         if (flat && gl_prim == 0x0004 && d.surf.width == 640 && d.surf.height == 480) {  // HUD: screen-size targets
+            for (u32 i = lo; i <= hi; ++i) vs.push_back(fetch_array_vertex(i));  // (texture coordinates too)
             hud_vertices = vs.size();
             for (size_t t = 0; t + 2 < idx.size(); t += 3) {
                 const Vertex &a = vs[idx[t]], &b = vs[idx[t + 1]], &c = vs[idx[t + 2]];
