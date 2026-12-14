@@ -671,6 +671,7 @@ void train_retired(Cpu& c) {
 // (netplay): when a voice ends isn't the same on both PCs.
 namespace {
 constexpr uint32_t kSoundState = 0x005B890C;
+constexpr int kReplyPauseMs = 450;
 struct HeldLine { uint32_t cmd; std::chrono::steady_clock::time_point at; };
 std::vector<HeldLine> g_held_lines;
 HeldLine g_reposted{};  // put back into the ring, not run yet (cmd 0: none)
@@ -696,8 +697,19 @@ void voice_lines_one_at_a_time(Cpu& c) {
         return;
     }
     if (g_reposted.cmd && now - g_reposted.at > std::chrono::seconds(1)) g_reposted.cmd = 0;  // (never came)
-    const bool busy = audio::apu::line_playing() || g_reposted.cmd;
-    if (line && (busy || !g_held_lines.empty())) {
+    // A held line starts a short pause after the previous one ends, as a reply would (straight after
+    // sounded rushed); lines that don't collide keep the game's own timing.
+    static bool was_playing = false;
+    static std::chrono::steady_clock::time_point ended{};
+    const double left = audio::apu::line_time_left();
+    const bool playing = left > 0;
+    if (was_playing && !playing) ended = now;
+    was_playing = playing;
+    const bool busy = playing || g_reposted.cmd;
+    // (a line that comes as the previous one is ending -- under 0.1 s of sound left -- goes as the game times it)
+    const bool collides = left > 0.1 || g_reposted.cmd || !g_held_lines.empty();
+    const bool pause_over = now - ended >= std::chrono::milliseconds(kReplyPauseMs);
+    if (line && collides) {
         if (g_held_lines.size() < 8) g_held_lines.push_back({cmd, now});
         if (trace) std::fprintf(stderr, "[sound] voice line %08x held (another still plays)\n", cmd);
         wr<uint32_t>(c.esp + 4, 0);  // the engine ignores requests below 0x80000000
@@ -705,7 +717,7 @@ void voice_lines_one_at_a_time(Cpu& c) {
         return;
     }
     audio::apu::line_arm(line);
-    if (busy || line || g_held_lines.empty()) return;
+    if (busy || line || g_held_lines.empty() || !pause_over) return;
     const uint32_t s = rd<uint32_t>(kSoundState);
     const uint8_t count = rd<uint8_t>(s + 0x5A0);
     if (count >= 0x3F) return;

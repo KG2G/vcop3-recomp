@@ -26,8 +26,9 @@ void set_volume(float v);
 // else, voices included), each relative to the output volume; live.
 void set_music_volume(float v);
 void set_sfx_volume(float v);
-// Voice lines (hooks.cpp): voices started while armed count as playing voice lines until they stop.
+// Voice lines (hooks.cpp): voices started while armed are voice lines; line_time_left() = seconds
+// until the last of them that still plays falls silent (0: none).
 void line_arm(bool on);
-bool line_playing();
+double line_time_left();
 
 }  // namespace vc3::audio::apu

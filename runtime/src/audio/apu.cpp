@@ -193,14 +193,12 @@ uint32_t sge_addr(uint32_t linear);
 
 void adpcm_decode(const uint8_t* in, int channels, int16_t* out);
 
-// A voice line's end for line_playing(): the offset just past its last sample above -36 dB plus
-// 60 ms, so a line's silent tail doesn't hold the next one back. Only mono ADPCM buffers (the
-// game's voice lines); others: their end offset.
+// A voice line's end for line_time_left(): the offset of its last sample above -36 dB, so a line's
+// silent tail doesn't hold the next one back. Only mono ADPCM buffers (the game's voice lines);
+// others: their end offset.
 uint32_t sound_end(uint16_t v) {
     const uint32_t fmt = vget(v, V_FMT), ebo = vget(v, V_NEXT) & 0xFFFFFF, base = vget(v, V_BA) & 0xFFFFFF;
     if ((fmt & (FMT_STREAM | FMT_STEREO | FMT_LOOP)) || (fmt >> 30) != 2 || ((fmt >> 16) & 0x1F) != 0) return ebo;
-    const double step = std::exp2(int16_t(vget(v, V_PITCH_LINK) >> 16) / 4096.0);
-    const uint32_t margin = uint32_t(step * 48000 * 0.06);
     for (int64_t b = ebo / 64; b >= 0; --b) {
         uint8_t raw[36];
         for (uint32_t i = 0; i < 36; i += 4) {
@@ -211,7 +209,7 @@ uint32_t sound_end(uint16_t v) {
         adpcm_decode(raw, 1, pcm);
         for (int i = 63; i >= 0; --i)
             if (std::abs(pcm[i]) > 520 && uint32_t(b * 64 + i) <= ebo)
-                return std::min(ebo, uint32_t(b * 64 + i) + margin);
+                return uint32_t(b * 64 + i);
     }
     return 0;
 }
@@ -1427,13 +1425,17 @@ void set_volume(float v) { g_volume = v; }
 void set_music_volume(float v) { g_music_volume = v; }
 void set_sfx_volume(float v) { g_sfx_volume = v; }
 void line_arm(bool on) { g_line_arm.store(on, std::memory_order_relaxed); }
-bool line_playing() {
-    if (g_line_count.load() == 0) return false;
-    for (uint16_t v = 0; v < kMaxVoices; ++v)
-        if (g_line_voice[v].load(std::memory_order_relaxed) && (vget(v, V_STATE) & ST_ACTIVE) &&
-            (vget(v, V_OFFSET) & 0xFFFFFF) < g_line_end[v])
-            return true;
-    return false;
+double line_time_left() {
+    if (g_line_count.load() == 0) return 0;
+    double left = 0;
+    for (uint16_t v = 0; v < kMaxVoices; ++v) {
+        if (!g_line_voice[v].load(std::memory_order_relaxed) || !(vget(v, V_STATE) & ST_ACTIVE)) continue;
+        const uint32_t at = vget(v, V_OFFSET) & 0xFFFFFF;
+        if (at >= g_line_end[v]) continue;
+        const double rate = 48000 * std::exp2(int16_t(vget(v, V_PITCH_LINK) >> 16) / 4096.0);
+        left = std::max(left, (g_line_end[v] - at) / rate);
+    }
+    return left;
 }
 
 void init(bool play) {
