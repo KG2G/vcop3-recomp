@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "profiler.h"
 #include "ps.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <list>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include "kernel.h"
@@ -113,6 +115,11 @@ GuestThread* find_by_kthread(u32 kt) {
 
 void thread_main(GuestThread* t) {
     t_self = t;
+    {
+        static std::atomic<int> n{0};
+        const std::string name = "guest" + std::to_string(n++);
+        profiler::thread_start(name.c_str());
+    }
     sched::set_priority_source(&t->priority);
     if (t->det) sched::det_attach(t->det);
     sched::gil_acquire();  // parks here while created suspended (acquire hook)
