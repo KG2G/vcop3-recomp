@@ -21,3 +21,4 @@
 0x000a2580  # set an enemy's hit-area scale (collision setting): VC3_TRACE_COLLISION logs it
 0x000a6b20  # called by enemy setup right after the difficulty scales its timer: VC3_TRACE_DIFFICULTY logs it
 0x00115f80  # sound engine: start a sequence: VC3_DUMP_VOICES (testing) tags voices with the game frame it was asked at
+0x00084020  # set the frames' vblank interval (1 = 60 fps, 2 = 30): Arcade slowdowns off keeps 60

@@ -20,6 +20,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"  // (NavMoveRequestTryWrapping)
 #include "io/input.h"
+#include "platform.h"
 #include "io/jvs.h"
 #include "pause.h"
 #include "settings.h"
@@ -74,7 +75,7 @@ struct Category {
     std::vector<const char*> keys;
 };
 const Category kCategories[] = {
-    {"Graphics", {"wide_hud", "haze"}},
+    {"Graphics", {"wide_hud", "haze", "arcade_slowdown"}},
     {"Display", {"fullscreen", "gamma", "contrast", "brightness", "vsync", "crosshair", "crosshair_style", "crosshair_color_p1", "crosshair_color_p2", "crosshair_size"}},
     {"Sound", {"volume", "music_volume", "sfx_volume"}},
     {"Controls", {"offscreen_reload", "pad_join", "p1_aim", "p1_pad", "p1_pad_mode", "p1_pad_sensitivity", "p1_pad_deadzone", "p1_pad_curve", "p1_gyro",
@@ -196,6 +197,7 @@ void apply(const char* key, const std::string& v) {
     else if (!std::strcmp(key, "crosshair_color_p2")) gpu::set_crosshair_color(1, v);
     else if (!std::strcmp(key, "wide_hud")) gpu::pgraph::glb::set_wide_hud(v != "0");
     else if (!std::strcmp(key, "haze")) gpu::pgraph::glb::set_haze(v == "1");
+    else if (!std::strcmp(key, "arcade_slowdown")) platform::set_env("VC3_ARCADE_SLOWDOWN", v.c_str());  // (read per frame: hooks.cpp)
     else if (!std::strcmp(key, "gamma") || !std::strcmp(key, "contrast") || !std::strcmp(key, "brightness"))
         gpu::grade::set(float(std::atof(settings::get("brightness").c_str())), float(std::atof(settings::get("contrast").c_str())),
                         float(std::atof(settings::get("gamma").c_str())));
