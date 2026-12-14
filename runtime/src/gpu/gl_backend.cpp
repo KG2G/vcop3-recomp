@@ -1156,6 +1156,31 @@ struct TriBox { float x0, y0, x1, y1, u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
 // The status line at the bottom ("HOLD YOUR FIRE", a free slot's "PRESS START BUTTON", FREEPLAY) is also drawn
 // over cutscenes and the briefing, where the gameplay HUD isn't (no score panel): those texts move out too, so
 // they stay where they are in gameplay (user 2026-12-13). Centred ones stay in the middle (zone_side's dead zone).
+// The cutscenes' black bars (full-width dark 2D rectangles from the bottom edge, growing in and out): this frame's
+// bottom one's top edge, if any (note_bar, from each draw before it is set up).
+u64 g_bar_epoch = ~0ull;
+float g_bar_top = 480.0f;
+bool g_skip_draw = false;  // the draw being set up is not drawn (submit_draw)
+void note_bar(const DrawState& d, const std::vector<Vertex>& tris) {
+    if (!d.flat2d || tris.size() < 3 || d.surf.width != 640 || d.surf.height != 480) return;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, bright = 0.0f;
+    for (const Vertex& v : tris) {
+        x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+        bright = std::max({bright, v.d0[0], v.d0[1], v.d0[2]});
+    }
+    if (static const bool tr = std::getenv("VC3_TRACE_BARS") != nullptr; tr && x0 <= 1.0f && x1 >= 639.0f && y1 >= 478.0f && y0 > 240.0f)
+        std::fprintf(stderr, "[bars] epoch %llu bottom bar y %.0f..%.0f colour %.2f %.2f %.2f %.2f\n", (unsigned long long)g_epoch, y0, y1,
+                     tris[0].d0[0], tris[0].d0[1], tris[0].d0[2], tris[0].d0[3]);
+    if (x0 > 1.0f || x1 < 639.0f || y1 < 478.0f || y0 <= 240.0f || bright > 0.1f) return;
+    if (g_bar_epoch != g_epoch) g_bar_epoch = g_epoch, g_bar_top = 480.0f;
+    g_bar_top = std::min(g_bar_top, y0);
+}
+bool bar_behind(const std::vector<TriBox>& tris) {
+    if (g_bar_epoch != g_epoch) return false;
+    for (const TriBox& b : tris)
+        if (b.y0 < g_bar_top - 0.5f) return false;
+    return true;
+}
 bool status_line_draw(u64 tex, const std::vector<TriBox>& tris) {
     if (tex != kScoreFont && tex != kStatusFont && tex != kStatusText) return false;
     for (const TriBox& b : tris)
@@ -1630,6 +1655,7 @@ void setup_draw(const DrawState& d, dev::Program prog) {
     g_trace_d = &d;
     std::optional<ProfScope> ps;
     g_dc = dev::DrawCall{};
+    g_skip_draw = false;
     g_dc.prog = prog;
     dev::RasterState& rs = g_dc.rs;
     ps.emplace(g_prof_texbind);
@@ -1773,6 +1799,10 @@ void setup_draw(const DrawState& d, dev::Program prog) {
     const bool full_read = (stretch && (g_cur_wide < 1.0f || copies_wide)) || screen_effect || feedback_sprites;
     u.wide = full_read ? -1.0f : g_cur_wide;
     const bool hud = g_cur_wide < 1.0f && !stretch && d.surf.width == 640 && d.surf.height == 480 && hud_enabled(d);
+    // HOLD YOUR FIRE (score font, status line) moved out to the edge stays hidden until the cutscene's black bar is
+    // behind it: as the bars leave (OPERATION ...) it lingers a moment, over the HUD panels already at the edges.
+    if (hud && g_draw_tex0_hash == kScoreFont && status_line_draw(g_draw_tex0_hash, g_draw_tris) && !bar_behind(g_draw_tris))
+        g_skip_draw = true;
     // 2D that the game keeps off-screen in 4:3 (pieces of an animation waiting to slide
     // in) would show in the widescreen side areas: clip flat draws to the 4:3 part, as
     // the original screen does. Not for stretched layers or HUD pieces moving out.
@@ -2149,6 +2179,10 @@ void zpass_finished(std::vector<std::pair<u32, u32>>& out) {
 }
 
 void submit_draw() {
+    if (g_skip_draw) {
+        g_skip_draw = false;
+        return;
+    }
     g_dc.query = 0;
     if (g_zpass_on) {
         if (++g_zpass_id == 0) ++g_zpass_id;
@@ -2294,6 +2328,80 @@ void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     g_draw_ubo.wide = saved_wide;
 }
 
+// The briefing map's title (widescreen): the map is a 3D scene rendered into its own 4:3 picture, drawn over the
+// screen keeping its shape; its red title line stops short of the 4:3 edges. The line carries on out to the screen's
+// edges: per row of the title band, the map picture's colour a little inside each edge (kSampleX 4:3 pixels in),
+// where it is red; everything else is left alone. Read live by a small shader each frame, so it follows the map as
+// it fades and shrinks away.
+void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
+    if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || g_skip_draw) return;
+    // (Re-rendered only while it moves: a rendered 512x512 picture. Anything else drawn from such a buffer -- the
+    // game-over static -- has no red line in the title band.)
+    if (!rendered_texture(d.tex[0]) || d.tex[0].w != 512 || d.tex[0].h != 512) return;
+    const int side_w = (g_cur_gw - g_cur_native_w * g_scale) / 2;
+    if (side_w <= 0) return;
+    float qx0 = 1e9f, qx1 = -1e9f, qy0 = 1e9f, qy1 = -1e9f, qu0 = 0, qu1 = 0, qv0 = 0, qv1 = 0;
+    for (const Vertex& v : tris) {
+        if (v.x < qx0) qx0 = v.x, qu0 = v.t[0][0];
+        if (v.x > qx1) qx1 = v.x, qu1 = v.t[0][0];
+        if (v.y < qy0) qy0 = v.y, qv0 = v.t[0][1];
+        if (v.y > qy1) qy1 = v.y, qv1 = v.t[0][1];
+    }
+    if (qx1 - qx0 < 600.0f || qy1 - qy0 < 400.0f) return;
+    const float tw = d.tex[0].linear ? float(d.tex[0].w) : 1.0f, th = d.tex[0].linear ? float(d.tex[0].h) : 1.0f;
+    static dev::Program prog;
+    if (!prog)
+        prog = g_dev->program(
+            "#version 450\nlayout(location = 0) out vec2 vTex;\n"
+            "void main() {\n    vec2 p = vec2((VERTEX_ID << 1) & 2, VERTEX_ID & 2);\n    vTex = p;\n"
+            "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+            "#version 450\n"
+            "layout(std140, binding = 0) uniform MapTitle { vec4 uU; vec4 uV; vec4 uTint; };  // u at left/right samples; v = x + y * gy\n"
+            "layout(binding = 4) uniform sampler2D src;\n"
+            "layout(location = 0) in vec2 vTex;\nlayout(location = 0) out vec4 oColor;\n"
+            "void main() {\n"
+            "    vec2 uv = vec2(vTex.x < 0.5 ? uU.x : uU.y, uV.x + vTex.y * uV.y);\n"
+            "    vec3 c = texture(src, uv).rgb;\n"
+            "    if (c.r < 0.12 || c.g > 0.5 * c.r || c.b > 0.5 * c.r) discard;  // only the red line\n"
+            "    oColor = vec4(c * uTint.rgb, uTint.a);\n"
+            "}\n");
+    constexpr float kSampleX = 40.0f, kBandY = 80.0f;
+    const float W = float(g_cur_native_w), H = float(d.surf.height);
+    auto u_at = [&](float x) { return (qu0 + (x - qx0) * (qu1 - qu0) / (qx1 - qx0)) / tw; };
+    dev::DrawCall dc;
+    dc.prog = prog;
+    float* u = reinterpret_cast<float*>(g_dev->stream(48, g_dev->ubo_align(), dc.ubo0));
+    if (!u) return;
+    u[0] = u_at(kSampleX);
+    u[1] = u_at(W - kSampleX);
+    u[2] = u[3] = 0.0f;
+    // v at screen row fraction f (0 top .. 1 bottom): guest y = f * H.
+    const float dv = (qv1 - qv0) / (qy1 - qy0);
+    u[4] = (qv0 + (0.0f - qy0) * dv) / th;
+    u[5] = H * dv / th;
+    u[6] = u[7] = 0.0f;
+    for (int i = 0; i < 4; ++i) u[8 + i] = tris[0].d0[size_t(i)];  // the map's fade (diffuse colour)
+    dc.tex[0] = g_dc.tex[0];
+    dc.samp[0].min = dc.samp[0].mag = dev::kLinear;
+    dc.samp[0].mip = dev::kMipNone;
+    dc.samp[0].wrap_u = dc.samp[0].wrap_v = dev::kClampEdge;
+    dc.rs.blend = true;
+    dc.rs.blend_src = dev::kSrcAlpha;
+    dc.rs.blend_dst = dev::kOneMinusSrcAlpha;
+    dc.rs.blend_eq = dev::kAdd;
+    dc.rs.color_mask = g_dc.rs.color_mask;
+    dc.rs.scissor = true;
+    dc.rs.sy = 0;
+    dc.rs.sh = int(kBandY) * g_scale;
+    dc.rs.sw = side_w + int(kSampleX) * g_scale;  // from the screen edge to the sample column
+    dc.first = 0;
+    dc.count = 3;
+    for (int side = 0; side < 2; ++side) {
+        dc.rs.sx = side ? g_cur_gw - dc.rs.sw : 0;
+        g_dev->draw(dc);
+    }
+}
+
 void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     if (tris.empty() || skip_stale_map(d_in, tris) || skip_haze(d_in)) return;
     g_draw_n.fetch_add(1, std::memory_order_relaxed);
@@ -2341,6 +2449,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     std::optional<ProfScope> ps;
     ps.emplace(g_prof_prog);
     g_trace_path = "cpu";
+    note_bar(d, tris);
     setup_draw(d, program_for(d));  // culled on the CPU: no face culling here
 
     ps.emplace(g_prof_vbo);
@@ -2383,6 +2492,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     g_draw_ubo.hud_base = 0;  // vertex ids start at 0 in this draw's own slice
     submit_draw();
     side_fill(d, tris);
+    map_title_fill(d, tris);
     if (d.color_mask_bits) cs->gl_dirty = true;
 }
 
