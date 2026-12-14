@@ -127,6 +127,37 @@ int cheat_setting(const char* env) {
     return e ? std::atoi(e) : 0;
 }
 
+// The game's bullets: a pool of 128 objects (0x3D8 bytes each, task data 0x12: the task list from 0x3D6A60), each
+// flying for 200 frames (+0x68 counts them; fn_00020320, its update) though it hits what it hits on its first
+// frames. A shot with no free object does nothing but its sound and ammo (fn_0001f050 / fn_0001eb30): no hit, no
+// bullet hole. The shotgun's ~8 pellets a pull at a fast pace (turbo, quick clicking) fill all 128 within seconds
+// while the camera stands still; then most shots were lost until it moved (user 2026-12-13). With few objects left,
+// the oldest bullets already done hitting (update fn_00020320, no impact pending: flag 0x08 clear; nothing attached)
+// are freed the way the game frees them (the flags word to 0), so a new shot always finds one.
+void free_spent_bullets() {
+    constexpr uint32_t kTaskList = 0x003D6A60, kTask = 0x12, kStride = 0x3D8, kBulletUpdate = 0x00020320;
+    constexpr int kCount = 128, kKeepFree = 24;
+    uint32_t node = kTaskList, pool = 0;
+    for (int g = 0; node && g < 256; ++g, node = rd<uint32_t>(node + 0x38))
+        if (rd<uint32_t>(node) == kTask && rd<uint32_t>(node + 4) == kTask) {
+            pool = rd<uint32_t>(node + 0x10);
+            break;
+        }
+    if (!pool || pool >= mem::kRamSize - 4 - kCount * kStride) return;
+    int free_n = 0;
+    std::pair<float, uint32_t> spent[kCount];
+    int spent_n = 0;
+    for (int i = 0; i < kCount; ++i) {
+        const uint32_t o = pool + 4 + uint32_t(i) * kStride;
+        const uint32_t f = rd<uint32_t>(o);
+        if (!f) ++free_n;
+        else if ((f & 1) && !(f & 0x08) && rd<uint32_t>(o + 0x10) == kBulletUpdate) spent[spent_n++] = {rd<float>(o + 0x68), o};
+    }
+    if (free_n >= kKeepFree) return;
+    std::sort(spent, spent + spent_n, [](const auto& a, const auto& b) { return a.first > b.first; });  // oldest first
+    for (int k = 0; k < spent_n && free_n < kKeepFree; ++k, ++free_n) wr<uint32_t>(spent[k].second, 0);
+}
+
 // The weapon cheat (VC3_CHEAT_WEAPON = weapon type + 1; types: 2 G36C, 3 MP7, 4 M4 shotgun,
 // 5 M629 magnum, 9 SAM-92A missile launcher, 10 LMG249 (6: a 99-round handgun, not offered); 7 is
 // the handgun, 0, 1 and 8 unused; 99 = all weapons). Runs in the player's update (hook at
@@ -664,6 +695,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
             weapon_cheat(c);
+            free_spent_bullets();  // (before its shot this frame)
             break;
         case 0x000a46a0: {  // a shot hits something; its damage (s8 at +0x6278: the hits this
             // frame) is read right after. VC3_TEST_ONEHIT=1 (testing, not a setting): the most a
