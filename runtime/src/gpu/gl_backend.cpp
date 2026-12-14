@@ -2372,13 +2372,11 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
             "    k = vec2(0.11, 0.03);\n"
             "    float lr = vTex.x < 0.5 ? l.r * l4.a : r.r * r4.a;  // (as the map draws it: colour x its alpha)\n"
             "    // The map's own pixel here (none beyond its edges: black there).\n"
-            "    float ou = uU.z + vTex.x * uU.w;\n"
-            "    vec4 o4 = ou >= uV.z && ou <= uV.w ? texture(src, vec2(ou, v)) : vec4(0.0);\n"
-            "    float gx = vTex.x * uX.x - uX.y;  // guest x\n"
-            "    float o = o4.r * o4.a * smoothstep(0.0, uX.z, min(gx, 640.0 - gx));  // (the soft edge fades it)\n"
-            "    // Added on top: only what the map's own pixel here lacks of the line (none on its own line, all of it\n"
-            "    // over its black), at the map's fade -- the sum is the line at any fade, without an overlap.\n"
-            "    oColor = vec4(max(lr - o, 0.0) * vec3(1.0, k) * uTint.rgb * uTint.a, 0.0);\n"
+            "    // Its share here (the soft pass took the map's own pixel off by as much): all of it beyond the 4:3 edge and\n"
+            "    // over the map's own line's soft start, giving way to the map's line from uX.w to 40 pixels in.\n"
+            "    float gx = vTex.x * uX.x - uX.y, d = min(gx, 640.0 - gx);  // guest x, from the nearer 4:3 edge\n"
+            "    float w = max(1.0 - smoothstep(0.0, uX.z, d), 1.0 - smoothstep(uX.w, 40.0, d));\n"
+            "    oColor = vec4(lr * w * vec3(1.0, k) * uTint.rgb * uTint.a, 0.0);\n"
             "}\n");
     // The map's dark background out to the screen edges: black, fading with the map (its opacity; never its colours:
     // nothing of the map is smeared). The Normal/Hard maps' city reaches their 4:3 edges; it stops there.
@@ -2427,8 +2425,11 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
             "    }\n"
             "    if (!line) discard;\n"
             "    float v = uV.x + vTex.y * uV.y;\n"
-            "    float gx = vTex.x * uX.x - uX.y;  // guest x\n"
-            "    float g = 1.0 - smoothstep(0.0, uX.z, min(gx, 640.0 - gx));\n"
+            "    float gx = vTex.x * uX.x - uX.y, d = min(gx, 640.0 - gx);  // guest x, from the nearer 4:3 edge\n"
+            "    float g = 1.0 - smoothstep(0.0, uX.z, d);\n"
+            "    // A row of the red line (as the line pass tells it): the line pass draws it here instead, wholly up to uX.w.\n"
+            "    vec4 l = texture(src, vec2(uU.x, v)), r = texture(src, vec2(uU.y, v));\n"
+            "    if (l.r >= 0.12 && r.r >= 0.12 && min(l.g / l.r, r.g / r.r) <= 0.5) g = max(g, 1.0 - smoothstep(uX.w, 40.0, d));\n"
             "    float ou = uU.z + vTex.x * uU.w;\n"
             "    vec4 o = texture(src, vec2(clamp(ou, uV.z, uV.w), v));\n"
             "    oColor = vec4(o.rgb * o.a * uTint.rgb * uTint.a * g, 0.0);  // taken off the screen (reverse subtract)\n"
@@ -2457,7 +2458,7 @@ void map_title_fill(const DrawState& d, const std::vector<Vertex>& tris) {
         u[12] = float(g_cur_gw) / float(g_scale);  // the target's width in guest pixels
         u[13] = float(side_w) / float(g_scale);    // a side's
         u[14] = kSoft;
-        u[15] = 0.0f;
+        u[15] = 30.0f;  // the red line wholly drawn by its pass up to here (the map's own line starts softly ~17-23)
         return true;
     };
     dev::DrawCall dc;
