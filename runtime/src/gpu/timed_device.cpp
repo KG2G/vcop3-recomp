@@ -89,6 +89,7 @@ public:
         Timer t(kDraw);
         return d_->draw(dc);
     }
+    bool query_result(u32 id, u64& samples) override { return d_->query_result(id, samples); }
     Sync fence() override { return d_->fence(); }
     bool wait(Sync s, u64 timeout_ns) override {
         Timer t(kWait);

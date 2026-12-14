@@ -63,6 +63,14 @@ void display_done(int slot, dev::Sync fence);
 u64 sparse_ram_hash(u32 base, u32 bytes);
 bool active();
 
+// Z-pass pixel counts (the NV2A's occlusion queries; see gl_backend.cpp): SET_ZPASS_PIXEL_COUNT_ENABLE,
+// CLEAR_REPORT_VALUE, and GET_REPORT for the count at `addr`. zpass_finished adds the reports whose counts are known
+// as (address, guest pixels); it never waits.
+void zpass_enable(bool on);
+void zpass_clear();
+void zpass_report(u32 addr);
+void zpass_finished(std::vector<std::pair<u32, u32>>& out);
+
 void clear(const detail::Surface& s, u32 flags, u32 rect_h, u32 rect_v, u32 color, u32 zeta_stencil);
 // `tris` holds 3 vertices per triangle, already culled.
 void draw(const detail::DrawState& d, const std::vector<detail::Vertex>& tris);

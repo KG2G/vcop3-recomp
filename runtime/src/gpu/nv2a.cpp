@@ -498,6 +498,18 @@ void det_get_reset_locked() {
 s64 gpu_clock_ns() {
     return det::g_on ? det::now_ns() : s64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_epoch).count());
 }
+// Reports whose z-pass counts the renderer has by now (see GET_REPORT).
+void zpass_poll() {
+    static std::vector<std::pair<u32, u32>> done;
+    done.clear();
+    pgraph::glb::zpass_finished(done);
+    static const bool tr = std::getenv("VC3_TRACE_ZPASS") != nullptr;  // (testing) the counts, every 30th
+    static u64 k = 0;
+    for (const auto& [a, n] : done) {
+        wr<u32>(a, n);
+        if (tr && ++k % 30 == 0) std::fprintf(stderr, "[zpass] report %08x: %u pixels (flip %llu)\n", a, n, (unsigned long long)g.flips.load());
+    }
+}
 void kelvin_method(u32 method, u32 data) {
     g.kelvin[method / 4] = data;
     pgraph::method(method, data);
@@ -518,6 +530,7 @@ void kelvin_method(u32 method, u32 data) {
             break;
         }
         case 0x0130: {  // FLIP_STALL
+            if (pgraph::glb::active() && !det::g_on) zpass_poll();
             if (static const char* e = std::getenv("VC3_TRACE_FLIPS"); e && std::strchr(e, ':')) {
                 const u64 f = g.flips.load();
                 g_tf_on = f >= std::strtoull(e, nullptr, 10) && f <= std::strtoull(std::strchr(e, ':') + 1, nullptr, 10);
@@ -561,8 +574,16 @@ void kelvin_method(u32 method, u32 data) {
             if (static const bool by_flip = std::getenv("VC3_SCRIPT_BY_FLIP") != nullptr; by_flip) io::script_tick(g.flips.load());
             break;
         }
-        case 0x17C8: g.report_value = 0; break;  // CLEAR_REPORT_VALUE
-        case 0x17CC: break;                      // SET_ZPASS_PIXEL_COUNT_ENABLE
+        // Z-pass pixel counts (occlusion queries; the game measures its lights' visibility for lens flares and glare):
+        // the renderer counts, and a report's count lands once known (zpass_poll); deterministic runs keep 0 (a
+        // count from the GPU could differ between the two PCs of a netplay game).
+        case 0x17C8:  // CLEAR_REPORT_VALUE
+            g.report_value = 0;
+            if (pgraph::glb::active() && !det::g_on) pgraph::glb::zpass_clear();
+            break;
+        case 0x17CC:  // SET_ZPASS_PIXEL_COUNT_ENABLE
+            if (pgraph::glb::active() && !det::g_on) pgraph::glb::zpass_enable(data != 0);
+            break;
         case 0x17D0: {                           // GET_REPORT(offset | type << 24): {u64 time, u32 value, u32 status=0}
             const u32 addr = (dma_base(g.kelvin[0x01A8 / 4]) + (data & 0xFFFFFF)) & (mem::kRamSize - 1);
             if (det_pipe()) {
@@ -572,7 +593,12 @@ void kelvin_method(u32 method, u32 data) {
             }
             const u64 ns = u64(gpu_clock_ns());
             wr<u64>(addr, ns);
-            wr<u32>(addr + 8, g.report_value);  // z-pass pixel count (no rasteriser yet: 0)
+            if (pgraph::glb::active() && !det::g_on) {
+                pgraph::glb::zpass_report(addr + 8);  // the count: when the GPU has it (until then the slot's last one)
+                zpass_poll();
+            } else {
+                wr<u32>(addr + 8, g.report_value);
+            }
             wr<u32>(addr + 12, 0);
             if (trace()) std::fprintf(stderr, "[nv2a] GET_REPORT %08x -> dma inst %05x base %08x addr %08x\n", data, g.kelvin[0x01A8 / 4], dma_base(g.kelvin[0x01A8 / 4]), addr);
             break;

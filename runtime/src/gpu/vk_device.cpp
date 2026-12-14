@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <filesystem>
 #include <condition_variable>
 #include <functional>
@@ -267,6 +268,7 @@ bool init(SDL_Window* window) {
     on.features.textureCompressionBC = f2.features.textureCompressionBC;
     on.features.largePoints = f2.features.largePoints;
     on.features.samplerAnisotropy = f2.features.samplerAnisotropy;  // VC3_ANISOTROPIC
+    on.features.occlusionQueryPrecise = c.occ_precise = f2.features.occlusionQueryPrecise;  // the z-pass pixel count
     c.aniso = f2.features.samplerAnisotropy;
     c.bc = f2.features.textureCompressionBC && !std::getenv("VC3_NO_S3TC");
     on.features.depthClamp = c.depth_clamp = f2.features.depthClamp && !std::getenv("VC3_NO_DEPTH_CLAMP");
@@ -401,6 +403,13 @@ public:
                 if (vkCreateQueryPool(dev_, &qi, nullptr, &tq_) != VK_SUCCESS) tq_ = VK_NULL_HANDLE;
                 ts_period_ = c_.props.limits.timestampPeriod;
             }
+        }
+        // Occlusion queries (DrawCall::query): kOccPerCmd per command buffer.
+        {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+            qi.queryCount = kOccPerCmd * kCmdBufs;
+            if (vkCreateQueryPool(dev_, &qi, nullptr, &oq_) != VK_SUCCESS) oq_ = VK_NULL_HANDLE;
         }
         // Streaming ring
         ring_ = make_buffer(kRingBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
@@ -744,7 +753,10 @@ public:
     }
 
     bool draw(const DrawCall& dc) override {
-        if (!cur_color_) return false;
+        if (!cur_color_) {
+            if (dc.query) oq_done_[dc.query] = 0;
+            return false;
+        }
         // Textures first: sampling something written since the last barrier needs one
         // (and that ends the rendering pass).
         VkDescriptorImageInfo ii[8];
@@ -820,7 +832,10 @@ public:
         const VkPipeline pipe = shader_wait_.wait([&] { return prog->state != 0; }) && prog->state == 1
                                     ? pipeline(key_dc, nb)
                                     : VK_NULL_HANDLE;
-        if (!pipe) return false;  // still being built in the background
+        if (!pipe) {  // still being built in the background
+            if (dc.query) oq_done_[dc.query] = 0;
+            return false;
+        }
         if (pipe != bound_pipe_) {
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
             bound_pipe_ = pipe;
@@ -886,15 +901,49 @@ public:
         vkCmdSetPrimitiveRestartEnable(c, VK_FALSE);
         vkCmdSetRasterizerDiscardEnable(c, VK_FALSE);
         vkCmdSetLineWidth(c, 1.0f);
+        u32 qi = ~0u;
+        if (dc.query) {
+            if (oq_ && oq_used_[cur_cmd_] < kOccPerCmd) {
+                qi = cur_cmd_ * kOccPerCmd + oq_used_[cur_cmd_]++;
+                vkCmdBeginQuery(c, oq_, qi, c_.occ_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+                oq_pend_[cur_cmd_].push_back({dc.query, qi});
+            } else {
+                oq_done_[dc.query] = 0;
+            }
+        }
         if (idx) {
             vkCmdBindIndexBuffer(c, buffer_of(idx), idx.off, dc.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(c, count, 1, 0, 0, 0);
         } else {
             vkCmdDraw(c, count, 1, dc.first, 0);
         }
+        if (qi != ~0u) vkCmdEndQuery(c, oq_, qi);
         Image& tgt = images_[cur_color_ - 1];
         tgt.write_epoch = epoch_;
         if (cur_depth_) images_[cur_depth_ - 1].write_epoch = epoch_;
+        return true;
+    }
+
+    bool query_result(u32 id, u64& samples) override {
+        if (auto d = oq_done_.find(id); d != oq_done_.end()) {
+            samples = d->second;
+            oq_done_.erase(d);
+            return true;
+        }
+        for (u32 b = 0; b < kCmdBufs; ++b) {
+            auto& pend = oq_pend_[b];
+            for (auto it = pend.begin(); it != pend.end(); ++it) {
+                if (it->first != id) continue;
+                if (b == cur_cmd_ && recording_) return false;  // not even submitted
+                u64 n = 0;
+                if (vkGetQueryPoolResults(dev_, oq_, it->second, 1, sizeof n, &n, sizeof n, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+                    return false;  // VK_NOT_READY
+                pend.erase(it);
+                samples = n;
+                return true;
+            }
+        }
+        samples = 0;  // never drawn
         return true;
     }
 
@@ -1095,10 +1144,18 @@ private:
                     ts[1] >= ts[0])
                     note_gpu_exec(u64(double(ts[1] - ts[0]) * ts_period_));
             }
+            for (const auto& [id, qi] : oq_pend_[cur_cmd_]) {  // finished (the wait above): keep the counts
+                u64 n = 0;
+                if (vkGetQueryPoolResults(dev_, oq_, qi, 1, sizeof n, &n, sizeof n, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) n = 0;
+                oq_done_[id] = n;
+            }
+            oq_pend_[cur_cmd_].clear();
+            oq_used_[cur_cmd_] = 0;
             VKCHECK(vkResetCommandBuffer(cm.cb, 0));
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             VKCHECK(vkBeginCommandBuffer(cm.cb, &bi));
+            if (oq_) vkCmdResetQueryPool(cm.cb, oq_, cur_cmd_ * kOccPerCmd, kOccPerCmd);
             if (tq_) {
                 vkCmdResetQueryPool(cm.cb, tq_, 2 * cur_cmd_, 2);
                 vkCmdWriteTimestamp2(cm.cb, VK_PIPELINE_STAGE_2_NONE, tq_, 2 * cur_cmd_);
@@ -1711,6 +1768,13 @@ private:
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Cmd cmd_[kCmdBufs];
     u32 cur_cmd_ = 0;
+    // Occlusion queries (DrawCall::query): per command buffer, those used and the (id, query) pairs not yet read;
+    // counts of finished or never-made draws by id.
+    static constexpr u32 kOccPerCmd = 64;
+    VkQueryPool oq_ = VK_NULL_HANDLE;
+    u32 oq_used_[kCmdBufs] = {};
+    std::vector<std::pair<u32, u32>> oq_pend_[kCmdBufs];
+    std::map<u32, u64> oq_done_;
     VkQueryPool tq_ = VK_NULL_HANDLE;  // GPU timestamps: start and end of each command buffer (2 per slot)
     double ts_period_ = 1.0;           // ns per timestamp tick
     bool recording_ = false, rendering_ = false;

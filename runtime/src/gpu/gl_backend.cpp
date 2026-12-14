@@ -24,6 +24,7 @@ namespace vc3::gpu { extern std::atomic<bool> g_fast_stop; }
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -2093,7 +2094,66 @@ void request_draw_trace(const std::string& dir) {
     g_trace_req_dir = dir;
 }
 
+// ---------------------------------------------------------------- z-pass pixel counts (occlusion queries)
+// The NV2A counts the pixels passing the depth test while counting is on (SET_ZPASS_PIXEL_COUNT_ENABLE), from the last
+// CLEAR_REPORT_VALUE, and GET_REPORT writes the count into a report in memory. The game measures its lights so (how
+// much of a searchlight is in view sets its lens flare and glare; a count of 0 hid them all). Each draw made while
+// counting gets a device query; a report gets its count once the GPU has them all (a frame or so later: never waited
+// for), in guest pixels (a scaled-up picture has g_scale^2 samples per pixel).
+namespace {
+struct ZDraw { u32 id; int scale; };
+bool g_zpass_on = false;
+u32 g_zpass_id = 0;
+std::vector<ZDraw> g_zpass_draws;  // since the last clear
+struct ZReport { u32 addr; std::vector<ZDraw> draws; };
+std::deque<ZReport> g_zreports;
+std::map<u32, double> g_zcount;  // guest pixels of finished draws still in a report
+}  // namespace
+
+void zpass_enable(bool on) { g_zpass_on = on; }
+void zpass_clear() { g_zpass_draws.clear(); }
+void zpass_report(u32 addr) {
+    g_zreports.push_back({addr, g_zpass_draws});
+    if (g_zreports.size() > 64) g_zreports.pop_front();  // (never answered: the GPU lost them)
+}
+void zpass_finished(std::vector<std::pair<u32, u32>>& out) {
+    if (!g_dev) return;
+    for (auto it = g_zreports.begin(); it != g_zreports.end();) {
+        double n = 0;
+        bool known = true;
+        for (const ZDraw& z : it->draws) {
+            auto c = g_zcount.find(z.id);
+            if (c == g_zcount.end()) {
+                u64 samples = 0;
+                if (!g_dev->query_result(z.id, samples)) {
+                    known = false;
+                    continue;
+                }
+                c = g_zcount.emplace(z.id, double(samples) / double(z.scale * z.scale)).first;
+            }
+            n += c->second;
+        }
+        if (!known) {
+            ++it;
+            continue;
+        }
+        out.push_back({it->addr, u32(std::lround(n))});
+        it = g_zreports.erase(it);
+    }
+    // Forget counts no report waits for (ids only grow; the draws since the last clear may still get reported).
+    u32 keep = g_zpass_draws.empty() ? g_zpass_id + 1 : g_zpass_draws.front().id;
+    for (const ZReport& r : g_zreports)
+        if (!r.draws.empty()) keep = std::min(keep, r.draws.front().id);
+    g_zcount.erase(g_zcount.begin(), g_zcount.lower_bound(keep));
+}
+
 void submit_draw() {
+    g_dc.query = 0;
+    if (g_zpass_on) {
+        if (++g_zpass_id == 0) ++g_zpass_id;
+        g_dc.query = g_zpass_id;
+        g_zpass_draws.push_back({g_zpass_id, g_scale});
+    }
     u8* p = g_dev->stream(sizeof(DrawUbo), g_dev->ubo_align(), g_dc.ubo0);
     std::memcpy(p, &g_draw_ubo, sizeof(DrawUbo));
     g_dev->draw(g_dc);

@@ -914,7 +914,10 @@ public:
 
     bool draw(const DrawCall& dc) override {
         upload_pending();
-        if (!g_shader_wait.wait([&] { return program_ready(dc.prog.id); })) return false;  // still compiling
+        if (!g_shader_wait.wait([&] { return program_ready(dc.prog.id); })) {  // still compiling
+            if (dc.query) q_done_[dc.query] = 0;
+            return false;
+        }
         // The Vulkan pipeline this draw would need, for the cache (and the shader seed).
         if (auto it = vk_prog_key_.find(dc.prog.id); it != vk_prog_key_.end()) {
             Recipe r{it->second, canonical_pipe_key(dc, depth_bound_)};
@@ -1121,6 +1124,17 @@ public:
             c_.vao_bound = true;
         }
         const GLenum prim = gl_topology(dc.rs.topology);
+        GLuint q = 0;
+        if (dc.query) {
+            if (q_free_.empty()) {
+                q_free_.resize(16);
+                glGenQueries(16, q_free_.data());
+            }
+            q = q_free_.back();
+            q_free_.pop_back();
+            q_busy_[dc.query] = q;
+            glBeginQuery(GL_SAMPLES_PASSED, q);
+        }
         if (dc.index) {
             if (c_.elem != dc.index.buf) {
                 glVertexArrayElementBuffer(vao_, dc.index.buf);
@@ -1131,6 +1145,29 @@ public:
         } else {
             glDrawArrays(prim, GLint(dc.first), GLsizei(dc.count));
         }
+        if (q) glEndQuery(GL_SAMPLES_PASSED);
+        return true;
+    }
+
+    bool query_result(u32 id, u64& samples) override {
+        if (auto d = q_done_.find(id); d != q_done_.end()) {
+            samples = d->second;
+            q_done_.erase(d);
+            return true;
+        }
+        auto b = q_busy_.find(id);
+        if (b == q_busy_.end()) {  // never drawn
+            samples = 0;
+            return true;
+        }
+        GLuint ready = 0;
+        glGetQueryObjectuiv(b->second, GL_QUERY_RESULT_AVAILABLE, &ready);
+        if (!ready) return false;
+        GLuint64 n = 0;
+        glGetQueryObjectui64v(b->second, GL_QUERY_RESULT, &n);
+        samples = n;
+        q_free_.push_back(b->second);
+        q_busy_.erase(b);
         return true;
     }
 
@@ -1179,6 +1216,11 @@ public:
     }
 
 private:
+    // Occlusion queries (DrawCall::query): GL query objects in flight by id, spare ones, results of draws not made.
+    std::map<u32, GLuint> q_busy_;
+    std::vector<GLuint> q_free_;
+    std::map<u32, u64> q_done_;
+
     GLuint fbo(GLuint color, GLuint depth) {
         auto it = fbos_.find({color, depth});
         if (it != fbos_.end()) return it->second;

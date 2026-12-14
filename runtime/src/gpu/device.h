@@ -167,6 +167,7 @@ struct DrawCall {
     Slice index;            // u32 indices (u16 with index16); none: vertices first..first+count
     bool index16 = false;   // 16-bit indices (all fit: half the data to stream)
     u32 first = 0, count = 0;
+    u32 query = 0;          // non-zero: count the samples this draw passes, for query_result(query)
 };
 
 // Requested anisotropic filtering (VC3_ANISOTROPIC: 1 = off, 2, 4, 8, 16).
@@ -213,6 +214,11 @@ public:
     virtual size_t ubo_align() const = 0;
     // false: nothing drawn (its shader or pipeline is still being built in the background).
     virtual bool draw(const DrawCall& dc) = 0;
+
+    // ---- occlusion queries (the NV2A's z-pass pixel count)
+    // Samples passed by the draw made with DrawCall::query == id (0 if it drew nothing): true once known (the id is then
+    // forgotten), false while the GPU hasn't got there. Never waits.
+    virtual bool query_result(u32 id, u64& samples) = 0;
 
     // ---- synchronisation and frames
     virtual Sync fence() = 0;                 // completion of everything submitted so far
