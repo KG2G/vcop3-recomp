@@ -2208,11 +2208,19 @@ std::vector<ZDraw> g_zpass_draws;  // since the last clear
 struct ZReport { u32 addr; std::vector<ZDraw> draws; };
 std::deque<ZReport> g_zreports;
 std::map<u32, double> g_zcount;  // guest pixels of finished draws still in a report
+// The game counts for long stretches (3 clears a frame, hundreds of draws) but reports only the first draw or two after
+// a clear (its light tests): only the first draws after a clear get a query (one per draw cost a heavy scene its 60 fps).
+constexpr u32 kZpassQueried = 32;
 }  // namespace
 
 void zpass_enable(bool on) { g_zpass_on = on; }
-void zpass_clear() { g_zpass_draws.clear(); }
+u32 g_zpass_since_clear = 0;  // draws while counting since the last clear (queried or not)
+void zpass_clear() { g_zpass_draws.clear(); g_zpass_since_clear = 0; }
 void zpass_report(u32 addr) {
+    if (g_zpass_since_clear > kZpassQueried) {  // (counts it missed: never seen in this game)
+        static int n = 0;
+        if (n++ < 5) std::fprintf(stderr, "[zpass] a report after %u counted draws (only the first %u measured)\n", g_zpass_since_clear, kZpassQueried);
+    }
     g_zreports.push_back({addr, g_zpass_draws});
     if (g_zreports.size() > 64) g_zreports.pop_front();  // (never answered: the GPU lost them)
 }
@@ -2254,7 +2262,7 @@ void submit_draw() {
         return;
     }
     g_dc.query = 0;
-    if (g_zpass_on) {
+    if (g_zpass_on && ++g_zpass_since_clear <= kZpassQueried) {
         if (++g_zpass_id == 0) ++g_zpass_id;
         g_dc.query = g_zpass_id;
         g_zpass_draws.push_back({g_zpass_id, g_scale});

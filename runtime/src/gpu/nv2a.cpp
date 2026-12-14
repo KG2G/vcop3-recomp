@@ -43,6 +43,7 @@ namespace vc3::gpu::pgraph::glb { uint64_t draw_count(); }
 #include "kernel/ke.h"
 #include "mmio.h"
 #include "profiler.h"
+#include <immintrin.h>
 #include "vc3/helpers.h"
 #include "vc3/memory.h"
 
@@ -620,6 +621,8 @@ void kelvin_method(u32 method, u32 data) {
     }
 }
 
+const bool g_gpu_dump = std::getenv("VC3_GPU_DUMP") != nullptr;  // (VC3_GPU_DUMP logs every method: no bulk path)
+
 void method(int subch, u32 m, u32 data) {
     auto& s = g.sub[size_t(subch)];
     if (m == 0) {  // SET_OBJECT
@@ -736,10 +739,21 @@ void run_pusher(u32 base) {
             const u32 count = (cmd >> 18) & 0x7FF;
             g_meth_n.fetch_add(count, std::memory_order_relaxed);
             if (g_tf_on.load(std::memory_order_relaxed)) g_meth_hist[(subch << 16) | m] += count;
-            for (u32 i = 0; i < count; ++i) {
-                method(subch, m, ram32(base + get));
-                get += 4;
-                if (inc) m += 4;
+            // Vertex data (INLINE_ARRAY, ARRAY_ELEMENT16/32: the same method repeated) goes in bulk.
+            if (!inc && count > 1 && (m == 0x1818 || m == 0x1800 || m == 0x1808) && g.sub[size_t(subch)].cls == 0x97 && !trace() &&
+                !g_gpu_dump) {
+                static thread_local std::vector<u32> buf;
+                buf.resize(count);
+                for (u32 i = 0; i < count; ++i) buf[i] = ram32(base + get + 4 * i);
+                get += 4 * count;
+                g.kelvin[m / 4] = buf.back();
+                pgraph::vertex_data(m, buf.data(), count);
+            } else {
+                for (u32 i = 0; i < count; ++i) {
+                    method(subch, m, ram32(base + get));
+                    get += 4;
+                    if (inc) m += 4;
+                }
             }
         } else if (cmd == 0) {
             // nop
@@ -776,10 +790,30 @@ std::atomic<bool> g_pusher_busy{false};
 u64 g_vb_missed_busy = 0, g_vb_missed_idle = 0;  // vblanks without a new frame, by GPU thread state
 
 
+std::atomic<u32> g_dma_instance{0};  // CACHE1_DMA_INSTANCE, readable without g.m
+
 void gpu_thread() {
+    profiler::thread_start("gpu");
     for (;;) {
         u32 base;
-        {
+        bool work = !det::g_on && g.dma_get.load() != g.dma_put.load();
+        if (!work && !det::g_on) {
+            // Caught up: in heavy scenes the guest adds commands every few dozen microseconds (it waits for
+            // push-buffer space), so watch for them briefly before sleeping -- a sleep and wake-up through the
+            // lock costs more than the gap.
+            const auto s0 = Clock::now();
+            for (int i = 0; !work; ++i) {
+                _mm_pause();
+                work = g.dma_get.load(std::memory_order_relaxed) != g.dma_put.load(std::memory_order_relaxed);
+                if ((i & 63) == 63 && Clock::now() - s0 > std::chrono::microseconds(200)) break;
+            }
+            g_gpu_idle_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - s0).count());
+        }
+        if (work) {
+            // Commands waiting: no need for the lock (the guest takes it on every register access, and
+            // waiting for it here cost a tenth of the time in heavy scenes).
+            base = dma_base((g_dma_instance.load(std::memory_order_acquire) & 0xFFFF) << 4);
+        } else {
             std::unique_lock lk(g.m);
             const auto i0 = Clock::now();
             // Wake at least every millisecond to finish pending surface write-backs.
@@ -1438,6 +1472,7 @@ void reg_write_locked(void*, u32 addr, u32 v, unsigned size) {
     }
     if (trace()) std::fprintf(stderr, "[nv2a] w %06x = %08x\n", off, v);
     g.regs[r] = v;
+    if (r == PFIFO + 0x122C) g_dma_instance.store(v, std::memory_order_release);
     switch (r) {
         case PMC + 0x100: g.pmc_intr &= ~v; update_irq(); break;
         case PMC + 0x140: g.pmc_intr_en = v; update_irq(); break;

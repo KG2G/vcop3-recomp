@@ -1533,7 +1533,8 @@ void draw_primitives_gl(DrawState d, const std::vector<Vertex>& v) {
         case 4: d.gl_prim = 0x0003; glb::draw(d, v); return;  // GL_LINE_STRIP
         default: break;
     }
-    std::vector<Vertex> tris;
+    static std::vector<Vertex> tris;  // (kept: a fresh one per draw cost heavy scenes their time in allocations)
+    tris.clear();
     tris.reserve(v.size() * 2);
     const bool two_sided = g_ff.two_sided;
     auto tri = [&](size_t a, size_t b, size_t c) {
@@ -1816,7 +1817,8 @@ bool try_draw_ff_gpu() {
 }
 
 void flush_draw() {
-    std::vector<Vertex> verts;
+    static std::vector<Vertex> verts;  // (kept between draws: no allocation per draw)
+    verts.clear();
     {
     ScopedNs prof{g_ns_vertex};
     prepare_vertex_state();
@@ -1913,6 +1915,23 @@ void init(const Host& host) {
     K = host.kelvin;
     for (auto& c : g_current) c = {0, 0, 0, 1};
     g_current[3] = g_current[4] = {1, 1, 1, 1};
+}
+
+bool vertex_data(u32 m, const u32* p, u32 n) {
+    static const bool disabled = std::getenv("VC3_NO_RENDER") != nullptr;
+    if (disabled) return m == 0x1818 || m == 0x1800 || m == 0x1808;
+    switch (m) {
+        case 0x1818: g_inline.insert(g_inline.end(), p, p + n); return true;
+        case 0x1808: g_indices.insert(g_indices.end(), p, p + n); return true;
+        case 0x1800: {
+            const size_t at = g_indices.size();
+            g_indices.resize(at + 2 * size_t(n));
+            u32* o = g_indices.data() + at;
+            for (u32 i = 0; i < n; ++i) { o[2 * i] = p[i] & 0xFFFF; o[2 * i + 1] = p[i] >> 16; }
+            return true;
+        }
+        default: return false;
+    }
 }
 
 void method(u32 m, u32 data) {

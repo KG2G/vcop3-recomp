@@ -23,6 +23,9 @@ struct Host {
 
 void init(const Host& host);
 void method(uint32_t m, uint32_t data);  // called after kelvin[m/4] = data
+// Vertex data in bulk: `n` dwords for INLINE_ARRAY (0x1818), ARRAY_ELEMENT16 (0x1800) or ARRAY_ELEMENT32 (0x1808)
+// -- the same as n method() calls, without the per-dword dispatch (hundreds of thousands a frame in heavy scenes).
+bool vertex_data(uint32_t m, const uint32_t* p, uint32_t n);  // false: not one of those (use method())
 std::string profile_report();            // time spent since the last call (VC3_FPS)
 
 }  // namespace vc3::gpu::pgraph
