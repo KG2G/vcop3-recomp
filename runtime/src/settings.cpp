@@ -51,8 +51,8 @@ const std::vector<Option> kOptions = {
      "On is arcade accurate.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
     {"arcade_timing", "VC3_ARCADE_TIMING", "Graphics", "Arcade scene timing",
-     "Some scenes run at the arcade's frame rate, so their timing matches the arcade. Off keeps them at 60.",
-     {{"0", "Off"}, {"1", "On"}}, "1"},
+     "Some scenes run at the arcade's frame rate, so their timing matches the arcade. Off keeps them at 60. On is arcade accurate.",
+     {{"0", "Off"}, {"1", "On"}}, "0"},
     {"shader_cache", "VC3_SHADER_CACHE", "Graphics", "Shader cache",
      "On: shaders the game has used are kept on disk (about 50 MB in work/shadercache) and built at "
      "startup, so play is smooth. Off: nothing is kept; every shader is built the first time it is "

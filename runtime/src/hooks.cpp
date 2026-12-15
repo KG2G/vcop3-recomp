@@ -719,7 +719,7 @@ bool is_voice_line(uint32_t cmd) {
 // -- her line came 1.3 s late (measured: every sound of the scene found in an arcade recording; the
 // camera position checked by the door's size). Here the game's frame clock runs 4x for that stretch (a fast PC
 // gets ~2x through it, 0.75-0.85 s: Janet ~0.4 s behind the arcade instead of 1.3 s)
-// (as the fast-forward cheat does). Setting arcade_timing (VC3_ARCADE_TIMING, default on); not in deterministic mode (netplay).
+// (as the fast-forward cheat does). Setting arcade_timing (VC3_ARCADE_TIMING, default off); not in deterministic mode (netplay).
 std::atomic<int> g_gale_line_frame{-1}, g_catch_up_from{-1};
 // Then Janet's call (0x9f107a0f, right after the beep) and the reply ("了解", chained on her line's end, in
 // real time) play while the camera flies down the corridor; the arcade draws that part at ~36 fps (door
@@ -815,7 +815,7 @@ void voice_lines_at_arcade_pace(Cpu& c) {
 // the arcade's point, into the mission title). Here the game's frame interval ([0x1F03F4]+0x6C, which
 // fn_00084020 sets: vblanks per frame) is 2 for enough frames to give the arcade's frame rate per part of
 // the scene, keyed by frames since the stage was set (the intro starts at the same frame either way: voice
-// line 02 at +121). Setting arcade_timing (VC3_ARCADE_TIMING, default on); not in deterministic mode (netplay).
+// line 02 at +121). Setting arcade_timing (VC3_ARCADE_TIMING, default off); not in deterministic mode (netplay).
 struct IntroPace { int from; double fps; };
 constexpr IntroPace kIntroPace[] = {
     {20, 30.5}, {125, 45.0}, {165, 48.0}, {212, 51.0}, {263, 54.0}, {317, 45.0}, {455, 57.0},
