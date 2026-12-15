@@ -131,15 +131,18 @@ int cheat_setting(const char* env) {
 }
 
 // ---- Aim calibration kept (setting calibration, VC3_CALIBRATION). The calibration screen at game start
-// (test menu CALIBRATION; fn_00022f..: a shot within 64 of the centre is taken) copies GUN ADJUSTMENT (24 bytes per
-// player at 0x3A4FA8), puts the shot's position in as its centre (+0x0C x, +0x0E y) and sets the player's aim from
-// it (fn_0007c140(p, table), returning to 0x23028: weapon block centre +0xB8/+0xBA and the slopes). The game forgets
-// it whenever it sets the aim up again from GUN ADJUSTMENT itself (fn_0007bea0). Each calibration is saved in the
-// data folder (aim_calibration.txt) and put back after each such setup; the launcher's reset button deletes the
-// file (back to GUN ADJUSTMENT). Not in netplay's deterministic mode, nor in test mode.
+// (test menu CALIBRATION; fn_00022df0: a shot near the centre is taken) copies GUN ADJUSTMENT (24 bytes per player
+// at 0x3A4FA8), puts the shot's raw position in as its centre (+0x0C x, +0x0E y) and sets the player's aim from it
+// (fn_0007c140(p, table), returning to 0x23028: weapon block centre +0xB8/+0xBA and slopes). The game's way moves
+// only the centre -- the edge points stay, so the correction shrinks towards the edges (and the 4:3 edges no
+// longer reach the widescreen sides) -- and is forgotten at the next setup. Here a calibration is saved in the
+// data folder (aim_calibration.txt: the gun's raw position at the screen's centre) and applied as one constant
+// offset on the gun's raw position each frame (wide_aim), the same everywhere; the aim setup itself stays
+// GUN ADJUSTMENT's. The launcher's reset buttons take a player's out. Not in netplay's deterministic mode, nor
+// in test mode, nor on the calibration screen itself (it measures the gun as it is).
 constexpr uint32_t kGunAdjust = 0x003A4FA8;
 struct AimCentre { int16_t x = 0, y = 0; bool on = false; };
-AimCentre g_cal_saved[2], g_cal_last[2];
+AimCentre g_cal_saved[2];
 bool g_cal_loaded = false;
 std::string cal_file() {
     const char* e = std::getenv("VC3_HDD_DIR");
@@ -183,7 +186,6 @@ void aim_calibrated(Cpu& c) {
     const uint32_t t = rd<uint32_t>(c.esp + 8);
     AimCentre& sv = g_cal_saved[p];
     sv = {rd<int16_t>(t + 0x0C), rd<int16_t>(t + 0x0E), true};
-    g_cal_last[p] = sv;
     const std::string path = cal_file(), tmp = path + ".tmp";
     if (std::FILE* f = std::fopen(tmp.c_str(), "w")) {
         for (int q = 0; q < 2; ++q)
@@ -195,28 +197,55 @@ void aim_calibrated(Cpu& c) {
     std::fprintf(stderr, "[aim] player %d calibrated: centre %d,%d (GUN ADJUSTMENT %d,%d), saved\n", p + 1, sv.x, sv.y,
                  rd<int16_t>(kGunAdjust + uint32_t(p) * 24 + 0x0C), rd<int16_t>(kGunAdjust + uint32_t(p) * 24 + 0x0E));
 }
-// Each vblank: after the game set a player's aim up again from GUN ADJUSTMENT, the saved calibration back.
+// The calibration screen ran lately (fn_00022df0 each of its frames): no offset then.
+unsigned long g_cal_vb = 0, g_cal_screen_vb = 0;
+bool cal_screen() { return g_cal_screen_vb && g_cal_vb - g_cal_screen_vb < 4; }
+int32_t g_cal_written[2][2];  // the raw position wide_aim last wrote (x, y): not offset twice in one frame
+bool g_cal_wrote[2] = {};
+// The offset for player p's raw reading (rx, ry), in raw units (0, 0 without a saved calibration). The calibration
+// moved the centre by (sx - tx, sy - ty) raw units: that many screen pixels at the centre (GUN ADJUSTMENT's slope on
+// that side); the same pixels everywhere -- converted with the slope on the reading's side (they differ left and
+// right, up and down).
+bool cal_offset(int p, int rx, int ry, int& dx, int& dy) {
+    dx = dy = 0;
+    if (cal_off() || cal_screen()) return false;
+    cal_load();
+    const AimCentre& sv = g_cal_saved[p];
+    if (!sv.on) return false;
+    const uint32_t t = kGunAdjust + uint32_t(p) * 24;
+    const int tx = rd<int16_t>(t + 0x0C), ty = rd<int16_t>(t + 0x0E);
+    float sl[4];  // x left, x right, y up (raw above the centre), y down
+    if (!cal_slopes(p, tx, ty, sl)) return false;
+    const double px = double(sv.x - tx) * (sv.x < tx ? sl[0] : sl[1]), py = double(sv.y - ty) * (sv.y > ty ? sl[2] : sl[3]);
+    // The reading's aim, moved by those pixels, back to the raw position giving it (the slope on the new side).
+    const double ax = double(rx - tx) * (rx < tx ? sl[0] : sl[1]) - px, ay = double(ry - ty) * (ry > ty ? sl[2] : sl[3]) - py;
+    dx = rx - (tx + int(std::lround(ax / (ax < 0 ? sl[0] : sl[1]))));
+    dy = ry - (ty + int(std::lround(ay / (ay > 0 ? sl[2] : sl[3]))));
+    return dx || dy;
+}
+// Each vblank: a player with a saved calibration keeps GUN ADJUSTMENT's aim setup (the calibration screen's own,
+// centre-only one put back).
 void keep_aim_calibration() {
+    ++g_cal_vb;
     if (cal_off()) return;
     cal_load();
     for (int p = 0; p < 2; ++p) {
-        const AimCentre& sv = g_cal_saved[p];
-        if (!sv.on) continue;
-        const uint32_t blk = kWeaponBlock + uint32_t(p) * kWeaponStride;
-        const int bx = rd<int16_t>(blk + 0xB8), by = rd<int16_t>(blk + 0xBA);
-        if (g_cal_last[p].on && bx == g_cal_last[p].x && by == g_cal_last[p].y) continue;
-        g_cal_last[p] = {int16_t(bx), int16_t(by), true};
-        const uint32_t t = kGunAdjust + uint32_t(p) * 24;
-        if (bx != rd<int16_t>(t + 0x0C) || by != rd<int16_t>(t + 0x0E) || (sv.x == bx && sv.y == by)) continue;
-        float want[4], sl[4];  // (set up -- its slopes the game's for that centre -- not cleared)
-        if (!cal_slopes(p, bx, by, want) || !cal_slopes(p, sv.x, sv.y, sl)) continue;
-        bool set_up = true;
-        for (int i = 0; i < 4; ++i) set_up = set_up && std::fabs(rd<float>(blk + 0xBC + uint32_t(i) * 4) - want[i]) < 1e-4f;
-        if (!set_up) continue;
-        wr<int16_t>(blk + 0xB8, sv.x);
-        wr<int16_t>(blk + 0xBA, sv.y);
+        if (!g_cal_saved[p].on || cal_screen()) continue;
+        const uint32_t blk = kWeaponBlock + uint32_t(p) * kWeaponStride, t = kGunAdjust + uint32_t(p) * 24;
+        const int tx = rd<int16_t>(t + 0x0C), ty = rd<int16_t>(t + 0x0E);
+        float sl[4];
+        if (!cal_slopes(p, tx, ty, sl)) continue;
+        bool same = rd<int16_t>(blk + 0xB8) == tx && rd<int16_t>(blk + 0xBA) == ty;
+        bool blank = true;  // (not set up yet)
+        for (int i = 0; i < 4; ++i) {
+            const float f = rd<float>(blk + 0xBC + uint32_t(i) * 4);
+            same = same && std::fabs(f - sl[i]) < 1e-4f;
+            blank = blank && f == 0.0f;
+        }
+        if (same || blank) continue;
+        wr<int16_t>(blk + 0xB8, int16_t(tx));
+        wr<int16_t>(blk + 0xBA, int16_t(ty));
         for (int i = 0; i < 4; ++i) wr<float>(blk + 0xBC + uint32_t(i) * 4, sl[i]);
-        g_cal_last[p] = sv;
     }
 }
 
@@ -641,8 +670,22 @@ float rd_f32(uint32_t a) {
 void wide_aim(Cpu& c) {
     const uint32_t blk = rd<uint32_t>(c.esp + 4);
     if (blk < kWeaponBlock || blk >= kWeaponBlock + 2 * kWeaponStride || (blk - kWeaponBlock) % kWeaponStride) return;
-    if (io::aim_extent() <= 0.0f) return;
     const int p = int((blk - kWeaponBlock) / kWeaponStride);
+    // A saved aim calibration: the gun's raw position offset (once per new reading).
+    int dx = 0, dy = 0;
+    const int32_t rx = rd<int32_t>(blk + 0x1C), ry = rd<int32_t>(blk + 0x20);
+    if (cal_offset(p, rx, ry, dx, dy)) {
+        if (!g_cal_wrote[p] || rx != g_cal_written[p][0] || ry != g_cal_written[p][1]) {
+            wr<int32_t>(blk + 0x1C, rx - dx);
+            wr<int32_t>(blk + 0x20, ry - dy);
+        }
+        g_cal_written[p][0] = rd<int32_t>(blk + 0x1C);
+        g_cal_written[p][1] = rd<int32_t>(blk + 0x20);
+        g_cal_wrote[p] = true;
+    } else {
+        g_cal_wrote[p] = false;
+    }
+    if (io::aim_extent() <= 0.0f) return;
     float ax, ay;
     io::aim_point(p, ax, ay);
     if (ax >= 0.0f && ax < 640.0f) return;  // on the 4:3 screen: the game's own result
@@ -659,7 +702,13 @@ void wide_aim(Cpu& c) {
             raw += d;
             break;
         }
+    if (g_cal_wrote[p]) {  // (in a side area the aim point is the place: with the calibration's offset too)
+        int ox, oy;
+        cal_offset(p, raw, g_cal_written[p][1], ox, oy);
+        raw -= ox;
+    }
     wr<int32_t>(blk + 0x1C, raw);
+    if (g_cal_wrote[p]) g_cal_written[p][0] = raw;
 }
 
 // Each player's state byte (P1 0x3F3F68, P2 0x3F4018, 0xB0 apart): 0 not playing,
@@ -973,6 +1022,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
             // 0x3DF1C8 + p * 0x224) skips it for them; with Start and the trigger on one button (a mouse or gun
             // set up so: a click starts the game) every shot at the target skipped it instead. Start pressed
             // together with the trigger is no Start here; Start alone still skips.
+            g_cal_screen_vb = g_cal_vb;
             const io::CabinetState st = io::state();
             for (int p = 0; p < 2; ++p) {
                 const uint32_t in = 0x003DF1C8u + uint32_t(p) * 0x224u;
