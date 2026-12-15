@@ -22,3 +22,4 @@
 0x000a6b20  # called by enemy setup right after the difficulty scales its timer: VC3_TRACE_DIFFICULTY logs it
 0x00115f80  # sound engine: start a sequence: VC3_DUMP_VOICES (testing) tags voices with the game frame it was asked at
 0x0007c140  # set a gun's aim from a GUN ADJUSTMENT table: the game-start calibration screen's result (saved, hooks.cpp)
+0x00022df0  # the game-start aim calibration screen, each frame: Start that comes with the trigger (one shared button) doesn't skip it

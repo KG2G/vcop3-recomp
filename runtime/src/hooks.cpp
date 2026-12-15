@@ -968,6 +968,18 @@ void guest_hook(Cpu& c, uint32_t entry) {
             }
             break;
         }
+        case 0x00022df0: {
+            // The aim calibration screen at game start, each frame. A player's Start (bit 0 of their input byte,
+            // 0x3DF1C8 + p * 0x224) skips it for them; with Start and the trigger on one button (a mouse or gun
+            // set up so: a click starts the game) every shot at the target skipped it instead. Start pressed
+            // together with the trigger is no Start here; Start alone still skips.
+            const io::CabinetState st = io::state();
+            for (int p = 0; p < 2; ++p) {
+                const uint32_t in = 0x003DF1C8u + uint32_t(p) * 0x224u;
+                if (st.gun[p].trigger && (rd<uint8_t>(in) & 1)) wr<uint8_t>(in, uint8_t(rd<uint8_t>(in) & ~1u));
+            }
+            break;
+        }
         case 0x0007c140:  // set a gun's aim from a GUN ADJUSTMENT table: the calibration screen's result
             aim_calibrated(c);
             break;
