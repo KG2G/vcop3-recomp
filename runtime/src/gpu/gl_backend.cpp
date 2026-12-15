@@ -2355,7 +2355,7 @@ void smaa_before_overlay(const DrawState& d, ColorSurface*& cs) {
 bool samples_wide_target(const Texture& t);
 std::atomic<uint64_t> g_draw_n{0};  // (testing traces) draws so far
 uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
-// Widescreen sides of a menu background (the mission select): the 4:3 picture keeps its shape, and the side areas
+// Widescreen sides of a menu background (the mission select, the aim calibration screen): the 4:3 picture keeps its shape, and the side areas
 // continue its pattern seamlessly instead of staying black. Only what runs sideways carries on -- the scan lines, the
 // frame lines, the blue tone: each texture row's typical colour (per-channel median, which skips the thin vertical
 // traces) in a clean strip at the picture's edge (kStrip 4:3 pixels; the title's glow and the timer ring lie further
@@ -2364,6 +2364,7 @@ uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 // (any resolution scale), out to the edges of any widescreen shape. The picture itself is never stretched.
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
+    0x92ff96da2ab7463dull,  // the aim calibration screen at game start (512x512, stretched over the screen)
 };
 void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || d.tex[0].linear) return;
