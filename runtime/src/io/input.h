@@ -60,6 +60,9 @@ void update_triggers(bool off);
 // The longest gap between input updates (window loop) since the last call, for the log.
 double take_loop_gap_ms();
 bool crosshair(int p, float& x, float& y);
+// A saved aim calibration moves where player p's shots land by (dx, dy) screen pixels (hooks.cpp): the crosshair
+// shows that place.
+void set_calibration_offset(int p, float dx, float dy);
 
 // Devices for the launcher.
 struct Device {

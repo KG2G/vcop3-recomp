@@ -227,6 +227,18 @@ bool cal_offset(int p, int rx, int ry, int& dx, int& dy) {
 // centre-only one put back).
 void keep_aim_calibration() {
     ++g_cal_vb;
+    for (int p = 0; p < 2; ++p) {  // the crosshair where the shots land (screen pixels: aim x right, aim y up)
+        float dx = 0.0f, dy = 0.0f;
+        const AimCentre& sv = g_cal_saved[p];
+        const uint32_t t = kGunAdjust + uint32_t(p) * 24;
+        float sl[4];
+        if (!cal_off() && sv.on && cal_slopes(p, rd<int16_t>(t + 0x0C), rd<int16_t>(t + 0x0E), sl)) {
+            const int tx = rd<int16_t>(t + 0x0C), ty = rd<int16_t>(t + 0x0E);
+            dx = -float(double(sv.x - tx) * (sv.x < tx ? sl[0] : sl[1]));
+            dy = float(double(sv.y - ty) * (sv.y > ty ? sl[2] : sl[3]));
+        }
+        io::input::set_calibration_offset(p, dx, dy);
+    }
     if (cal_off()) return;
     cal_load();
     for (int p = 0; p < 2; ++p) {

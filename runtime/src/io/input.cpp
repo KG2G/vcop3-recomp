@@ -1741,6 +1741,11 @@ std::string gamepad_name(int slot) {
     return slot >= 1 && slot <= int(g_pads.size()) ? SDL_GetGamepadName(g_pads[size_t(slot - 1)]) : std::string();
 }
 
+std::atomic<float> g_cal_dx[2] = {0.0f, 0.0f}, g_cal_dy[2] = {0.0f, 0.0f};
+void set_calibration_offset(int p, float dx, float dy) {
+    g_cal_dx[p & 1] = dx;
+    g_cal_dy[p & 1] = dy;
+}
 bool crosshair(int p, float& x, float& y) {
     if (netplay::sync_active()) {
         // Netplay: this PC's player aims with this PC's Player 1 controls (drawn live, without the input delay);
@@ -1753,8 +1758,8 @@ bool crosshair(int p, float& x, float& y) {
     }
     std::lock_guard lk(g_aim_m);
     const Player& pl = g_p[p & 1];
-    x = pl.x;
-    y = pl.y;
+    x = pl.x + g_cal_dx[p & 1].load(std::memory_order_relaxed);
+    y = pl.y + g_cal_dy[p & 1].load(std::memory_order_relaxed);
     if (pl.aim == "none") return false;
     if (pad_aim(pl)) return player_pad(pl) != nullptr || takes_system_mouse(p & 1);
     return true;  // mouse, raw mouse / lightgun / Wiimote
