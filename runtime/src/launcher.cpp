@@ -1481,6 +1481,14 @@ bool run() {
             ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "VIRTUA COP 3");
             ImGui::SetWindowFontScale(1.0f);
         }
+        {  // the version, in the top right corner
+            const std::string v = "Version " + updater::current_version();
+            const ImVec2 sz = ImGui::CalcTextSize(v.c_str());
+            const ImGuiStyle& st = ImGui::GetStyle();
+            ImGui::GetWindowDrawList()->AddText(
+                ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - st.WindowPadding.x - sz.x, ImGui::GetWindowPos().y + st.WindowPadding.y),
+                ImGui::GetColorU32(ImGuiCol_TextDisabled), v.c_str());
+        }
         ImGui::Spacing();
 
         const float label_w = ImGui::GetContentRegionAvail().x * 0.34f;
