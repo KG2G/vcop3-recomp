@@ -32,7 +32,7 @@
 
 namespace vc3 {
 
-namespace gpu { extern std::atomic<bool> g_fast_stop; }
+namespace gpu { extern std::atomic<bool> g_fast_stop; extern std::atomic<int> g_scene_fast; }
 
 // Free play (VC3_FREEPLAY=1). The game's credit library keeps its coin settings in a
 // 32-byte block at 0x55FB18; byte 7 = 1 is free play (checked when starting and continuing;
@@ -712,12 +712,58 @@ bool is_voice_line(uint32_t cmd) {
     return (cmd >> 28) == 0x9 && (cmd & 0xFF) == 0x0F && (cmd & 0x7F00) != 0;
 }
 
+// Mission 2's (simple) Gale escape: after his "ここまでだ" (0x9f347a0f) the scene moves on to the next
+// area's red corridor. The arcade loads that area meanwhile and then catches up on the game frames it
+// fell behind: as the corridor's HUD comes up (sound 0x9f447f00) its camera races to the spot where
+// Janet's radio call starts (beep 0x9f6b7f00) in ~0.15 s, where ours takes the game's 91 frames (1.5 s)
+// -- her line came 1.3 s late (measured: every sound of the scene found in an arcade recording; the
+// camera position checked by the door's size). Here the game's frame clock runs 4x for that stretch (a fast PC
+// gets ~2x through it, 0.75-0.85 s: Janet ~0.4 s behind the arcade instead of 1.3 s)
+// (as the fast-forward cheat does). Setting arcade_timing (VC3_ARCADE_TIMING, default on); not in deterministic mode (netplay).
+std::atomic<int> g_gale_line_frame{-1}, g_catch_up_from{-1};
+// Then Janet's call (0x9f107a0f, right after the beep) and the reply ("了解", chained on her line's end, in
+// real time) play while the camera flies down the corridor; the arcade draws that part at ~36 fps (door
+// reached 5.2 s after her line starts, ours 186 frames), so her talk ends in the red room. Paced here
+// (intro_at_arcade_pace) for the 190 frames from her line on.
+std::atomic<int> g_beep_frame{-1}, g_janet_call_from{-1};
+constexpr int kJanetCallFrames = 190;
+constexpr double kJanetCallFps = 36.0;
+void gale_escape_catch_up(uint32_t cmd) {
+    if (!cheat_setting("VC3_ARCADE_TIMING") || det::g_on || g_line_stage.load(std::memory_order_relaxed) != 1) return;
+    const int frame = rd<int32_t>(kStageFrame);
+    if (cmd == 0x9f347a0fu) g_gale_line_frame = frame;
+    else if (cmd == 0x9f447f00u && g_gale_line_frame >= 0 && frame - g_gale_line_frame > 0 &&
+             frame - g_gale_line_frame < 600 && g_catch_up_from < 0) {
+        g_catch_up_from = frame;
+        constexpr int factor = 4;  // (16 measured no faster: the game itself runs ~125 frames a second there)
+        gpu::g_scene_fast.store(factor, std::memory_order_relaxed);
+        std::fprintf(stderr, "[game] %.1f s: frame %d, catching up as the arcade (x%d)\n", log::uptime(), frame, factor);
+    } else if (cmd == 0x9f107a0fu && g_beep_frame >= 0 && frame - g_beep_frame >= 0 && frame - g_beep_frame < 60) {
+        g_janet_call_from = frame;
+        g_beep_frame = -1;
+    } else if (cmd == 0x9f6b7f00u && g_catch_up_from >= 0) {
+        g_beep_frame = frame;
+        gpu::g_scene_fast.store(0, std::memory_order_relaxed);
+        std::fprintf(stderr, "[game] %.1f s: frame %d, caught up\n", log::uptime(), frame);
+        g_gale_line_frame = -1, g_catch_up_from = -1;
+    }
+}
+void catch_up_watchdog() {  // (per game frame) never longer than the stretch itself, and off with the setting
+    const int from = g_catch_up_from.load();
+    if (from >= 0 && (rd<int32_t>(kStageFrame) - from > 150 || !cheat_setting("VC3_ARCADE_TIMING"))) {
+        gpu::g_scene_fast.store(0, std::memory_order_relaxed);
+        std::fprintf(stderr, "[game] %.1f s: catching up ended (no beep)\n", log::uptime());
+        g_gale_line_frame = -1, g_catch_up_from = -1;
+    }
+}
+
 void voice_lines_at_arcade_pace(Cpu& c) {
     static const bool off = std::getenv("VC3_VOICE_PACE") && !std::strcmp(std::getenv("VC3_VOICE_PACE"), "0");  // (testing)
     if (det::g_on || off) return;
     static const bool trace = std::getenv("VC3_TRACE_SOUND") != nullptr;
     const uint32_t cmd = rd<uint32_t>(c.esp + 4);
     const auto now = SteadyClock::now();
+    gale_escape_catch_up(cmd);
     if (is_voice_line(cmd)) {
         if (cmd == g_reposted.cmd) {  // a held line, now due
             g_reposted.cmd = 0;
@@ -769,28 +815,37 @@ void voice_lines_at_arcade_pace(Cpu& c) {
 // the arcade's point, into the mission title). Here the game's frame interval ([0x1F03F4]+0x6C, which
 // fn_00084020 sets: vblanks per frame) is 2 for enough frames to give the arcade's frame rate per part of
 // the scene, keyed by frames since the stage was set (the intro starts at the same frame either way: voice
-// line 02 at +121). Not in deterministic mode (netplay). VC3_INTRO_PACE=0 (testing): off.
+// line 02 at +121). Setting arcade_timing (VC3_ARCADE_TIMING, default on); not in deterministic mode (netplay).
 struct IntroPace { int from; double fps; };
 constexpr IntroPace kIntroPace[] = {
     {20, 30.5}, {125, 45.0}, {165, 48.0}, {212, 51.0}, {263, 54.0}, {317, 45.0}, {455, 57.0},
     {512, 60.0}, {572, 58.0}, {630, 55.0}, {740, 52.0}, {790, 60.0},
 };
 void intro_at_arcade_pace() {
-    static const bool off = std::getenv("VC3_INTRO_PACE") && std::getenv("VC3_INTRO_PACE")[0] == '0';
     static int last = -1;
     static double owed = 0;  // vblanks behind the arcade's pace
     static bool set = false;
-    if (off || det::g_on) return;
+    const uint32_t vid = rd<uint32_t>(0x001F03F4);
+    if (vid < 0x10000 || vid >= mem::kRamSize - 0x100) return;
+    if (!cheat_setting("VC3_ARCADE_TIMING") || det::g_on) {  // (turned off in the pause menu meanwhile: back to 1)
+        if (set) wr<uint32_t>(vid + 0x6C, 1u), set = false;
+        g_janet_call_from = -1;
+        return;
+    }
     const int frame = rd<int32_t>(kStageFrame);
     if (frame == last) return;  // (once a frame: the hook runs per player)
     last = frame;
-    const uint32_t vid = rd<uint32_t>(0x001F03F4);
-    if (vid < 0x10000 || vid >= mem::kRamSize - 0x100) return;
     const int rel = frame - g_stage_start_frame;
     double fps = 60.0;
     if (g_line_stage.load(std::memory_order_relaxed) == 0 && g_stage_start_frame >= 0 && rel >= 0)
         for (const auto& p : kIntroPace)
             if (rel >= p.from) fps = p.fps;
+    if (const int from = g_janet_call_from.load(); from >= 0) {  // mission 2's red corridor (above)
+        if (g_line_stage.load(std::memory_order_relaxed) == 1 && frame >= from && frame - from < kJanetCallFrames)
+            fps = kJanetCallFps;
+        else
+            g_janet_call_from = -1;
+    }
     if (fps >= 60.0) {
         if (set) wr<uint32_t>(vid + 0x6C, 1u), set = false;
         owed = 0;
@@ -842,6 +897,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
             intro_at_arcade_pace();
+            catch_up_watchdog();
             weapon_cheat(c);
             free_spent_bullets();  // (before its shot this frame)
             break;

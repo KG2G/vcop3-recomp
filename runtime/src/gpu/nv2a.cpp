@@ -52,6 +52,7 @@ namespace vc3::gpu {
 // VC3_FAST_UNTIL (testing): set when fast-forward should end early (VC3_FAST_STOP_FRAME, hooks.cpp).
 std::atomic<bool> g_fast_stop{false};
 std::atomic<bool> g_fast_hold{false};  // the fast-forward key is held (set_fast_forward)
+std::atomic<int> g_scene_fast{0};      // a scene the arcade catches up on: frame clock this many times faster (hooks.cpp)
 
 namespace {
 
@@ -1315,7 +1316,8 @@ void vblank_thread() {
                           (!fast_stop_vb || g_display_seq.load(std::memory_order_relaxed) < fast_stop_vb);
         // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
         static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
-        const bool hold = hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed);
+        const int scene = g_scene_fast.load(std::memory_order_relaxed);
+        const bool hold = (hold_factor > 1 && g_fast_hold.load(std::memory_order_relaxed)) || scene > 1;
         {  // (for the log) the speed a fast-forward reached, when it ends
             static bool was = false;
             static u64 f0 = 0;
@@ -1363,7 +1365,7 @@ void vblank_thread() {
         } else {
             period += (kPeriod - period) * 0.01;  // relax back to the nominal rate
         }
-        next += std::chrono::nanoseconds(s64(hold ? period / std::min(hold_factor, 16.0) : fast ? period / fast_factor : period * slow));
+        next += std::chrono::nanoseconds(s64(hold ? period / std::min(scene > 1 ? double(scene) : hold_factor, 16.0) : fast ? period / fast_factor : period * slow));
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
         platform::sleep_until(next);
@@ -2967,7 +2969,8 @@ bool present() {
         return !(e && !std::strcmp(e, "0"));
 #endif
     }();
-    if (due_on && g_vulkan && g_refresh > 65.0 && fresh && !g_vs_locked.load(std::memory_order_relaxed) && !pause::active() && !g_fast_hold.load(std::memory_order_relaxed)) {
+    if (due_on && g_vulkan && g_refresh > 65.0 && fresh && !g_vs_locked.load(std::memory_order_relaxed) && !pause::active() && !g_fast_hold.load(std::memory_order_relaxed) &&
+        g_scene_fast.load(std::memory_order_relaxed) <= 1) {
         const s64 t = g_tick_ns.load(std::memory_order_relaxed);
         const double since = double(to_ns(Clock::now()) - t) / 1e6;
         if (t && since >= 0 && since < 16.0) due_tick_ns = t;

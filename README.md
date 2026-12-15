@@ -54,7 +54,8 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 
 - **Graphics**: renderer (OpenGL / Vulkan), 3D resolution (Match display or 1x-8x), aspect
   ratio (4:3, 16:9, 16:10, 21:9) with aiming / shooting across the whole picture and the HUD at the
-  screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, shader
+  screen edges (or kept in the 4:3 middle), anisotropic filtering, SMAA, the haze / blur effect, arcade scene timing (scenes the arcade
+  draws below 60 fps keep its pace, so the radio talk fits the picture; on by default), shader
   cache (on, or off to keep nothing on disk at the cost of stutter).
 - **Display**: display mode (fullscreen / windowed), window size, crosshair (both players, one of them or off; style: standard,
   the game's own cursor or a custom image per player; size, colours), Sinden lightgun border, vsync.
@@ -101,7 +102,7 @@ Default controls (player 1): mouse aims, left button fires, right button reloads
 or `E` changes weapon, Space is the pedal (E.S. slow motion), `1` starts, `5` inserts a coin
 (player 2: `2` and `6`); F2 / F3 test / service; F11 or Alt+Enter toggles fullscreen.
 **Esc** (or the gamepad's guide button) opens the pause menu: the game stands still; Resume, Options
-in pages like the launcher's tabs (Graphics: HUD in widescreen, haze effect; Display: display mode, VSync, crosshair,
+in pages like the launcher's tabs (Graphics: HUD in widescreen, haze effect, arcade scene timing; Display: display mode, VSync, crosshair,
 its style, size and colours; Sound: volumes; Controls: off-screen reload, and per player gamepad stick and gyro aim,
 mouse sensitivity, rumble, adaptive triggers), and launcher at start -- changed live and saved),
 Exit to launcher and Exit to desktop. The key / button can be changed in Controls -> Cabinet -> Pause menu.
