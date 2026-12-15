@@ -27,6 +27,7 @@
 #include "io/jvs.h"
 #include "audio/apu.h"
 #include "det.h"
+#include "game_state.h"
 
 #include "gpu/gl_backend.h"
 
@@ -566,6 +567,7 @@ void per_vblank() {
     }();
     (void)watchdog;
     g_vblanks.fetch_add(1, std::memory_order_relaxed);
+    game::progress_tick(g_vblanks.load(std::memory_order_relaxed));
     // VC3_TRACE_GAMESTEP=1 (testing): how far the game's stage frame counter moved per vblank, every 5 s (a camera
     // panning unevenly while every picture arrives on time: updates per vblank other than 1).
     if (static const bool gs = std::getenv("VC3_TRACE_GAMESTEP") != nullptr; gs) {

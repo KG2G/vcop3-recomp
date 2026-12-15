@@ -2896,6 +2896,24 @@ bool present() {
             }
         }
     }
+    // An input script's "shot NAME" (picture checks, tools/checks.py): the next new picture (render resolution) to
+    // $VC3_CHECK_DIR/NAME.ppm (default work/checks).
+    if (std::string check; fresh && io::script_shot(check)) {
+        static const std::string dir = std::getenv("VC3_CHECK_DIR") ? std::getenv("VC3_CHECK_DIR") : "work/checks";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::vector<u8> src;
+        read_picture(src);
+        const std::string name = dir + "/" + check + ".ppm";
+        if (std::FILE* f = std::fopen(name.c_str(), "wb")) {
+            std::fprintf(f, "P6\n%d %d\n255\n", g_src_w, g_src_h);
+            std::vector<u8> rgb(size_t(g_src_w) * size_t(g_src_h) * 3);
+            for (size_t i = 0; i < size_t(g_src_w) * size_t(g_src_h); ++i) std::memcpy(&rgb[i * 3], &src[i * 4], 3);
+            std::fwrite(rgb.data(), 1, rgb.size(), f);
+            std::fclose(f);
+            std::fprintf(stderr, "[script] picture %s (%dx%d, vblank %ld)\n", name.c_str(), g_src_w, g_src_h, long(seq));
+        }
+    }
     // A capture (F9): the window as shown, on GL here (Vulkan: in its presenter).
     if (!g_capture_shot.empty() && !g_vulkan) {
         int w = 0, h = 0;

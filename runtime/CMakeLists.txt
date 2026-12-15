@@ -29,6 +29,7 @@ add_library(vc3_runtime STATIC
   src/netplay.cpp
   src/profiler.cpp
   src/hooks.cpp
+  src/game_state.cpp
   src/mmio.cpp
   src/kernel/kernel.cpp
   src/kernel/objects.cpp

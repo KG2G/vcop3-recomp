@@ -1,0 +1,23 @@
+# Picture check: mission select, the first section, the second section (event-based input script).
+# Run:   VC3_DETERMINISTIC=1 VC3_DEV_STAGE=0 VC3_FREEPLAY=1 VC3_CHEAT_LIVES=1 VC3_CALIBRATION=0 \
+#        VC3_INPUT_SCRIPT=tools/checks/mission.txt build/runtime/vc3 --no-settings
+# then   tools/checks.py compare   (tools/checks.py accept: take these pictures as the references)
+wait stage=9 timeout 1200
++10 start1
+wait state=GameStageSelect timeout 600
++90 shot select
++5 aim1 0.5 0.45
++5 trigger1
+wait state=GameLoop timeout 1800
++120 shot loop120
+trigger1 down
+repeat
++3 aim1 0.2 0.3
++3 aim1 0.5 0.3
++3 aim1 0.8 0.3
++3 aim1 0.2 0.6
++3 aim1 0.5 0.6
++3 aim1 0.8 0.6
+until section>=1 timeout 3600
++30 shot section1
+quit

@@ -3,8 +3,10 @@
 #include "jvs.h"
 #include "input.h"
 #include "netplay.h"
+#include "game_state.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -277,82 +279,313 @@ void begin_poll() {
 
 namespace {
 struct ScriptEvent {
-    uint64_t at;
+    uint64_t at = 0;
     std::string action;
     float a = 0, b = 0;
     int press = -1;  // -1 tap, 1 down, 0 up
 };
-std::vector<ScriptEvent> load_script() {
-    std::vector<ScriptEvent> ev;
+// Event-based scripts (any line with "+N", "wait", "repeat", "until", "log", "shot" or "quit"): steps run in
+// order, each after the one before it.
+struct Step {
+    enum Kind { kAct, kWait, kRepeat, kUntil, kLog, kShot, kQuit } kind = kAct;
+    bool absolute = false;  // kAct: at vblank ev.at (not before); else delay vblanks after the step before
+    uint64_t delay = 0;
+    ScriptEvent ev;
+    std::vector<std::string> conds;  // kWait / kUntil: all true
+    uint64_t timeout = 0;            // kWait / kUntil (vblanks, 0 none): the script fails, the game quits
+    std::string text;                // kLog / kShot
+    size_t match = 0;                // kUntil: its repeat
+    int line = 0;
+};
+std::vector<ScriptEvent> g_events;  // frame-numbered scripts (every line "<vblank> <action>")
+std::vector<Step> g_steps;
+std::atomic<bool> g_script_quit{false};
+std::atomic<unsigned> g_shot_requests{0};
+std::string g_shot_name;
+std::mutex g_shot_m;
+
+bool parse_action(std::istringstream& ss, ScriptEvent& e) {
+    std::string arg;
+    if (!(ss >> e.action)) return false;
+    if (e.action.rfind("aim", 0) == 0) ss >> e.a >> e.b;
+    else if (ss >> arg) e.press = arg == "down" ? 1 : 0;
+    return true;
+}
+
+void load_script() {
     const char* path = std::getenv("VC3_INPUT_SCRIPT");
-    if (!path) return ev;
+    if (!path) return;
     std::ifstream f(path);
-    std::string line;
-    while (std::getline(f, line)) {
-        if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> lines;
+    bool steps = false;
+    for (std::string line; std::getline(f, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(line);
         std::istringstream ss(line);
-        ScriptEvent e;
-        std::string arg;
-        ss >> e.at >> e.action;
-        if (e.action.rfind("aim", 0) == 0) ss >> e.a >> e.b;
-        else if (ss >> arg) e.press = arg == "down" ? 1 : 0;
-        if (e.press == -1 && e.action.rfind("aim", 0) != 0) {  // tap: expand into down + up
-            ScriptEvent up = e;
-            e.press = 1;
-            up.press = 0;
-            up.at += 4;
-            ev.push_back(e);
-            ev.push_back(up);
+        std::string w;
+        ss >> w;
+        if (!w.empty() && (w[0] == '+' || w == "wait" || w == "repeat" || w == "until" || w == "log" || w == "shot" ||
+                           w == "quit"))
+            steps = true;
+    }
+    std::vector<size_t> open;  // repeats waiting for their until
+    for (size_t n = 0; n < lines.size(); ++n) {
+        const std::string& line = lines[n];
+        std::istringstream ss(line);
+        std::string w;
+        if (!(ss >> w) || w[0] == '#') continue;
+        if (!steps) {  // frame-numbered: as always
+            ScriptEvent e;
+            std::istringstream ls(line);
+            ls >> e.at;
+            if (!parse_action(ls, e)) continue;
+            if (e.press == -1 && e.action.rfind("aim", 0) != 0) {  // tap: expand into down + up
+                ScriptEvent up = e;
+                e.press = 1;
+                up.press = 0;
+                up.at += 4;
+                g_events.push_back(e);
+                g_events.push_back(up);
+                continue;
+            }
+            g_events.push_back(e);
             continue;
         }
-        ev.push_back(e);
+        Step st;
+        st.line = int(n + 1);
+        if (w[0] == '+' || std::isdigit(static_cast<unsigned char>(w[0]))) {  // a time ahead of a command
+            std::string k;
+            const std::streampos rest = ss.tellg();
+            if ((ss >> k) && (k == "wait" || k == "until" || k == "repeat" || k == "log" || k == "shot" || k == "quit")) {
+                Step pause;  // (a step doing nothing at that time)
+                pause.line = st.line;
+                if (w[0] == '+') pause.delay = std::strtoull(w.c_str() + 1, nullptr, 10);
+                else pause.absolute = true, pause.ev.at = std::strtoull(w.c_str(), nullptr, 10);
+                pause.ev.action = "nop";
+                pause.ev.press = 0;
+                g_steps.push_back(pause);
+                w = k;
+            } else {
+                ss.clear();
+                ss.seekg(rest);
+            }
+        }
+        if (w == "wait" || w == "until") {
+            st.kind = w == "wait" ? Step::kWait : Step::kUntil;
+            for (std::string c; ss >> c;) {
+                if (c == "timeout") ss >> st.timeout;
+                else st.conds.push_back(c);
+            }
+            if (st.kind == Step::kUntil) {
+                if (open.empty()) {
+                    std::fprintf(stderr, "[script] line %d: until without repeat (ignored)\n", st.line);
+                    continue;
+                }
+                st.match = open.back();
+                open.pop_back();
+            }
+        } else if (w == "repeat") {
+            st.kind = Step::kRepeat;
+            open.push_back(g_steps.size());
+        } else if (w == "log" || w == "shot") {
+            st.kind = w == "log" ? Step::kLog : Step::kShot;
+            std::getline(ss >> std::ws, st.text);
+        } else if (w == "quit") {
+            st.kind = Step::kQuit;
+        } else {  // an action: "+N action", "N action" (at vblank N) or "action" (at once)
+            std::istringstream ls(line);
+            if (w[0] == '+') {
+                st.delay = std::strtoull(w.c_str() + 1, nullptr, 10);
+                ls >> w;
+            } else if (std::isdigit(static_cast<unsigned char>(w[0]))) {
+                st.absolute = true;
+                st.ev.at = std::strtoull(w.c_str(), nullptr, 10);
+                ls >> w;
+            } else {
+                ls.str(line);
+            }
+            if (!parse_action(ls, st.ev)) continue;
+        }
+        g_steps.push_back(st);
     }
-    std::fprintf(stderr, "[input] loaded %zu scripted events\n", ev.size());
-    return ev;
+    for (size_t r : open) std::fprintf(stderr, "[script] line %d: repeat without until (runs once)\n", g_steps[r].line);
+    if (steps) std::fprintf(stderr, "[input] loaded %zu script steps (event-based)\n", g_steps.size());
+    else std::fprintf(stderr, "[input] loaded %zu scripted events\n", g_events.size());
 }
 }  // namespace
 
 void note_test(bool down);  // (below: remembers when TEST went down)
 
-void script_tick(uint64_t vblank) {
-    static std::vector<ScriptEvent> events = load_script();
-    if (events.empty()) return;
-    std::lock_guard lk(g_m);
-    // "offscreen" like a real gun (and the live reload): the screen sensor 3 vblanks ahead of
-    // the trigger when pressing, the trigger let go 3 vblanks before the sensor comes back.
-    static uint64_t trig_at[2] = {0, 0}, back_at[2] = {0, 0};
-    for (int p = 0; p < 2; ++p) {
-        if (trig_at[p] == vblank) g_state.gun[p].trigger = true;
-        if (back_at[p] == vblank) g_state.gun[p].offscreen = false;
-    }
-    for (const auto& e : events) {
-        if (e.at != vblank) continue;
-        const bool down = e.press == 1;
-        const std::string& a = e.action;
-        const int p = a.back() == '2' ? 1 : 0;
-        auto& g = g_state.gun[p];
-        if (a.rfind("aim", 0) == 0) set_aim(g, e.a, e.b);
-        else if (a.rfind("coin", 0) == 0) g_state.coin[p] = down;
-        else if (a.rfind("start", 0) == 0) g.start = down;
-        else if (a.rfind("trigger", 0) == 0) g.trigger = down;
-        else if (a.rfind("away", 0) == 0) g.offscreen = down;  // aimed off screen, trigger untouched
-        else if (a.rfind("offscreen", 0) == 0) {
-            if (down) {
-                g.offscreen = true;
-                trig_at[p] = vblank + 3;
-            } else {
-                g.trigger = false;
-                trig_at[p] = 0;
-                back_at[p] = vblank + 3;
-            }
+namespace {
+// "offscreen" like a real gun (and the live reload): the screen sensor 3 vblanks ahead of
+// the trigger when pressing, the trigger let go 3 vblanks before the sensor comes back.
+uint64_t g_trig_at[2] = {0, 0}, g_back_at[2] = {0, 0};
+std::vector<ScriptEvent> g_pending;  // taps' releases (event-based scripts)
+
+void apply(const ScriptEvent& e, uint64_t vblank, bool log) {
+    const bool down = e.press == 1;
+    const std::string& a = e.action;
+    const int p = a.back() == '2' ? 1 : 0;
+    auto& g = g_state.gun[p];
+    if (a.rfind("aim", 0) == 0) set_aim(g, e.a, e.b);
+    else if (a.rfind("coin", 0) == 0) g_state.coin[p] = down;
+    else if (a.rfind("start", 0) == 0) g.start = down;
+    else if (a.rfind("trigger", 0) == 0) g.trigger = down;
+    else if (a.rfind("away", 0) == 0) g.offscreen = down;  // aimed off screen, trigger untouched
+    else if (a.rfind("offscreen", 0) == 0) {
+        if (down) {
+            g.offscreen = true;
+            g_trig_at[p] = vblank + 3;
+        } else {
+            g.trigger = false;
+            g_trig_at[p] = 0;
+            g_back_at[p] = vblank + 3;
         }
-        else if (a.rfind("pedal", 0) == 0) g.pedal = down;
-        else if (a.rfind("change", 0) == 0) g.change = down;
-        else if (a == "test") note_test(down), g_state.test = down;
-        else if (a == "service") g_state.service = down;
+    }
+    else if (a.rfind("pedal", 0) == 0) g.pedal = down;
+    else if (a.rfind("change", 0) == 0) g.change = down;
+    else if (a == "test") note_test(down), g_state.test = down;
+    else if (a == "service") g_state.service = down;
+    if (log)
         std::fprintf(stderr, "[input] vblank %llu: %s %s\n", (unsigned long long)vblank, a.c_str(),
                      a.rfind("aim", 0) == 0 ? "" : (down ? "down" : "up"));
+}
+
+// All of a wait's conditions ("vblank>=N" here, the rest from the game's memory).
+bool conds_true(const Step& st, uint64_t vblank, std::string& err) {
+    for (const std::string& c : st.conds) {
+        if (c.rfind("vblank", 0) == 0) {
+            const bool ge = c.compare(6, 2, ">=") == 0;
+            const uint64_t n = std::strtoull(c.c_str() + (ge ? 8 : 7), nullptr, 10);
+            if (!(ge ? vblank >= n : vblank == n)) return false;
+            continue;
+        }
+        if (!game::condition(c, &err)) return false;
+        if (!err.empty()) return false;
     }
+    return true;
+}
+
+std::string joined(const std::vector<std::string>& v) {
+    std::string s;
+    for (const auto& c : v) s += (s.empty() ? "" : " ") + c;
+    return s;
+}
+
+void run_steps(uint64_t vblank) {
+    static size_t at = 0;
+    static uint64_t anchor = 0, wait_from = 0;
+    static bool waiting = false;
+    static std::map<size_t, uint64_t> repeat_from;
+    for (auto it = g_pending.begin(); it != g_pending.end();) {
+        if (it->at <= vblank) {
+            apply(*it, vblank, true);
+            it = g_pending.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    auto fail = [&](const Step& st, const std::string& why) {
+        std::fprintf(stderr, "[script] FAILED line %d at vblank %llu: %s\n", st.line, (unsigned long long)vblank, why.c_str());
+        at = g_steps.size();
+        g_script_quit = true;
+    };
+    for (int budget = 0; at < g_steps.size() && budget < 10000; ++budget) {
+        const Step& st = g_steps[at];
+        switch (st.kind) {
+            case Step::kAct: {
+                const uint64_t due = st.absolute ? st.ev.at : anchor + st.delay;
+                if (vblank < due) return;
+                ScriptEvent e = st.ev;
+                if (e.press == -1 && e.action.rfind("aim", 0) != 0) {  // tap
+                    e.press = 1;
+                    ScriptEvent up = e;
+                    up.press = 0;
+                    up.at = vblank + 4;
+                    g_pending.push_back(up);
+                }
+                if (e.action != "nop") apply(e, vblank, e.action.rfind("aim", 0) != 0);
+                anchor = vblank;
+                ++at;
+                break;
+            }
+            case Step::kWait:
+            case Step::kUntil: {
+                if (!waiting) waiting = true, wait_from = vblank;
+                std::string err;
+                const bool ok = conds_true(st, vblank, err);
+                if (!err.empty()) return fail(st, err);
+                const uint64_t from = st.kind == Step::kUntil ? repeat_from[st.match] : wait_from;
+                if (ok) {
+                    std::fprintf(stderr, "[script] vblank %llu: %s %s: done after %llu vblanks\n", (unsigned long long)vblank,
+                                 st.kind == Step::kWait ? "wait" : "until", joined(st.conds).c_str(),
+                                 (unsigned long long)(vblank - from));
+                    waiting = false;
+                    anchor = vblank;
+                    ++at;
+                    break;
+                }
+                if (st.timeout && vblank - from >= st.timeout) {
+                    waiting = false;
+                    return fail(st, (st.kind == Step::kWait ? "wait " : "until ") + joined(st.conds) + " timed out after " +
+                                        std::to_string(st.timeout) + " vblanks");
+                }
+                if (st.kind == Step::kWait) return;
+                waiting = false;  // until: the loop again
+                at = st.match + 1;
+                if (at == g_steps.size() || &g_steps[at] == &st) return;  // (an empty loop: check again next vblank)
+                break;
+            }
+            case Step::kRepeat:
+                repeat_from[at] = vblank;
+                ++at;
+                break;
+            case Step::kLog:
+                std::fprintf(stderr, "[script] vblank %llu: %s\n", (unsigned long long)vblank, st.text.c_str());
+                ++at;
+                break;
+            case Step::kShot: {
+                {
+                    std::lock_guard lk(g_shot_m);
+                    g_shot_name = st.text;
+                }
+                g_shot_requests.fetch_add(1);
+                std::fprintf(stderr, "[script] vblank %llu: shot %s\n", (unsigned long long)vblank, st.text.c_str());
+                ++at;
+                break;
+            }
+            case Step::kQuit:
+                std::fprintf(stderr, "[script] vblank %llu: quit\n", (unsigned long long)vblank);
+                g_script_quit = true;
+                at = g_steps.size();
+                return;
+        }
+    }
+}
+}  // namespace
+
+void script_tick(uint64_t vblank) {
+    static const bool loaded = (load_script(), true);
+    (void)loaded;
+    if (g_events.empty() && g_steps.empty()) return;
+    std::lock_guard lk(g_m);
+    for (int p = 0; p < 2; ++p) {
+        if (g_trig_at[p] == vblank) g_state.gun[p].trigger = true;
+        if (g_back_at[p] == vblank) g_state.gun[p].offscreen = false;
+    }
+    if (!g_steps.empty()) return run_steps(vblank);
+    for (const auto& e : g_events)
+        if (e.at == vblank) apply(e, vblank, true);
+}
+
+bool script_quit() { return g_script_quit.load(); }
+bool script_shot(std::string& name) {
+    static unsigned taken = 0;
+    if (g_shot_requests.load() == taken) return false;
+    taken = g_shot_requests.load();
+    std::lock_guard lk(g_shot_m);
+    name = g_shot_name;
+    return true;
 }
 
 void set_player(int p, float x, float y, bool offscreen) {

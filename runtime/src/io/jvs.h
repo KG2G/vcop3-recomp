@@ -53,8 +53,16 @@ bool change_taken(int p);
 // Scripted input for testing (VC3_INPUT_SCRIPT=file). Lines: "<vblank> <action> [args]"
 //   coin1|coin2|start1|start2|test|service|pedal1|change1|trigger1|trigger2|offscreen1 [down|up]  (no arg = 4-frame press)
 //   aim1|aim2 <x 0..1> <y 0..1>
+// Event-based scripts (any line using +N / wait / repeat / until / log / shot / quit): steps run in order.
+//   +N <action> [args]   N vblanks after the step before (a line without a number: at once)
+//   wait COND... [timeout N]   until all conditions hold (the game's values, game_state.h: e.g. state=GameLoop,
+//                        stage=1, section>=3, p1=8; also vblank>=N); timeout: the script fails and the game quits
+//   repeat ... until COND... [timeout N]   the steps between again until the conditions hold
+//   log TEXT / shot NAME (a picture for the picture checks) / quit
 // Called once per vblank from the video timing thread.
 void script_tick(uint64_t vblank);
+bool script_quit();                 // the script asked to quit (quit, or a failed wait)
+bool script_shot(std::string& name);  // a picture asked for since the last call
 void det_latch(uint64_t vblank);  // deterministic mode: the controls the game sees from this vblank on
 CabinetState state();  // thread-safe snapshot (buttons: what the game is being shown)
 // The game polls the controls (one I/O board message).
