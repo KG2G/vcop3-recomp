@@ -17,6 +17,7 @@
 #include <mutex>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -325,6 +326,26 @@ void controls_page(float label_w) {
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o.help);
         ImGui::PopID();
+        if (!std::strcmp(o.key, "calibration")) {
+            // The calibration a game-start calibration screen saved (hooks.cpp keep_aim_calibration).
+            static const std::string cal = [] {
+                const char* e = std::getenv("VC3_HDD_DIR");
+                return std::string(e && *e ? e : "work/hdd") + "/aim_calibration.txt";
+            }();
+            std::error_code ec;
+            const bool saved = std::filesystem::exists(cal, ec);
+            ImGui::Dummy(ImVec2(label_w - ImGui::GetStyle().ItemSpacing.x, 0));
+            ImGui::SameLine(label_w);
+            ImGui::BeginDisabled(!saved);
+            if (ImGui::Button("Reset aim calibration")) std::filesystem::remove(cal, ec);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
+                tooltip("%s", saved ? "Forgets the calibration saved from the calibration screen: aiming goes back to normal "
+                                      "(the test menu's GUN ADJUSTMENT)."
+                                    : "No calibration saved: aiming is normal (the test menu's GUN ADJUSTMENT).");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", saved ? "saved calibration in use" : "normal aim");
+        }
     }
     static std::vector<io::input::Device> devices;
     static bool raw_ok = true;

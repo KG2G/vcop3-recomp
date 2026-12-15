@@ -279,6 +279,7 @@ const std::vector<Option> kOptions = {
      {{"0", "Off"}, {"1", "On"}}, "1"},
     {"calibration", "VC3_CALIBRATION", "Controls", "Aim calibration at game start",
      "Shows the game's aim calibration screen when a game starts: shoot the middle of the target (Start skips it). "
+     "The result is saved and kept for later games; Reset aim calibration goes back to normal aim. "
      "Generally not needed: aiming devices are calibrated by their own software and drivers."
      "\nTest menu: CALIBRATION. Not in netplay.",
      {{"0", "No"}, {"1", "Yes"}}, "0"},

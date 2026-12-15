@@ -130,6 +130,85 @@ int cheat_setting(const char* env) {
     return e ? std::atoi(e) : 0;
 }
 
+// ---- Aim calibration kept (setting calibration, VC3_CALIBRATION). The calibration screen at game start
+// (test menu CALIBRATION) moves a player's aim centre in the weapon block (+0xB8 x, +0xBA y, s16) to where
+// they shot and redoes the slopes from the GUN ADJUSTMENT points; the game forgets it whenever it sets
+// the block up again from GUN ADJUSTMENT (fn_0007bea0: centre = the table's, 24 bytes per player at
+// 0x3A4FA8). The centre a calibration gave is saved in the data folder (aim_calibration.txt) and put
+// back each time the block is set up again; the launcher's reset button deletes the file (back to
+// GUN ADJUSTMENT). Not in netplay's deterministic mode, nor in test mode.
+constexpr uint32_t kGunAdjust = 0x003A4FA8;
+struct AimCentre { int16_t x = 0, y = 0; bool on = false; };
+AimCentre g_cal_saved[2], g_cal_last[2];
+bool g_cal_loaded = false;
+std::string cal_file() {
+    const char* e = std::getenv("VC3_HDD_DIR");
+    return std::string(e && *e ? e : "work/hdd") + "/aim_calibration.txt";
+}
+// The slopes fn_0007bea0 gives for player p's GUN ADJUSTMENT points around centre (cx, cy).
+bool cal_slopes(int p, int cx, int cy, float out[4]) {
+    const uint32_t t = kGunAdjust + uint32_t(p) * 24;
+    auto g = [&](uint32_t o) { return int(rd<int16_t>(t + o)); };
+    const int m = g(0x02), d0 = g(0x08) - cx, d1 = g(0x10) - cx, d2 = g(0x06) - cy, d3 = g(0x16) - cy;
+    if (!d0 || !d1 || !d2 || !d3) return false;
+    out[0] = float(-double(320 - m) / d0);
+    out[1] = float(double(320 - m) / d1);
+    out[2] = float(double(240 - m) / d2);
+    out[3] = float(-double(240 - m) / d3);
+    return true;
+}
+float cal_rdf(uint32_t a) { const uint32_t u = rd<uint32_t>(a); float f; std::memcpy(&f, &u, 4); return f; }
+void keep_aim_calibration() {
+    static const bool test_mode = [] { const char* e = std::getenv("VC3_TEST_MODE"); return e && std::atoi(e); }();
+    if (det::g_on || test_mode) return;
+    if (!g_cal_loaded) {
+        g_cal_loaded = true;
+        if (std::FILE* f = std::fopen(cal_file().c_str(), "r")) {
+            int p, x, y;
+            while (std::fscanf(f, " p%d %d %d", &p, &x, &y) == 3)
+                if (p >= 0 && p < 2) g_cal_saved[p] = {int16_t(x), int16_t(y), true};
+            std::fclose(f);
+            for (int q = 0; q < 2; ++q)
+                if (g_cal_saved[q].on)
+                    std::fprintf(stderr, "[aim] player %d: saved calibration (centre %d,%d) in use\n", q + 1, g_cal_saved[q].x, g_cal_saved[q].y);
+        }
+    }
+    for (int p = 0; p < 2; ++p) {
+        const uint32_t blk = kWeaponBlock + uint32_t(p) * kWeaponStride;
+        const int bx = rd<int16_t>(blk + 0xB8), by = rd<int16_t>(blk + 0xBA);
+        if (g_cal_last[p].on && bx == g_cal_last[p].x && by == g_cal_last[p].y) continue;
+        g_cal_last[p] = {int16_t(bx), int16_t(by), true};
+        const uint32_t t = kGunAdjust + uint32_t(p) * 24;
+        const int tx = rd<int16_t>(t + 0x0C), ty = rd<int16_t>(t + 0x0E);
+        float want[4];
+        if (!cal_slopes(p, bx, by, want)) continue;
+        bool set_up = true;  // (the block's slopes are the game's for its centre: set up, not cleared)
+        const float have[4] = {cal_rdf(blk + 0xBC), cal_rdf(blk + 0xC0), cal_rdf(blk + 0xC4), cal_rdf(blk + 0xC8)};
+        for (int i = 0; i < 4; ++i) set_up = set_up && std::fabs(have[i] - want[i]) < 1e-4f;
+        if (!set_up) continue;
+        AimCentre& sv = g_cal_saved[p];
+        if (bx == tx && by == ty) {  // set up from GUN ADJUSTMENT: the saved calibration back
+            float sl[4];
+            if (!sv.on || (sv.x == tx && sv.y == ty) || !cal_slopes(p, sv.x, sv.y, sl)) continue;
+            wr<int16_t>(blk + 0xB8, sv.x);
+            wr<int16_t>(blk + 0xBA, sv.y);
+            for (int i = 0; i < 4; ++i) { uint32_t u; std::memcpy(&u, &sl[i], 4); wr<uint32_t>(blk + 0xBC + uint32_t(i) * 4, u); }
+            g_cal_last[p] = sv;
+        } else if (!sv.on || bx != sv.x || by != sv.y) {  // a new calibration: saved
+            sv = {int16_t(bx), int16_t(by), true};
+            const std::string path = cal_file(), tmp = path + ".tmp";
+            if (std::FILE* f = std::fopen(tmp.c_str(), "w")) {
+                for (int q = 0; q < 2; ++q)
+                    if (g_cal_saved[q].on) std::fprintf(f, "p%d %d %d\n", q, g_cal_saved[q].x, g_cal_saved[q].y);
+                std::fclose(f);
+                std::error_code ec;
+                std::filesystem::rename(tmp, path, ec);
+            }
+            std::fprintf(stderr, "[aim] player %d calibrated: centre %d,%d (GUN ADJUSTMENT %d,%d), saved\n", p + 1, bx, by, tx, ty);
+        }
+    }
+}
+
 // The game's bullets: a pool of 128 objects (0x3D8 bytes each, task data 0x12: the task list from 0x3D6A60), each
 // flying for 200 frames (+0x68 counts them; fn_00020320, its update) though it hits what it hits on its first
 // frames. A shot with no free object does nothing but its sound and ammo (fn_0001f050 / fn_0001eb30): no hit, no
@@ -442,6 +521,7 @@ void per_vblank() {
     }
     game_outputs();
     apply_assignments();
+    keep_aim_calibration();
     cheats();
     remember_outputs();
     // VC3_FAST_STOP_FRAME=N (testing): end VC3_FAST_UNTIL's fast-forward once the game has
