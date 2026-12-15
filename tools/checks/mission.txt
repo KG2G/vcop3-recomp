@@ -7,7 +7,9 @@ wait stage=9 timeout 1200
 wait state=GameStageSelect timeout 600
 +90 shot select
 +5 aim1 0.5 0.45
-+5 trigger1
+repeat
++10 trigger1
+until state!=GameStageSelect timeout 1200
 wait state=GameLoop timeout 1800
 +120 shot loop120
 trigger1 down
