@@ -2510,10 +2510,13 @@ void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     g_dc.rs.sh = g_cur_gh;
     // One 4:3 pixel further in: the picture's own edge column is darker (its filtering reaches the texture's black
     // beyond the art), a dark seam beside the fill.
-    g_dc.rs.sw = side_w + g_scale;
+    // With a grid, two: the picture's edge column holds a line of its own (texel 0), a little off the grid's spacing
+    // -- beside the fill's continued line it showed as a double line.
+    const int in = grid ? 2 * g_scale : g_scale;
+    g_dc.rs.sw = side_w + in;
     g_draw_ubo.wide = -1.0f;  // the full width
     for (int side = 0; side < 2; ++side) {
-        g_dc.rs.sx = side ? g_cur_gw - side_w - g_scale : 0;
+        g_dc.rs.sx = side ? g_cur_gw - side_w - in : 0;
         submit_draw();
     }
     g_dc = saved;
