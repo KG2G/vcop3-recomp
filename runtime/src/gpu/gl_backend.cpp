@@ -718,7 +718,7 @@ const char* const kDrawBlock = R"(layout(std140, binding = 0) uniform Draw {
     vec4 uTexScale[4];      // .xy: texture coordinate scale (rect textures use texels)
     vec4 uTexWide;          // per stage: a widened target's 4:3 share of its width (1: normal)
     vec4 uBumpScale, uBumpOffset;
-    vec4 uClipX;            // .xy: the 4:3 part, framebuffer x range
+    vec4 uClipX;            // .xy: the 4:3 part, framebuffer x range; .z > 0: fade out over that many pixels past it (.w 1: alpha, 2: color and alpha)
     float uAlphaRef, uFogEnable, uPointSize;
     // Widescreen: uWide is the 4:3 picture's share of the target's width (1: off): the
     // draw keeps its shape in the middle. -1: a full-screen 2D draw, stretched to the full
@@ -986,6 +986,12 @@ void main() {
         s += "    { float a = floor(clamp(outc.a, 0.0, 1.0) * 255.0 + 0.5) / 255.0; if (!(" +
              std::string(ops[d.alpha_func & 7]) + ")) discard; }\n";
     }
+    s += "    if (uClipX.z > 0.0) {\n"
+         "        float f = clamp(1.0 - max(uClipX.x - gl_FragCoord.x, gl_FragCoord.x - uClipX.y) / uClipX.z, 0.0, 1.0);\n"
+         "        f = f * f * (3.0 - 2.0 * f);\n"
+         "        if (uClipX.w > 1.5) outc.rgb *= f;\n"
+         "        outc.a *= f;\n"
+         "    }\n";
     s += "    fragColor = clamp(outc, 0.0, 1.0);\n}\n";
     return s;
 }
@@ -1908,6 +1914,18 @@ void setup_draw(const DrawState& d, dev::Program prog) {
         rs.sy = 0;
         rs.sw = g_cur_native_w * g_scale;
         rs.sh = g_cur_gh;
+        // A blended 2D strip crossing the 4:3 edge (the OPERATION title sliding in at a mission's start)
+        // fades out over a short band in the side area instead of ending in a hard cut there.
+        if (d.flat2d && d.blend && !shot_effect && d.by1 - d.by0 <= 120.0f && (d.bx0 < -1.0f || d.bx1 > 641.0f)) {
+            const int band = std::min(rs.sx, g_cur_native_w * g_scale * 40 / 640);
+            const bool alpha_blend = d.sfactor == 0x0302 && d.dfactor == 0x0303;  // src alpha / 1 - src alpha
+            u.clip_x[0] = float(rs.sx);
+            u.clip_x[1] = float(rs.sx + rs.sw);
+            u.clip_x[2] = float(std::max(band, 1));
+            u.clip_x[3] = alpha_blend ? 1.0f : 2.0f;
+            rs.sx -= band;
+            rs.sw += 2 * band;
+        }
     }
     u.wide_shift = hud ? 1.0f : 0.0f;
     u.hud_base = g_hud_base;
