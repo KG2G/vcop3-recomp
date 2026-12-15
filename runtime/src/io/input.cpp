@@ -1742,6 +1742,10 @@ std::string gamepad_name(int slot) {
 }
 
 std::atomic<float> g_cal_dx[2] = {0.0f, 0.0f}, g_cal_dy[2] = {0.0f, 0.0f};
+void calibration_offset(int p, float& dx, float& dy) {
+    dx = g_cal_dx[p & 1].load(std::memory_order_relaxed);
+    dy = g_cal_dy[p & 1].load(std::memory_order_relaxed);
+}
 void set_calibration_offset(int p, float dx, float dy) {
     g_cal_dx[p & 1] = dx;
     g_cal_dy[p & 1] = dy;

@@ -63,6 +63,7 @@ bool crosshair(int p, float& x, float& y);
 // A saved aim calibration moves where player p's shots land by (dx, dy) screen pixels (hooks.cpp): the crosshair
 // shows that place.
 void set_calibration_offset(int p, float dx, float dy);
+void calibration_offset(int p, float& dx, float& dy);
 
 // Devices for the launcher.
 struct Device {

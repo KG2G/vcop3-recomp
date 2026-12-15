@@ -152,9 +152,20 @@ bool cal_off() {
     static const bool test_mode = [] { const char* e = std::getenv("VC3_TEST_MODE"); return e && std::atoi(e); }();
     return det::g_on || test_mode;
 }
+unsigned long g_cal_vb = 0, g_cal_screen_vb = 0;  // vblanks (keep_aim_calibration); the calibration screen's last
+// (Read again whenever the file changes: the launcher's reset buttons, between games in one run -- Exit to launcher.)
 void cal_load() {
-    if (g_cal_loaded) return;
+    static std::filesystem::file_time_type stamp{};
+    static unsigned long checked = ~0ul;
+    if (g_cal_loaded && checked == g_cal_vb / 30) return;  // (about twice a second)
+    checked = g_cal_vb / 30;
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(cal_file(), ec);
+    const auto now = ec ? std::filesystem::file_time_type{} : t;
+    if (g_cal_loaded && now == stamp) return;
     g_cal_loaded = true;
+    stamp = now;
+    g_cal_saved[0] = g_cal_saved[1] = {};
     if (std::FILE* f = std::fopen(cal_file().c_str(), "r")) {
         int p, x, y;
         while (std::fscanf(f, " p%d %d %d", &p, &x, &y) == 3)
@@ -198,7 +209,6 @@ void aim_calibrated(Cpu& c) {
                  rd<int16_t>(kGunAdjust + uint32_t(p) * 24 + 0x0C), rd<int16_t>(kGunAdjust + uint32_t(p) * 24 + 0x0E));
 }
 // The calibration screen ran lately (fn_00022df0 each of its frames): no offset then.
-unsigned long g_cal_vb = 0, g_cal_screen_vb = 0;
 bool cal_screen() { return g_cal_screen_vb && g_cal_vb - g_cal_screen_vb < 4; }
 int32_t g_cal_written[2][2];  // the raw position wide_aim last wrote (x, y): not offset twice in one frame
 bool g_cal_wrote[2] = {};

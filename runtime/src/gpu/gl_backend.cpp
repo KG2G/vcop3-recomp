@@ -1559,7 +1559,7 @@ bool hud_enabled(const DrawState& d) {
         if (it == g_hud_prev_side.end() && !gauge_bullet(tb) && !magazine && !mag_bullet && !round && !never_spark)
             for (int gun = 0; gun < 2 && !at_aim; ++gun) {
                 float ax, ay;
-                vc3::io::aim_point(gun, ax, ay);
+                vc3::io::shot_point(gun, ax, ay);
                 at_aim = ax >= tb.x0 - 24 && ax <= tb.x1 + 24 && ay >= tb.y0 - 24 && ay <= tb.y1 + 24;
             }
         // ...and its later animation frames stay sparks after the aim has moved on.
@@ -1574,8 +1574,8 @@ bool hud_enabled(const DrawState& d) {
         if (static const bool tc = std::getenv("VC3_TRACE_HUD_CLASS") != nullptr; tc && tb.x1 < 200 && tb.y0 > 300)  // (testing)
         {
             float a0x, a0y, a1x, a1y;
-            vc3::io::aim_point(0, a0x, a0y);
-            vc3::io::aim_point(1, a1x, a1y);
+            vc3::io::shot_point(0, a0x, a0y);
+            vc3::io::shot_point(1, a1x, a1y);
             std::fprintf(stderr, "[hudclass] tex %016llx frame %llu box %.0f,%.0f-%.0f,%.0f uv %.3f,%.3f-%.3f,%.3f atlas %d at_aim %d spark %d prev %d aims %.0f,%.0f %.0f,%.0f\n",
                          (unsigned long long)g_draw_tex0_hash, (unsigned long long)g_epoch, tb.x0, tb.y0, tb.x1, tb.y1, tb.u0, tb.v0, tb.u1,
                          tb.v1, int(atlas_draw), int(at_aim), int(spark), it != g_hud_prev_side.end() ? it->second : 9, a0x, a0y, a1x, a1y);
@@ -1608,7 +1608,7 @@ bool hud_enabled(const DrawState& d) {
             if (sx < 0.0f || sx > 640.0f)
                 for (int gun = 0; gun < 2 && !side_aim; ++gun) {
                     float ax, ay;
-                    vc3::io::aim_point(gun, ax, ay);
+                    vc3::io::shot_point(gun, ax, ay);
                     side_aim = (ax < 0.0f || ax > 640.0f) && std::fabs(ax - sx) <= 64.0f && std::fabs(ay - sy) <= 64.0f;
                 }
             const float s = side_aim ? 0.0f : 2.0f;
@@ -1890,7 +1890,7 @@ void setup_draw(const DrawState& d, dev::Program prog) {
     if (g_cur_wide < 1.0f && d.bx1 > d.bx0 && d.bx1 - d.bx0 < 260.0f && d.by1 - d.by0 < 260.0f && d.surf.width == 640) {
         for (int gun = 0; gun < 2; ++gun) {
             float ax, ay;
-            vc3::io::aim_point(gun, ax, ay);
+            vc3::io::shot_point(gun, ax, ay);
             const bool at_aim = ax >= d.bx0 - 16 && ax <= d.bx1 + 16 && ay >= d.by0 - 16 && ay <= d.by1 + 16;
             if (!at_aim) continue;
             if (ax < 0.0f || ax > 640.0f) side_shot = true;
@@ -1901,8 +1901,8 @@ void setup_draw(const DrawState& d, dev::Program prog) {
         static int n = 0;
         if (n++ < 300) {
             float a0x, a0y, a1x, a1y;
-            vc3::io::aim_point(0, a0x, a0y);
-            vc3::io::aim_point(1, a1x, a1y);
+            vc3::io::shot_point(0, a0x, a0y);
+            vc3::io::shot_point(1, a1x, a1y);
             std::fprintf(stderr, "[clip] epoch %llu flat %d blend %d box %.0f,%.0f-%.0f,%.0f full_read %d hud %d side_shot %d shot_effect %d stretch %d tex %016llx aims %.0f,%.0f %.0f,%.0f\n",
                          (unsigned long long)g_epoch, d.flat2d, d.blend, d.bx0, d.by0, d.bx1, d.by1, full_read, hud, side_shot, shot_effect, stretch,
                          (unsigned long long)g_draw_tex0_hash, a0x, a0y, a1x, a1y);

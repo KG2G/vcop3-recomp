@@ -1,6 +1,7 @@
 #include "det.h"
 #include "gpu/gl_backend.h"
 #include "jvs.h"
+#include "input.h"
 #include "netplay.h"
 
 #include <algorithm>
@@ -390,6 +391,13 @@ float aim_extent() {
     return !g_wide_aim || k >= 0.999 ? 0.0f : float(320.0 / k - 320.0);
 }
 
+void shot_point(int gun, float& x, float& y) {
+    aim_point(gun, x, y);
+    float dx, dy;
+    input::calibration_offset(gun & 1, dx, dy);
+    x += dx;
+    y += dy;
+}
 void aim_point(int gun, float& x, float& y) {
     if (det::g_on) {  // (what the game was given this frame: the same on both PCs in netplay)
         std::lock_guard lk(g_m);
