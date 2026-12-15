@@ -2362,10 +2362,61 @@ uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 // in). The sides are drawn with that row colour from a texture the background's size, with the background draw's own
 // texture coordinates, stretched to the full width and cut to the side areas: rows sample exactly as in the picture
 // (any resolution scale), out to the edges of any widescreen shape. The picture itself is never stretched.
+// A background with a grid (kGridBackground) carries its vertical lines on too: its fill is made at 4x the width and
+// each side column takes the picture's column a whole number of grid periods further in -- the line's own pixels
+// where that column is a line (bright against its neighbours in most rows), the row colour elsewhere -- so the
+// lines continue at the picture's spacing, width and brightness. (Made per widescreen shape.)
+constexpr u64 kGridBackground = 0x92ff96da2ab7463dull;  // the aim calibration screen at game start (512x512, stretched)
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
-    0x92ff96da2ab7463dull,  // the aim calibration screen at game start (512x512, stretched over the screen)
+    kGridBackground,
 };
+// The grid's vertical lines in a picture (tw x th texels; columns lo..hi are the 4:3 part): per column, whether it
+// is a line; returns the period in texels (0: no regular grid).
+float grid_lines(const std::vector<u32>& px, int tw, int th, int lo, int hi, std::vector<u8>& line) {
+    std::vector<int> med(size_t(tw), 0);
+    std::vector<u8> v(static_cast<size_t>(th));
+    for (int x = lo; x < hi; ++x) {
+        for (int y = 0; y < th; ++y) {
+            const u32 c = px[size_t(y) * size_t(tw) + size_t(x)];
+            v[size_t(y)] = std::max({u8(c), u8(c >> 8), u8(c >> 16)});
+        }
+        std::nth_element(v.begin(), v.begin() + th / 2, v.end());
+        med[size_t(x)] = v[size_t(th / 2)];
+    }
+    line.assign(size_t(tw), 0);
+    std::vector<int> nb;
+    for (int x = lo + 6; x < hi - 6; ++x) {
+        nb.assign(med.begin() + (x - 6), med.begin() + (x + 7));
+        std::nth_element(nb.begin(), nb.begin() + 6, nb.end());
+        if (med[size_t(x)] >= nb[6] + 6) line[size_t(x)] = 1;
+    }
+    for (int x = lo + 1; x < hi - 1; ++x)  // (a line's dimmer edge column too)
+        if (!line[size_t(x)] && (line[size_t(x - 1)] == 1 || line[size_t(x + 1)] == 1)) {
+            nb.assign(med.begin() + std::max(lo, x - 6), med.begin() + std::min(hi, x + 7));
+            std::nth_element(nb.begin(), nb.begin() + nb.size() / 2, nb.end());
+            if (med[size_t(x)] >= nb[nb.size() / 2] + 2) line[size_t(x)] = 2;
+        }
+    std::vector<float> centres;
+    for (int x = lo; x < hi;) {
+        if (!line[size_t(x)]) { ++x; continue; }
+        float sw = 0, sx = 0;
+        for (; x < hi && line[size_t(x)]; ++x) sw += float(med[size_t(x)]), sx += float(med[size_t(x)]) * float(x);
+        centres.push_back(sx / sw);
+    }
+    // The period from the outer lines at each side (the middle may have other lines: the target's frame).
+    constexpr size_t kOuter = 5;
+    if (centres.size() < 2 * kOuter) return 0.0f;
+    auto even = [&](size_t a) {  // centres a .. a + kOuter - 1 evenly spaced: their period, else 0
+        const float p = (centres[a + kOuter - 1] - centres[a]) / float(kOuter - 1);
+        for (size_t i = a + 1; i < a + kOuter; ++i)
+            if (std::fabs(centres[i] - centres[i - 1] - p) > 0.1f * p) return 0.0f;
+        return p;
+    };
+    const float pl = even(0), pr = even(centres.size() - kOuter);
+    if (pl > 0.0f && pr > 0.0f) return std::fabs(pl - pr) <= 0.05f * pl ? (pl + pr) / 2 : 0.0f;
+    return std::max(pl, pr);  // (one side's outer lines may have the art's other bright columns among them)
+}
 void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || d.tex[0].linear) return;
     if (std::find(std::begin(kSideFillBackgrounds), std::end(kSideFillBackgrounds), g_draw_tex0_hash) == std::end(kSideFillBackgrounds))
@@ -2382,8 +2433,10 @@ void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     const float xl = 0.0f, xr = float(g_cur_native_w);
     if (qx0 > xl + 0.5f || qx1 < xr - 0.5f || qu1 <= qu0) return;
     const float ul = qu0 + (xl - qx0) * (qu1 - qu0) / (qx1 - qx0), ur = qu0 + (xr - qx0) * (qu1 - qu0) / (qx1 - qx0);
-    static std::map<u64, dev::Tex> fills;
-    dev::Tex& fill = fills[g_draw_tex0_hash];
+    const bool grid = g_draw_tex0_hash == kGridBackground && std::fabs(qx0 - xl) < 1.0f && std::fabs(qx1 - xr) < 1.0f;
+    const int shape = grid ? int(std::lround(1000.0 * double(g_cur_gw) / double(g_cur_native_w * g_scale))) : 0;
+    static std::map<std::pair<u64, int>, dev::Tex> fills;
+    dev::Tex& fill = fills[{g_draw_tex0_hash, shape}];
     const int tw = int(d.tex[0].w), th = int(d.tex[0].h);
     if (!fill) {
         std::vector<u32> px(size_t(tw) * size_t(th));
@@ -2408,8 +2461,45 @@ void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
                 u32* o = &out[size_t(y) * size_t(tw)];
                 std::fill(o + (side ? mid : 0), o + (side ? tw : mid), c);
             }
-        fill = g_dev->create_texture(tw, th, 1, dev::Fmt::BGRA8);
-        g_dev->upload(fill, 0, 0, 0, 0, tw, th, out.data(), out.size() * 4);
+        std::vector<u8> line;
+        const int lo = std::clamp(int(std::floor(ul * float(tw))), 0, tw), hi = std::clamp(int(std::ceil(ur * float(tw))), 0, tw);
+        const float period = grid ? grid_lines(px, tw, th, lo, hi, line) : 0.0f;
+        if (period > 0.0f) {
+            // The fill stretched over the whole target: its column c is at screen fraction f, i.e. 4:3 x f * W - S
+            // (W the target's width, S a side's, in 4:3 pixels); outside 0..640 it takes the picture's column a
+            // whole number of periods back in, between that column's two nearest texels as the picture's filtering.
+            constexpr int kWide = 4;
+            const int fw = tw * kWide;
+            const double W = double(g_cur_gw) / g_scale, S = double(side_w) / g_scale, xr_d = double(xr);
+            const double per_px = double(ur - ul) * tw / xr_d, pn = double(period) / per_px;  // texels per 4:3 pixel; period in pixels
+            std::vector<u32> wide(size_t(fw) * size_t(th));
+            for (int c = 0; c < fw; ++c) {
+                const double f = ((c + 0.5) / fw - qu0) / double(qu1 - qu0);
+                double x = f * W - S;
+                // (from half a period in: the picture's columns from pn/2 to 3pn/2 from its edge -- a line lies at
+                // its very edge, which would be cut in two at the window's ends)
+                if (x < 0.0) x += std::ceil((pn / 2 - x) / pn) * pn;
+                else if (x > xr_d) x -= std::ceil((x - (xr_d - pn / 2)) / pn) * pn;
+                const double sx = (double(ul) * tw + x * per_px) - 0.5;
+                const int c0 = std::clamp(int(std::floor(sx)), 0, tw - 1), c1 = std::min(c0 + 1, tw - 1);
+                const double t = std::clamp(sx - std::floor(sx), 0.0, 1.0);
+                const int side = c < fw / 2 ? 0 : 1;
+                for (int y = 0; y < th; ++y) {
+                    const u32 rowc = out[size_t(y) * size_t(tw) + size_t(side ? tw - 1 : 0)];
+                    const u32 a = line[size_t(c0)] ? px[size_t(y) * size_t(tw) + size_t(c0)] : rowc;
+                    const u32 b = line[size_t(c1)] ? px[size_t(y) * size_t(tw) + size_t(c1)] : rowc;
+                    u32 o = 0;
+                    for (int k = 0; k < 32; k += 8)
+                        o |= u32(std::lround((1.0 - t) * double((a >> k) & 0xFF) + t * double((b >> k) & 0xFF))) << k;
+                    wide[size_t(y) * size_t(fw) + size_t(c)] = o;
+                }
+            }
+            fill = g_dev->create_texture(fw, th, 1, dev::Fmt::BGRA8);
+            g_dev->upload(fill, 0, 0, 0, 0, fw, th, wide.data(), wide.size() * 4);
+        } else {
+            fill = g_dev->create_texture(tw, th, 1, dev::Fmt::BGRA8);
+            g_dev->upload(fill, 0, 0, 0, 0, tw, th, out.data(), out.size() * 4);
+        }
     }
     const dev::DrawCall saved = g_dc;
     const float saved_wide = g_draw_ubo.wide;
