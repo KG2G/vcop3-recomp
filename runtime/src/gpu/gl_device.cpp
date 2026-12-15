@@ -404,6 +404,11 @@ std::string gl_vertex_source(const std::string& vs_in) {
 void warm_from_sources() {
     pause::hold(true);  // the game stands still meanwhile (see pause.h)
     struct Release { ~Release() { pause::hold(false); } } release;
+    // VC3_TEST_HOLD=S (testing): the hold lasts at least S seconds, as a long first-launch shader build does.
+    if (const char* th = std::getenv("VC3_TEST_HOLD"); th && std::atof(th) > 0) {
+        std::fprintf(stderr, "[gl] test: holding the game for %.1f s\n", std::atof(th));
+        std::this_thread::sleep_for(std::chrono::milliseconds(long(std::atof(th) * 1000)));
+    }
     struct Pending { SrcKey k; std::string vs, fs, stored_vs; GLuint v = 0, f = 0, prog = 0; };
     std::vector<Pending> todo;
     shader_store::for_each([&](const std::string& stored_vs, const std::string& fs) {

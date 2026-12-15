@@ -328,7 +328,17 @@ void write(void* ctx, u32 addr, u32 v, unsigned size) {
             h.command |= v & (CLF | BLF);
             break;
         case 0x0C: h.int_status &= ~v; h.update_irq(); break;
-        case 0x10: h.int_enable |= v; h.update_irq(); break;
+        case 0x10:
+            // The start-of-frame interrupt switched on: the driver waits for a frame before editing its lists (at boot,
+            // or a cancelled transfer's clean-up -- where a rare crash came from, see hooks.cpp usb_td_walk_guard).
+            // VC3_TRACE_USB_ABORT=1 (testing): logged, with the controller's recent events.
+            if ((v & INT_SF) && !(h.int_enable & INT_SF) && std::getenv("VC3_TRACE_USB_ABORT")) {
+                std::fprintf(stderr, "[ohci] %.2f s: %s: the driver waits for a frame to edit its lists\n", log::uptime(), h.name);
+                dump_events();
+            }
+            h.int_enable |= v;
+            h.update_irq();
+            break;
         case 0x14: h.int_enable &= ~v; break;
         case 0x18: h.hcca = v; break;
         case 0x1C: break;

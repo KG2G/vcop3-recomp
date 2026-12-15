@@ -234,6 +234,55 @@ bool cal_offset(int p, int rx, int ry, int& dx, int& dy) {
     dy = ry - (ty + int(std::lround(ay / (ay > 0 ? sl[2] : sl[3]))));
     return dx || dy;
 }
+// ---- The XDK USB driver's TD completion (fn_001ac5a4, edx = a finished TD). For a transfer it ends early (a short
+// packet, a cancel) it frees the transfer's remaining TDs, from its ED's HeadP up to the one marked last (+0x1C
+// bit 1), reading each TD's NextTD before it checks that mark (and taking the ED's new HeadP from the TD after it).
+// A rare crash (2026-12-15 Linux, before that Windows: "unmapped guest memory 7ffffff8") was that walk reaching a TD
+// whose NextTD was 0xFFFFFFFF -- the ED's empty placeholder TD, reused with a stale "last" mark -- after the game's
+// threads came back late from the start-up shader hold (the USB interrupt handled 127 ms late, then a timeout
+// cancel). Here the walk is followed first: a NextTD outside RAM is pointed at the ED's tail (and that TD marked
+// last), so the walk ends with the ED empty -- what the cancel wanted -- instead of crashing.
+namespace {
+void usb_td_walk_guard(const Cpu& c) {
+    const uint32_t base = rd<uint32_t>(0x0059BBE0);  // physical -> virtual
+    auto ok = [&](uint32_t virt) { return virt - base < mem::kRamSize - 0x40; };
+    if (!base || !ok(c.edx)) return;
+    const uint32_t ed = rd<uint32_t>(c.edx + 0x14);
+    if (!ok(ed)) return;
+    const uint32_t tail = rd<uint32_t>(ed + 4) & ~0xFu;
+    uint32_t phys = rd<uint32_t>(ed + 8) & ~0xFu;
+    for (int i = 0; i < 64 && phys < mem::kRamSize - 0x40; ++i) {
+        const uint32_t td = base + phys;
+        // VC3_TEST_USB_BREAK=S (testing): once, after S seconds, the crash's state made on purpose (the walk's last TD
+        // with NextTD 0xFFFFFFFF), to see it mended (the walk runs at boot: S=1).
+        if (static const double brk = std::getenv("VC3_TEST_USB_BREAK") ? std::atof(std::getenv("VC3_TEST_USB_BREAK")) : 0;
+            brk > 0 && (rd<uint8_t>(td + 0x1C) & 2) && log::uptime() > brk) {
+            static bool done = false;
+            if (!done) {
+                done = true;
+                wr<uint32_t>(td + 8, 0xFFFFFFFFu);
+                wr<uint8_t>(td + 0x1C, uint8_t(rd<uint8_t>(td + 0x1C) | 2));
+                std::fprintf(stderr, "[usb] test: TD %08x NextTD broken\n", phys);
+            }
+        }
+        const bool last = rd<uint8_t>(td + 0x1C) & 2;
+        const uint32_t next = rd<uint32_t>(td + 8);
+        static const bool off = std::getenv("VC3_USB_GUARD") && !std::strcmp(std::getenv("VC3_USB_GUARD"), "0");  // (testing)
+        if ((next & ~0xFu) >= mem::kRamSize - 0x40 && !off) {
+            wr<uint32_t>(td + 8, tail);
+            wr<uint8_t>(td + 0x1C, uint8_t(rd<uint8_t>(td + 0x1C) | 2));
+            static int logged = 0;
+            if (logged++ < 10)
+                std::fprintf(stderr, "[usb] %.2f s: a broken transfer chain mended (TD %08x NextTD %08x -> tail %08x): crash avoided\n",
+                             log::uptime(), phys, next, tail);
+            return;
+        }
+        if (last) return;
+        phys = next & ~0xFu;
+    }
+}
+}  // namespace
+
 // Each vblank: a player with a saved calibration keeps GUN ADJUSTMENT's aim setup (the calibration screen's own,
 // centre-only one put back).
 void keep_aim_calibration() {
@@ -1041,6 +1090,9 @@ void guest_hook(Cpu& c, uint32_t entry) {
             }
             break;
         }
+        case 0x001ac5a4:
+            usb_td_walk_guard(c);
+            break;
         case 0x00022df0: {
             // The aim calibration screen at game start, each frame. A player's Start (bit 0 of their input byte,
             // 0x3DF1C8 + p * 0x224) skips it for them; with Start and the trigger on one button (a mouse or gun
