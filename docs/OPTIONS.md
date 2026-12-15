@@ -63,6 +63,7 @@ VC3_RENDERER=vulkan VC3_RES_SCALE=3 VC3_WIDESCREEN=16:9 ./vc3
 | `VC3_COLLISION` | Collision | `menu`, `1`-`5` (factory `3`) |
 | `VC3_GUN_LOOSENESS` | Gun looseness | `menu`, `0`-`9` (factory `5`) |
 | `VC3_ADVERTISE_SOUND` | Attract mode sound | `menu`, `1` on, `0` off |
+| `VC3_CALIBRATION` | Aim calibration screen at game start | `0` no (launcher default), `1` yes, `menu` |
 | `VC3_REGION` | Region (Japan: Japanese subtitles and screens; export: English; same voices) | `1` export (default), `0` Japan, `menu` |
 | `VC3_CHEAT_AMMO` | Infinite ammo | `1`, `0` |
 | `VC3_CHEAT_LIVES` | Infinite lives | `1`, `0` |

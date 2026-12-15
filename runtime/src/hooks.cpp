@@ -41,7 +41,8 @@ namespace gpu { extern std::atomic<bool> g_fast_stop; extern std::atomic<int> g_
 // settings reload can't undo it. (Addresses of the vc3.xbe the code is recompiled from;
 // the installer checks its SHA-1.)
 // ---- Test-menu GAME ASSIGNMENTS from the launcher (VC3_DIFFICULTY, VC3_LIFE, VC3_COLLISION,
-// VC3_GUN_LOOSENESS, VC3_ADVERTISE_SOUND, VC3_REGION; unset or "menu" = the test menu's own setting).
+// VC3_GUN_LOOSENESS, VC3_ADVERTISE_SOUND, VC3_REGION, VC3_CALIBRATION; unset or "menu" = the test menu's own setting;
+// calibration 1 = the aim calibration screen at game start (type 1; type 2 shows nothing here), launcher default 0).
 // The game's live settings: 13 dwords at 0x3A64DC ("VC3X", then difficulty 0-4, life 1-9,
 // advertise sound, country, language = the launcher's Region (0 Japan, 1 export: fn_00028480; picks the subtitles
 // capdat_j/e, the explanation and tutorial pictures, ...), calibration, gun looseness 0-9, 3 unknown, collision 1-5, cabinet
@@ -55,7 +56,7 @@ namespace {
 constexpr uint32_t kGameSettings = 0x003A64DC;
 struct Assignment { const char* env; uint32_t off; int lo, hi; int want = -1; uint32_t real = 0, written = 0; bool known = false; };
 Assignment g_assign[] = {{"VC3_DIFFICULTY", 0x04, 0, 4}, {"VC3_LIFE", 0x08, 1, 9}, {"VC3_ADVERTISE_SOUND", 0x0C, 0, 1},
-                         {"VC3_REGION", 0x14, 0, 1}, {"VC3_GUN_LOOSENESS", 0x1C, 0, 9},
+                         {"VC3_REGION", 0x14, 0, 1}, {"VC3_CALIBRATION", 0x18, 0, 2}, {"VC3_GUN_LOOSENESS", 0x1C, 0, 9},
                          {"VC3_COLLISION", 0x2C, 1, 5}};
 bool assignments_on() {
     static const bool on = [] {

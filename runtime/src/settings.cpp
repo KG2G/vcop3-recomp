@@ -277,6 +277,11 @@ const std::vector<Option> kOptions = {
      "Pulling the trigger with the aim off the screen (at its edge or past it) reloads, as on the arcade cabinet; "
      "the reload button still works too. For light guns, and for any other way of aiming.",
      {{"0", "Off"}, {"1", "On"}}, "1"},
+    {"calibration", "VC3_CALIBRATION", "Controls", "Aim calibration at game start",
+     "Shows the game's aim calibration screen when a game starts: shoot the middle of the target (Start skips it). "
+     "Generally not needed: aiming devices are calibrated by their own software and drivers."
+     "\nTest menu: CALIBRATION. Not in netplay.",
+     {{"0", "No"}, {"1", "Yes"}}, "0"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
      "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
      "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "

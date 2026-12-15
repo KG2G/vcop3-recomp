@@ -729,6 +729,7 @@ void force_game_settings() {
     set("VC3_REGION", to_setting(l.region));
     set("VC3_FREEPLAY", "1");  // (netplay: always free play)
     set("VC3_ADVERTISE_SOUND", "menu");
+    set("VC3_CALIBRATION", "0");  // (a calibration screen on one side only would split the peers)
     set("VC3_CHEAT_AMMO", l.cheats & kCheatAmmo ? "1" : "0");
     set("VC3_CHEAT_LIVES", l.cheats & kCheatLives ? "1" : "0");
     set("VC3_CHEAT_SLOWMO", l.cheats & kCheatSlowmo ? "1" : "0");
@@ -1147,7 +1148,7 @@ std::string title_note() {
 void clear_game_env() {
     settings::unexport();
     for (const char* e : {"VC3_DETERMINISTIC", "VC3_HDD_DIR", "VC3_WIDESCREEN", "VC3_DIFFICULTY", "VC3_LIFE", "VC3_COLLISION",
-                          "VC3_GUN_LOOSENESS", "VC3_REGION", "VC3_FREEPLAY", "VC3_ADVERTISE_SOUND", "VC3_CHEAT_AMMO", "VC3_CHEAT_LIVES",
+                          "VC3_GUN_LOOSENESS", "VC3_REGION", "VC3_FREEPLAY", "VC3_ADVERTISE_SOUND", "VC3_CALIBRATION", "VC3_CHEAT_AMMO", "VC3_CHEAT_LIVES",
                           "VC3_CHEAT_SLOWMO", "VC3_CHEAT_FINAL", "VC3_CHEAT_TURBO", "VC3_CHEAT_WEAPON", "VC3_CHEAT_FAST_FORWARD"})
         platform::unset_env(e);
     platform::set_env("VC3_NETPLAY_PAGE", "1");  // (the launcher opens on its Netplay page)
