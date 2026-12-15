@@ -327,24 +327,45 @@ void controls_page(float label_w) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o.help);
         ImGui::PopID();
         if (!std::strcmp(o.key, "calibration")) {
-            // The calibration a game-start calibration screen saved (hooks.cpp keep_aim_calibration).
+            // The calibrations the game-start calibration screen saved (hooks.cpp aim_calibrated): a line
+            // "p<player> x y" each; a player's reset button takes theirs out (the file goes with the last one).
             static const std::string cal = [] {
                 const char* e = std::getenv("VC3_HDD_DIR");
                 return std::string(e && *e ? e : "work/hdd") + "/aim_calibration.txt";
             }();
-            std::error_code ec;
-            const bool saved = std::filesystem::exists(cal, ec);
+            std::string lines[2];
+            if (std::FILE* f = std::fopen(cal.c_str(), "r")) {
+                char buf[64];
+                while (std::fgets(buf, sizeof buf, f))
+                    if (buf[0] == 'p' && (buf[1] == '0' || buf[1] == '1')) lines[buf[1] - '0'] = buf;
+                std::fclose(f);
+            }
             ImGui::Dummy(ImVec2(label_w - ImGui::GetStyle().ItemSpacing.x, 0));
             ImGui::SameLine(label_w);
-            ImGui::BeginDisabled(!saved);
-            if (ImGui::Button("Reset aim calibration")) std::filesystem::remove(cal, ec);
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
-                tooltip("%s", saved ? "Forgets the calibration saved from the calibration screen: aiming goes back to normal "
-                                      "(the test menu's GUN ADJUSTMENT)."
-                                    : "No calibration saved: aiming is normal (the test menu's GUN ADJUSTMENT).");
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", saved ? "saved calibration in use" : "normal aim");
+            for (int p = 0; p < 2; ++p) {
+                const bool saved = !lines[p].empty();
+                ImGui::PushID(p);
+                ImGui::BeginDisabled(!saved);
+                if (ImGui::Button(p ? "Reset P2 aim" : "Reset P1 aim")) {
+                    lines[p].clear();
+                    std::error_code ec;
+                    if (lines[0].empty() && lines[1].empty()) std::filesystem::remove(cal, ec);
+                    else if (std::FILE* f = std::fopen(cal.c_str(), "w")) {
+                        std::fputs((lines[0] + lines[1]).c_str(), f);
+                        std::fclose(f);
+                    }
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
+                    tooltip("Player %d: %s", p + 1,
+                            saved ? "forgets the calibration saved from the calibration screen: aiming goes back to "
+                                    "default (the test menu's GUN ADJUSTMENT)."
+                                  : "no calibration saved: aiming is default (the test menu's GUN ADJUSTMENT).");
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", saved ? "calibrated" : "default");
+                ImGui::PopID();
+                if (p == 0) ImGui::SameLine(0.0f, 2.0f * ImGui::GetStyle().ItemSpacing.x);
+            }
         }
     }
     static std::vector<io::input::Device> devices;
