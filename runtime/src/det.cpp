@@ -15,6 +15,7 @@
 #include "platform.h"
 #include "scheduler.h"
 
+namespace vc3::gpu { int script_fast(); }
 namespace vc3::det {
 
 bool g_on = false;
@@ -48,6 +49,10 @@ int64_t wall_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(
 // frame or more is held back by whole frames instead -- nv2a.cpp det_vblank_time.)
 std::atomic<int64_t> g_pace_sleep_ns{0}, g_behind_ns{0}, g_post_ns{0};  // (timing report)
 void pace(int64_t target) {
+    if (gpu::script_fast() > 1) {  // an input script's "fast": as fast as it goes, the wall clock kept level
+        if (const int64_t ahead = target - wall_ns(); ahead > 0) g_wall_skip.fetch_sub(ahead, std::memory_order_relaxed);
+        return;
+    }
     if (const int64_t behind = wall_ns() - target; behind > 100'000'000) {
         g_wall_skip.fetch_add(behind - 100'000'000, std::memory_order_relaxed);
         g_behind_ns.fetch_add(behind - 100'000'000, std::memory_order_relaxed);

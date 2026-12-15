@@ -13,7 +13,7 @@
 //   game state: current [0x3DDC28], next [0x3DDC2C]; their names: a table of string pointers at 0x1E5FE8
 //   stage [0x3DDC54] (0-2 the missions, 3 the final stage, 9 the attract demo), frames in the stage [0x3DDC60]
 //   player state bytes at 0x3F3F68 + p * 0xB0, lives at 0x3F3F74 + p * 0xB0, weapon type at 0x3DE3D8 + p * 0xD8 + 0x58
-//   P1's E.S. data (pointer at 0x3F3FEC): +0x24 section, +0x18 frames in the section
+//   P1's E.S. data (pointer at 0x3F3FEC): +0x24 section
 namespace vc3::game {
 namespace {
 constexpr uint32_t kState = 0x003DDC28, kNext = 0x003DDC2C, kStateNames = 0x001E5FE8, kStage = 0x003DDC54,
@@ -23,14 +23,9 @@ constexpr int kStates = 16;
 
 bool ok_ptr(uint32_t p, uint32_t size) { return p >= 0x10000 && p < mem::kRamSize - size; }
 
-long section(long* frame) {
+long section() {
     const uint32_t es = rd<uint32_t>(kEsPtr);
-    if (!ok_ptr(es, 0x100)) {
-        if (frame) *frame = -1;
-        return -1;
-    }
-    if (frame) *frame = rd<int32_t>(es + 0x18);
-    return rd<int32_t>(es + 0x24);
+    return ok_ptr(es, 0x100) ? rd<int32_t>(es + 0x24) : -1;
 }
 
 std::string lower(std::string s) {
@@ -60,8 +55,7 @@ bool value(const std::string& key, long& out) {
     else if (k == "next") out = rd<int32_t>(kNext);
     else if (k == "stage") out = rd<int32_t>(kStage);
     else if (k == "frame") out = rd<int32_t>(kStageFrame);
-    else if (k == "section") out = section(nullptr);
-    else if (k == "sframe") section(&out);
+    else if (k == "section") out = section();
     else if (k == "p1" || k == "p2") out = rd<uint8_t>(kPlayer + uint32_t(p) * kStride);
     else if (k == "lives1" || k == "lives2") out = rd<uint8_t>(kLives + uint32_t(p) * kStride);
     else if (k == "weapon1" || k == "weapon2") out = rd<int8_t>(kWeapon + uint32_t(p) * kWeaponStride);
@@ -111,8 +105,8 @@ bool condition(const std::string& cond, std::string* err) {
 
 void progress_tick(uint64_t vblank) {
     static const bool on = [] {
-        const char* e = std::getenv("VC3_PROGRESS");
-        return e && std::strcmp(e, "0") != 0;
+        const char* e = std::getenv("VC3_PROGRESS");  // (on by default: a few dozen lines a game, for bug reports)
+        return !e || std::strcmp(e, "0") != 0;
     }();
     if (!on) return;
     struct Snap {
@@ -122,20 +116,25 @@ void progress_tick(uint64_t vblank) {
     Snap s;
     value("state", s.state);
     value("stage", s.stage);
-    s.section = section(nullptr);
+    s.section = section();
     for (int p = 0; p < 2; ++p) {
         value(p ? "p2" : "p1", s.player[p]);
         value(p ? "lives2" : "lives1", s.lives[p]);
     }
-    long frame = 0, sframe = 0;
+    long frame = 0;
     value("frame", frame);
-    section(&sframe);
     char where[96];
-    std::snprintf(where, sizeof where, "(stage %ld frame %ld, section %ld frame %ld)", s.stage, frame, s.section, sframe);
+    std::snprintf(where, sizeof where, "(stage %ld frame %ld, section %ld)", s.stage, frame, s.section);
     auto line = [&](const char* what) {
         std::fprintf(stderr, "[progress] %.2f s vblank %llu: %s %s\n", log::uptime(), (unsigned long long)vblank, what, where);
     };
     char buf[128];
+    if (last.state == -99) {  // the first vblank: where it starts, nothing more
+        last = s;
+        return;
+    }
+    const bool playing = s.player[0] == 2 || s.player[0] == 8 || s.player[1] == 2 || s.player[1] == 8;
+    if (!playing) s.section = last.section;  // (the attract demo's sections: not logged)
     if (s.state != last.state) {
         const std::string n = state_name(int(s.state));
         std::snprintf(buf, sizeof buf, "state %ld %s", s.state, n.c_str());

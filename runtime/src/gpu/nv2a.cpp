@@ -52,6 +52,8 @@ namespace vc3::gpu {
 // VC3_FAST_UNTIL (testing): set when fast-forward should end early (VC3_FAST_STOP_FRAME, hooks.cpp).
 std::atomic<bool> g_fast_stop{false};
 std::atomic<bool> g_fast_hold{false};  // the fast-forward key is held (set_fast_forward)
+std::atomic<int> g_script_fast{1};     // an input script's "fast N" (set_script_fast)
+std::atomic<u64> g_perf_frames{0}, g_perf_over20{0}, g_perf_over33{0}, g_perf_sum_us{0}, g_perf_worst_us{0};  // (perf_mark)
 std::atomic<int> g_scene_fast{0};      // a scene the arcade catches up on: frame clock this many times faster (hooks.cpp)
 
 namespace {
@@ -209,6 +211,11 @@ void note_frame_light() {
     ++n;
     sum += ms;
     worst = std::max(worst, ms);
+    g_perf_frames.fetch_add(1, std::memory_order_relaxed);
+    g_perf_over20.fetch_add(ms > 20.0, std::memory_order_relaxed);
+    g_perf_over33.fetch_add(ms > 33.0, std::memory_order_relaxed);
+    g_perf_sum_us.fetch_add(u64(ms * 1000.0), std::memory_order_relaxed);
+    if (u64 us = u64(ms * 1000.0), w = g_perf_worst_us.load(std::memory_order_relaxed); us > w) g_perf_worst_us.store(us, std::memory_order_relaxed);
     over20 += ms > 20.0;
     over33 += ms > 33.0;
     // VC3_PERF_SECONDS=N (testing): the report every N s instead of every minute.
@@ -288,6 +295,11 @@ void note_frame() {
     ++n;
     sum += ms;
     worst = std::max(worst, ms);
+    g_perf_frames.fetch_add(1, std::memory_order_relaxed);
+    g_perf_over20.fetch_add(ms > 20.0, std::memory_order_relaxed);
+    g_perf_over33.fetch_add(ms > 33.0, std::memory_order_relaxed);
+    g_perf_sum_us.fetch_add(u64(ms * 1000.0), std::memory_order_relaxed);
+    if (u64 us = u64(ms * 1000.0), w = g_perf_worst_us.load(std::memory_order_relaxed); us > w) g_perf_worst_us.store(us, std::memory_order_relaxed);
     over20 += ms > 20.0;
     over33 += ms > 33.0;
     if (now - report > std::chrono::seconds(5)) {
@@ -1312,8 +1324,9 @@ void vblank_thread() {
         static const double fast_factor = std::getenv("VC3_FAST_FACTOR") ? std::max(1.0, std::atof(std::getenv("VC3_FAST_FACTOR"))) : 4.0;
         // VC3_FAST_STOP_VBLANK=N (testing): normal speed from display vblank N (the VC3_WINDOW_SHOT numbers).
         static const u64 fast_stop_vb = std::getenv("VC3_FAST_STOP_VBLANK") ? std::strtoull(std::getenv("VC3_FAST_STOP_VBLANK"), nullptr, 10) : 0;
-        const bool fast = fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed) &&
-                          (!fast_stop_vb || g_display_seq.load(std::memory_order_relaxed) < fast_stop_vb);
+        const int sfast = g_script_fast.load(std::memory_order_relaxed);  // an input script's "fast N"
+        const bool fast = sfast > 1 || (fast_until > 0 && log::uptime() < fast_until && !g_fast_stop.load(std::memory_order_relaxed) &&
+                          (!fast_stop_vb || g_display_seq.load(std::memory_order_relaxed) < fast_stop_vb));
         // The fast-forward cheat: VC3_CHEAT_FAST_FORWARD times as fast while its key is held.
         static const double hold_factor = std::getenv("VC3_CHEAT_FAST_FORWARD") ? std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) : 0;
         const int scene = g_scene_fast.load(std::memory_order_relaxed);
@@ -1365,7 +1378,7 @@ void vblank_thread() {
         } else {
             period += (kPeriod - period) * 0.01;  // relax back to the nominal rate
         }
-        next += std::chrono::nanoseconds(s64(hold ? period / std::min(scene > 1 ? double(scene) : hold_factor, 16.0) : fast ? period / fast_factor : period * slow));
+        next += std::chrono::nanoseconds(s64(hold ? period / std::min(scene > 1 ? double(scene) : hold_factor, 16.0) : fast ? period / (sfast > 1 ? std::min(double(sfast), 16.0) : fast_factor) : period * slow));
         const auto now = Clock::now();
         if (now > next + std::chrono::milliseconds(50)) next = now;  // fell far behind: resync
         platform::sleep_until(next);
@@ -2010,6 +2023,25 @@ void set_vsync(bool on) {
     g_vsync = on;
     g_refresh = -1;  // re-decide everything that depends on it (update_display_mode)
     update_display_mode();
+}
+void set_script_fast(int factor) { g_script_fast = std::max(1, factor); }
+int script_fast() { return g_script_fast.load(std::memory_order_relaxed); }
+namespace {
+u64 g_mark_frames = 0, g_mark_over20 = 0, g_mark_over33 = 0, g_mark_sum_us = 0, g_mark_skipped = 0;
+}
+void perf_mark() {
+    g_mark_frames = g_perf_frames.load(), g_mark_over20 = g_perf_over20.load(), g_mark_over33 = g_perf_over33.load();
+    g_mark_sum_us = g_perf_sum_us.load(), g_mark_skipped = g_skipped_total;
+    g_perf_worst_us = 0;
+}
+std::string perf_since_mark() {
+    const u64 n = g_perf_frames.load() - g_mark_frames;
+    char b[256];
+    std::snprintf(b, sizeof b, "%llu frames, avg %.2f ms, worst %.1f ms, over 20 ms: %llu, over 33 ms: %llu, pictures skipped: %llu",
+                  (unsigned long long)n, n ? double(g_perf_sum_us.load() - g_mark_sum_us) / 1000.0 / double(n) : 0.0,
+                  double(g_perf_worst_us.load()) / 1000.0, (unsigned long long)(g_perf_over20.load() - g_mark_over20),
+                  (unsigned long long)(g_perf_over33.load() - g_mark_over33), (unsigned long long)(g_skipped_total - g_mark_skipped));
+    return b;
 }
 void set_fast_forward(bool on) {
     static const bool cheat = std::getenv("VC3_CHEAT_FAST_FORWARD") && std::atof(std::getenv("VC3_CHEAT_FAST_FORWARD")) > 1;

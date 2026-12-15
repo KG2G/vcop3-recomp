@@ -7,7 +7,7 @@
 namespace vc3::game {
 
 // A value by name: state (the game's state number; also by name, see state_name), next, stage,
-// frame (frames in the stage), section, sframe (frames in the section), p1/p2 (player state byte:
+// frame (frames in the stage), section, p1/p2 (player state byte:
 // 0 not playing, 2 playing, 8 continue, 16 game over, 128 attract demo), lives1/lives2,
 // weapon1/weapon2. False for an unknown name.
 bool value(const std::string& key, long& out);

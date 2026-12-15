@@ -1,5 +1,6 @@
 #include "det.h"
 #include "gpu/gl_backend.h"
+#include "gpu/nv2a.h"
 #include "jvs.h"
 #include "input.h"
 #include "netplay.h"
@@ -9,6 +10,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <atomic>
 #include <chrono>
@@ -287,13 +289,13 @@ struct ScriptEvent {
 // Event-based scripts (any line with "+N", "wait", "repeat", "until", "log", "shot" or "quit"): steps run in
 // order, each after the one before it.
 struct Step {
-    enum Kind { kAct, kWait, kRepeat, kUntil, kLog, kShot, kQuit } kind = kAct;
+    enum Kind { kAct, kWait, kRepeat, kUntil, kLog, kShot, kQuit, kFast, kPerf } kind = kAct;
     bool absolute = false;  // kAct: at vblank ev.at (not before); else delay vblanks after the step before
     uint64_t delay = 0;
     ScriptEvent ev;
     std::vector<std::string> conds;  // kWait / kUntil: all true
     uint64_t timeout = 0;            // kWait / kUntil (vblanks, 0 none): the script fails, the game quits
-    std::string text;                // kLog / kShot
+    std::string text;                // kLog / kShot / kPerf ("start NAME" / "stop") / kFast (the factor)
     size_t match = 0;                // kUntil: its repeat
     int line = 0;
 };
@@ -325,7 +327,7 @@ void load_script() {
         std::string w;
         ss >> w;
         if (!w.empty() && (w[0] == '+' || w == "wait" || w == "repeat" || w == "until" || w == "log" || w == "shot" ||
-                           w == "quit"))
+                           w == "quit" || w == "fast" || w == "perf"))
             steps = true;
     }
     std::vector<size_t> open;  // repeats waiting for their until
@@ -356,7 +358,8 @@ void load_script() {
         if (w[0] == '+' || std::isdigit(static_cast<unsigned char>(w[0]))) {  // a time ahead of a command
             std::string k;
             const std::streampos rest = ss.tellg();
-            if ((ss >> k) && (k == "wait" || k == "until" || k == "repeat" || k == "log" || k == "shot" || k == "quit")) {
+            if ((ss >> k) && (k == "wait" || k == "until" || k == "repeat" || k == "log" || k == "shot" || k == "quit" ||
+                              k == "fast" || k == "perf")) {
                 Step pause;  // (a step doing nothing at that time)
                 pause.line = st.line;
                 if (w[0] == '+') pause.delay = std::strtoull(w.c_str() + 1, nullptr, 10);
@@ -387,8 +390,8 @@ void load_script() {
         } else if (w == "repeat") {
             st.kind = Step::kRepeat;
             open.push_back(g_steps.size());
-        } else if (w == "log" || w == "shot") {
-            st.kind = w == "log" ? Step::kLog : Step::kShot;
+        } else if (w == "log" || w == "shot" || w == "fast" || w == "perf") {
+            st.kind = w == "log" ? Step::kLog : w == "shot" ? Step::kShot : w == "fast" ? Step::kFast : Step::kPerf;
             std::getline(ss >> std::ws, st.text);
         } else if (w == "quit") {
             st.kind = Step::kQuit;
@@ -452,16 +455,21 @@ void apply(const ScriptEvent& e, uint64_t vblank, bool log) {
 }
 
 // All of a wait's conditions ("vblank>=N" here, the rest from the game's memory).
-bool conds_true(const Step& st, uint64_t vblank, std::string& err) {
+// "elapsed>=N": N vblanks since the wait (or the until's repeat) began.
+bool conds_true(const Step& st, uint64_t vblank, uint64_t from, std::string& err) {
     for (const std::string& c : st.conds) {
-        if (c.rfind("vblank", 0) == 0) {
-            const bool ge = c.compare(6, 2, ">=") == 0;
-            const uint64_t n = std::strtoull(c.c_str() + (ge ? 8 : 7), nullptr, 10);
-            if (!(ge ? vblank >= n : vblank == n)) return false;
-            continue;
+        for (const char* k : {"vblank", "elapsed"}) {
+            const size_t kl = std::strlen(k);
+            if (c.rfind(k, 0) != 0) continue;
+            const bool ge = c.compare(kl, 2, ">=") == 0;
+            const uint64_t n = std::strtoull(c.c_str() + kl + (ge ? 2 : 1), nullptr, 10);
+            const uint64_t v = k[0] == 'v' ? vblank : vblank - from;
+            if (!(ge ? v >= n : v == n)) return false;
+            goto next;
         }
         if (!game::condition(c, &err)) return false;
         if (!err.empty()) return false;
+    next:;
     }
     return true;
 }
@@ -497,11 +505,16 @@ void run_steps(uint64_t vblank) {
                 const uint64_t due = st.absolute ? st.ev.at : anchor + st.delay;
                 if (vblank < due) return;
                 ScriptEvent e = st.ev;
+                if (e.action.rfind("aim", 0) != 0)  // a button: an earlier tap's release no longer comes
+                    g_pending.erase(std::remove_if(g_pending.begin(), g_pending.end(),
+                                                   [&](const ScriptEvent& u) { return u.action == e.action; }),
+                                    g_pending.end());
                 if (e.press == -1 && e.action.rfind("aim", 0) != 0) {  // tap
                     e.press = 1;
                     ScriptEvent up = e;
                     up.press = 0;
-                    up.at = vblank + 4;
+                    // (fast outside deterministic mode: held as long in game time, the vblanks outrun the game)
+                    up.at = vblank + 4 * uint64_t(det::g_on ? 1 : gpu::script_fast());
                     g_pending.push_back(up);
                 }
                 if (e.action != "nop") apply(e, vblank, e.action.rfind("aim", 0) != 0);
@@ -513,9 +526,9 @@ void run_steps(uint64_t vblank) {
             case Step::kUntil: {
                 if (!waiting) waiting = true, wait_from = vblank;
                 std::string err;
-                const bool ok = conds_true(st, vblank, err);
-                if (!err.empty()) return fail(st, err);
                 const uint64_t from = st.kind == Step::kUntil ? repeat_from[st.match] : wait_from;
+                const bool ok = conds_true(st, vblank, from, err);
+                if (!err.empty()) return fail(st, err);
                 if (ok) {
                     std::fprintf(stderr, "[script] vblank %llu: %s %s: done after %llu vblanks\n", (unsigned long long)vblank,
                                  st.kind == Step::kWait ? "wait" : "until", joined(st.conds).c_str(),
@@ -551,6 +564,26 @@ void run_steps(uint64_t vblank) {
                 }
                 g_shot_requests.fetch_add(1);
                 std::fprintf(stderr, "[script] vblank %llu: shot %s\n", (unsigned long long)vblank, st.text.c_str());
+                ++at;
+                break;
+            }
+            case Step::kFast: {
+                const int f = st.text == "off" ? 1 : std::max(1, std::atoi(st.text.c_str()));
+                gpu::set_script_fast(f);
+                std::fprintf(stderr, "[script] vblank %llu: fast %s\n", (unsigned long long)vblank, f > 1 ? st.text.c_str() : "off");
+                ++at;
+                break;
+            }
+            case Step::kPerf: {
+                static std::string name;
+                if (st.text.rfind("start", 0) == 0) {
+                    name = st.text.size() > 6 ? st.text.substr(6) : "";
+                    gpu::perf_mark();
+                    std::fprintf(stderr, "[script] vblank %llu: perf start %s\n", (unsigned long long)vblank, name.c_str());
+                } else {
+                    std::fprintf(stderr, "[script] vblank %llu: perf %s: %s\n", (unsigned long long)vblank, name.c_str(),
+                                 gpu::perf_since_mark().c_str());
+                }
                 ++at;
                 break;
             }

@@ -56,9 +56,12 @@ bool change_taken(int p);
 // Event-based scripts (any line using +N / wait / repeat / until / log / shot / quit): steps run in order.
 //   +N <action> [args]   N vblanks after the step before (a line without a number: at once)
 //   wait COND... [timeout N]   until all conditions hold (the game's values, game_state.h: e.g. state=GameLoop,
-//                        stage=1, section>=3, p1=8; also vblank>=N); timeout: the script fails and the game quits
+//                        stage=1, section>=3, p1=8; also vblank>=N, elapsed>=N: N vblanks since the wait / repeat began); timeout: the script fails and the game quits
 //   repeat ... until COND... [timeout N]   the steps between again until the conditions hold
 //   log TEXT / shot NAME (a picture for the picture checks) / quit
+//   fast N (N times as fast; deterministic mode: as fast as it goes, ~2x here) / fast off. Use VC3_DETERMINISTIC=1:
+//   outside it the vblanks (and so the timeouts) outrun a game that can't keep up
+//   perf start [NAME] / perf stop (frame timing between the two, to the log)
 // Called once per vblank from the video timing thread.
 void script_tick(uint64_t vblank);
 bool script_quit();                 // the script asked to quit (quit, or a failed wait)
