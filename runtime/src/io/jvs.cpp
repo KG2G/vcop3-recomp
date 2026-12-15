@@ -1,6 +1,7 @@
 #include "det.h"
 #include "gpu/gl_backend.h"
 #include "gpu/nv2a.h"
+#include "gpu/frame_match.h"
 #include "jvs.h"
 #include "input.h"
 #include "netplay.h"
@@ -289,7 +290,7 @@ struct ScriptEvent {
 // Event-based scripts (any line with "+N", "wait", "repeat", "until", "log", "shot" or "quit"): steps run in
 // order, each after the one before it.
 struct Step {
-    enum Kind { kAct, kWait, kRepeat, kUntil, kLog, kShot, kQuit, kFast, kPerf } kind = kAct;
+    enum Kind { kAct, kWait, kRepeat, kUntil, kLog, kShot, kQuit, kFast, kPerf, kMatch } kind = kAct;
     bool absolute = false;  // kAct: at vblank ev.at (not before); else delay vblanks after the step before
     uint64_t delay = 0;
     ScriptEvent ev;
@@ -327,7 +328,7 @@ void load_script() {
         std::string w;
         ss >> w;
         if (!w.empty() && (w[0] == '+' || w == "wait" || w == "repeat" || w == "until" || w == "log" || w == "shot" ||
-                           w == "quit" || w == "fast" || w == "perf"))
+                           w == "quit" || w == "fast" || w == "perf" || w == "match"))
             steps = true;
     }
     std::vector<size_t> open;  // repeats waiting for their until
@@ -359,7 +360,7 @@ void load_script() {
             std::string k;
             const std::streampos rest = ss.tellg();
             if ((ss >> k) && (k == "wait" || k == "until" || k == "repeat" || k == "log" || k == "shot" || k == "quit" ||
-                              k == "fast" || k == "perf")) {
+                              k == "fast" || k == "perf" || k == "match")) {
                 Step pause;  // (a step doing nothing at that time)
                 pause.line = st.line;
                 if (w[0] == '+') pause.delay = std::strtoull(w.c_str() + 1, nullptr, 10);
@@ -390,8 +391,9 @@ void load_script() {
         } else if (w == "repeat") {
             st.kind = Step::kRepeat;
             open.push_back(g_steps.size());
-        } else if (w == "log" || w == "shot" || w == "fast" || w == "perf") {
-            st.kind = w == "log" ? Step::kLog : w == "shot" ? Step::kShot : w == "fast" ? Step::kFast : Step::kPerf;
+        } else if (w == "log" || w == "shot" || w == "fast" || w == "perf" || w == "match") {
+            st.kind = w == "log" ? Step::kLog : w == "shot" ? Step::kShot : w == "fast" ? Step::kFast : w == "perf" ? Step::kPerf
+                                                                                                   : Step::kMatch;
             std::getline(ss >> std::ws, st.text);
         } else if (w == "quit") {
             st.kind = Step::kQuit;
@@ -467,6 +469,15 @@ bool conds_true(const Step& st, uint64_t vblank, uint64_t from, std::string& err
             if (!(ge ? v >= n : v == n)) return false;
             goto next;
         }
+        if (c.rfind("picture", 0) == 0) {  // picture>=N: the last picture matched a "match" one N percent
+            const bool ge = c.compare(7, 2, ">=") == 0;
+            if (!ge) {
+                err = "use picture>=N";
+                return false;
+            }
+            if (gpu::match::score() < std::atoi(c.c_str() + 9)) return false;
+            continue;
+        }
         if (!game::condition(c, &err)) return false;
         if (!err.empty()) return false;
     next:;
@@ -496,6 +507,7 @@ void run_steps(uint64_t vblank) {
     auto fail = [&](const Step& st, const std::string& why) {
         std::fprintf(stderr, "[script] FAILED line %d at vblank %llu: %s\n", st.line, (unsigned long long)vblank, why.c_str());
         at = g_steps.size();
+        gpu::match::report();
         g_script_quit = true;
     };
     for (int budget = 0; at < g_steps.size() && budget < 10000; ++budget) {
@@ -567,6 +579,14 @@ void run_steps(uint64_t vblank) {
                 ++at;
                 break;
             }
+            case Step::kMatch: {
+                std::vector<std::string> files;
+                std::istringstream fs(st.text);
+                for (std::string f; fs >> f;) files.push_back(f);
+                if (!gpu::match::load(files)) return fail(st, "match: a picture can't be read");
+                ++at;
+                break;
+            }
             case Step::kFast: {
                 const int f = st.text == "off" ? 1 : std::max(1, std::atoi(st.text.c_str()));
                 gpu::set_script_fast(f);
@@ -589,6 +609,7 @@ void run_steps(uint64_t vblank) {
             }
             case Step::kQuit:
                 std::fprintf(stderr, "[script] vblank %llu: quit\n", (unsigned long long)vblank);
+                gpu::match::report();
                 g_script_quit = true;
                 at = g_steps.size();
                 return;

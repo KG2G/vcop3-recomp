@@ -31,6 +31,7 @@
 #include "io/baseboard.h"
 #include "io/input.h"
 #include "io/jvs.h"
+#include "gpu/frame_match.h"
 #include "io/mediaboard.h"
 #include "io/ohci.h"
 #include "io/outputs.h"
@@ -297,7 +298,8 @@ int main(int argc, char** argv) {
         if (static const double tl = std::getenv("VC3_TEST_TO_LAUNCHER") ? std::atof(std::getenv("VC3_TEST_TO_LAUNCHER")) : 0;
             tl > 0 && running && double(SDL_GetTicks() - started) >= tl * 1000)
             running = false, test_to_launcher = true, std::fprintf(stderr, "[main] quitting: VC3_TEST_TO_LAUNCHER\n");
-        if (quit_after > 0 && double(SDL_GetTicks() - started) >= quit_after * 1000) running = false, std::fprintf(stderr, "[main] quitting: VC3_QUIT_AFTER\n");
+        if (quit_after > 0 && running && double(SDL_GetTicks() - started) >= quit_after * 1000)
+            running = false, std::fprintf(stderr, "[main] quitting: VC3_QUIT_AFTER\n"), gpu::match::report();
         if (running && io::script_quit()) running = false, std::fprintf(stderr, "[main] quitting: input script\n");
         // VC3_TEST_F11_AT=S1,S2,... (testing): toggle fullscreen at those seconds, as F11 would.
         if (static const char* f11 = std::getenv("VC3_TEST_F11_AT"); f11) {

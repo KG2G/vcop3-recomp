@@ -43,6 +43,7 @@ add_library(vc3_runtime STATIC
   src/gpu/nv2a.cpp
   src/gpu/pgraph.cpp
   src/gpu/gl_backend.cpp
+  src/gpu/frame_match.cpp
   src/gpu/gl_device.cpp
   src/io/jvs.cpp
   src/io/input.cpp

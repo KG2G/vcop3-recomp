@@ -1,6 +1,7 @@
 #include "det.h"
 #include "log.h"
 #include "io/jvs.h"
+#include "gpu/frame_match.h"
 #include "io/input.h"
 #ifdef VC3_HAVE_VULKAN
 #include "gpu/vk_present.h"
@@ -2927,6 +2928,12 @@ bool present() {
                 std::fclose(f);
             }
         }
+    }
+    // An input script's "match FILE" (tools/findframe.py): each new picture compared.
+    if (fresh && match::active()) {
+        std::vector<u8> src;
+        read_picture(src);
+        match::feed(src.data(), g_src_w, g_src_h, seq);
     }
     // An input script's "shot NAME" (picture checks, tools/checks.py): the next new picture (render resolution) to
     // $VC3_CHECK_DIR/NAME.ppm (default work/checks).

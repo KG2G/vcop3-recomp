@@ -62,6 +62,8 @@ bool change_taken(int p);
 //   fast N (N times as fast; deterministic mode: as fast as it goes, ~2x here) / fast off. Use VC3_DETERMINISTIC=1:
 //   outside it the vblanks (and so the timeouts) outrun a game that can't keep up
 //   perf start [NAME] / perf stop (frame timing between the two, to the log)
+//   match FILE... (fingerprints from tools/findframe.py) then wait / until picture>=N (a new picture matched one of
+//   them N percent; the log keeps each one's best match and where it was)
 // Called once per vblank from the video timing thread.
 void script_tick(uint64_t vblank);
 bool script_quit();                 // the script asked to quit (quit, or a failed wait)
