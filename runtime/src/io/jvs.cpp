@@ -88,8 +88,14 @@ static void set_aim(GunState& g, float nx, float ny) {
     // The aim point keeps the real place, the widescreen side areas included (aim_extent); the
     // analog value the game reads stays within its 4:3 screen (the side areas reach the game by a hook).
     const float ext = aim_extent() / 640.0f;
+    float ex, ey;  // VC3_TEST_GUN_ERROR: a gun that reads off (added past the screen edges' clamp: all stays reachable)
+    input::test_gun_error(ex, ey);
+    if (ex != 0.0f || ey != 0.0f) {
+        nx = std::clamp(nx, -ext, 1.0f + ext) + ex / 640.0f;
+        ny = std::clamp(ny, 0.0f, 1.0f) + ey / 480.0f;
+    }
     const int gi = &g == &g_state.gun[1] ? 1 : 0;
-    g_aim_px[gi][0] = std::clamp(nx, -ext, 1.0f + ext) * 640.0f;
+    g_aim_px[gi][0] = (ex != 0.0f ? nx : std::clamp(nx, -ext, 1.0f + ext)) * 640.0f;
     nx = std::clamp(nx, 0.0f, 1.0f);
     ny = std::clamp(ny, 0.0f, 1.0f);
     g_aim_px[gi][1] = ny * 480.0f;

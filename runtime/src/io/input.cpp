@@ -951,6 +951,22 @@ SDL_Gamepad* player_pad(const Player& p) {
     return p.pad >= 1 && p.pad <= int(g_pads.size()) ? g_pads[size_t(p.pad - 1)] : nullptr;
 }
 
+// VC3_TEST_GUN_ERROR=dx,dy (testing the aim calibration with a mouse): every aiming device reads that many
+// 4:3 pixels off from where it points -- as a light gun that needs calibrating (the crosshair too: it shows the
+// reading). Unset: none.
+void gun_error(float& ex, float& ey) {
+    static float x = 0.0f, y = 0.0f;
+    static const bool once = [] {
+        if (const char* e = std::getenv("VC3_TEST_GUN_ERROR")) {
+            if (std::sscanf(e, "%f,%f", &x, &y) == 2) std::fprintf(stderr, "[input] test: aim reads %.0f,%.0f pixels off\n", x, y);
+            else x = y = 0.0f;
+        }
+        return true;
+    }();
+    (void)once;
+    ex = x;
+    ey = y;
+}
 bool held(const Player& p, const Input& in) {
     switch (in.kind) {
         case Input::kKey: return std::find(g_keys_down.begin(), g_keys_down.end(), SDL_Scancode(in.code)) != g_keys_down.end();
@@ -1742,6 +1758,8 @@ std::string gamepad_name(int slot) {
 }
 
 std::atomic<float> g_cal_dx[2] = {0.0f, 0.0f}, g_cal_dy[2] = {0.0f, 0.0f};
+void test_gun_error(float& ex, float& ey) { gun_error(ex, ey); }
+
 void calibration_offset(int p, float& dx, float& dy) {
     dx = g_cal_dx[p & 1].load(std::memory_order_relaxed);
     dy = g_cal_dy[p & 1].load(std::memory_order_relaxed);
@@ -1762,8 +1780,10 @@ bool crosshair(int p, float& x, float& y) {
     }
     std::lock_guard lk(g_aim_m);
     const Player& pl = g_p[p & 1];
-    x = pl.x + g_cal_dx[p & 1].load(std::memory_order_relaxed);
-    y = pl.y + g_cal_dy[p & 1].load(std::memory_order_relaxed);
+    float ex, ey;
+    test_gun_error(ex, ey);
+    x = pl.x + ex + g_cal_dx[p & 1].load(std::memory_order_relaxed);
+    y = pl.y + ey + g_cal_dy[p & 1].load(std::memory_order_relaxed);
     if (pl.aim == "none") return false;
     if (pad_aim(pl)) return player_pad(pl) != nullptr || takes_system_mouse(p & 1);
     return true;  // mouse, raw mouse / lightgun / Wiimote
