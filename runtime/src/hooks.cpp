@@ -691,6 +691,7 @@ constexpr LinePace kArcadeLinePace[] = {
 };
 constexpr int kMaxPacedGap = 260;  // frames
 std::atomic<int> g_line_stage{-1};  // the stage being played (set-stage hook)
+int g_stage_start_frame = -1;        // the stage frame it was set at
 using SteadyClock = std::chrono::steady_clock;
 struct HeldLine { uint32_t cmd; SteadyClock::time_point due; };
 std::vector<HeldLine> g_held_lines;
@@ -759,6 +760,50 @@ void voice_lines_at_arcade_pace(Cpu& c) {
     g_reposted = {g_held_lines.front().cmd, now};
     g_held_lines.erase(g_held_lines.begin());
 }
+
+// Mission 1's intro at the arcade's pace. The arcade renders the street scene after the map (the police
+// lined up, then the camera flight to the bank with Janet's briefing) below 60 fps: ~30 on the street, 39-60
+// later (measured from an arcade recording: each of its frames matched to ours by picture). The camera
+// moves one step per rendered frame, but Janet's lines after her first follow each other in real time,
+// so on the arcade her talk ends while the camera is still on its way (at our 60 she talked ~1.7 s past
+// the arcade's point, into the mission title). Here the game's frame interval ([0x1F03F4]+0x6C, which
+// fn_00084020 sets: vblanks per frame) is 2 for enough frames to give the arcade's frame rate per part of
+// the scene, keyed by frames since the stage was set (the intro starts at the same frame either way: voice
+// line 02 at +121). Not in deterministic mode (netplay). VC3_INTRO_PACE=0 (testing): off.
+struct IntroPace { int from; double fps; };
+constexpr IntroPace kIntroPace[] = {
+    {20, 30.5}, {125, 45.0}, {165, 48.0}, {212, 51.0}, {263, 54.0}, {317, 45.0}, {455, 57.0},
+    {512, 60.0}, {572, 58.0}, {630, 55.0}, {740, 52.0}, {790, 60.0},
+};
+void intro_at_arcade_pace() {
+    static const bool off = std::getenv("VC3_INTRO_PACE") && std::getenv("VC3_INTRO_PACE")[0] == '0';
+    static int last = -1;
+    static double owed = 0;  // vblanks behind the arcade's pace
+    static bool set = false;
+    if (off || det::g_on) return;
+    const int frame = rd<int32_t>(kStageFrame);
+    if (frame == last) return;  // (once a frame: the hook runs per player)
+    last = frame;
+    const uint32_t vid = rd<uint32_t>(0x001F03F4);
+    if (vid < 0x10000 || vid >= mem::kRamSize - 0x100) return;
+    const int rel = frame - g_stage_start_frame;
+    double fps = 60.0;
+    if (g_line_stage.load(std::memory_order_relaxed) == 0 && g_stage_start_frame >= 0 && rel >= 0)
+        for (const auto& p : kIntroPace)
+            if (rel >= p.from) fps = p.fps;
+    if (fps >= 60.0) {
+        if (set) wr<uint32_t>(vid + 0x6C, 1u), set = false;
+        owed = 0;
+        return;
+    }
+    owed += 60.0 / fps - 1.0;
+    const bool two = owed >= 0.5;
+    if (two) owed -= 1.0;
+    const uint32_t cur = rd<uint32_t>(vid + 0x6C);
+    if (cur > 2 || (cur == 2 && !set)) return;  // (the game's own slow-down: leave it)
+    wr<uint32_t>(vid + 0x6C, two ? 2u : 1u);
+    set = true;
+}
 }  // namespace
 
 void guest_hook(Cpu& c, uint32_t entry) {
@@ -796,6 +841,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
             break;
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
+            intro_at_arcade_pace();
             weapon_cheat(c);
             free_spent_bullets();  // (before its shot this frame)
             break;
@@ -867,8 +913,9 @@ void guest_hook(Cpu& c, uint32_t entry) {
                 static const char* const kNames[] = {"mission 1", "mission 2", "mission 3", "final stage"};
                 gpu::pgraph::glb::set_stage(s);
                 g_line_stage.store(s, std::memory_order_relaxed);
-                std::fprintf(stderr, "[game] %.0f s: %s\n", log::uptime(),
-                             s >= 0 && s <= 3 ? kNames[s] : s == 9 ? "attract demo" : "stage");
+                g_stage_start_frame = rd<int32_t>(kStageFrame);
+                std::fprintf(stderr, "[game] %.0f s: %s (frame %d)\n", log::uptime(),
+                             s >= 0 && s <= 3 ? kNames[s] : s == 9 ? "attract demo" : "stage", rd<int32_t>(kStageFrame));
             }
             break;
         }
