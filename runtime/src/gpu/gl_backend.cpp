@@ -1915,8 +1915,10 @@ void setup_draw(const DrawState& d, dev::Program prog) {
         rs.sw = g_cur_native_w * g_scale;
         rs.sh = g_cur_gh;
         // A blended 2D strip crossing the 4:3 edge (the OPERATION title sliding in at a mission's start)
-        // fades out over a short band in the side area instead of ending in a hard cut there.
-        if (d.flat2d && d.blend && !shot_effect && d.by1 - d.by0 <= 120.0f && (d.bx0 < -1.0f || d.bx1 > 641.0f)) {
+        // fades out over a short band in the side area instead of ending in a hard cut there. Only one partly
+        // on the 4:3 screen: what waits wholly off it (the FILE screen's title line) stays hidden.
+        if (d.flat2d && d.blend && !shot_effect && d.by1 - d.by0 <= 120.0f && (d.bx0 < -1.0f || d.bx1 > 641.0f) &&
+            d.bx1 > 8.0f && d.bx0 < 632.0f) {
             const int band = std::min(rs.sx, g_cur_native_w * g_scale * 40 / 640);
             const bool alpha_blend = d.sfactor == 0x0302 && d.dfactor == 0x0303;  // src alpha / 1 - src alpha
             u.clip_x[0] = float(rs.sx);
