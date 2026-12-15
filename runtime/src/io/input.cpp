@@ -952,14 +952,13 @@ SDL_Gamepad* player_pad(const Player& p) {
 }
 
 // VC3_TEST_GUN_ERROR=dx,dy (testing the aim calibration with a mouse): every aiming device reads that many
-// 4:3 pixels off from where it points -- as a light gun that needs calibrating (the crosshair too: it shows the
-// reading). Unset: none.
+// 4:3 pixels off from where it points -- as a light gun that needs calibrating (the crosshair stays where it points:
+// shots miss it until calibrated). Unset: none.
 void gun_error(float& ex, float& ey) {
     static float x = 0.0f, y = 0.0f;
     static const bool once = [] {
         if (const char* e = std::getenv("VC3_TEST_GUN_ERROR")) {
-            if (std::sscanf(e, "%f,%f", &x, &y) == 2) std::fprintf(stderr, "[input] test: aim reads %.0f,%.0f pixels off\n", x, y);
-            else x = y = 0.0f;
+            if (std::sscanf(e, "%f,%f", &x, &y) != 2) x = y = 0.0f;
         }
         return true;
     }();
@@ -1087,6 +1086,9 @@ void init() {
         for (const Device& d : aim_devices())
             if (d.id.rfind("raw:", 0) == 0 || d.id.rfind("joy:", 0) == 0) list += (list.empty() ? "" : ", ") + d.id.substr(d.id[0] == 'j' ? 0 : 4);
         std::fprintf(stderr, "[input] separate devices: %s\n", list.empty() ? "none" : list.c_str());
+        float ex, ey;  // (parsed before the log file opens: logged here)
+        gun_error(ex, ey);
+        if (ex != 0.0f || ey != 0.0f) std::fprintf(stderr, "[input] test: aim reads %.0f,%.0f pixels off\n", ex, ey);
     }
     g_test_bind = parse(settings::get("test"));
     g_service_bind = parse(settings::get("service"));
@@ -1782,8 +1784,13 @@ bool crosshair(int p, float& x, float& y) {
     const Player& pl = g_p[p & 1];
     float ex, ey;
     test_gun_error(ex, ey);
-    x = pl.x + ex + g_cal_dx[p & 1].load(std::memory_order_relaxed);
-    y = pl.y + ey + g_cal_dy[p & 1].load(std::memory_order_relaxed);
+    if (ex != 0.0f || ey != 0.0f) {  // VC3_TEST_GUN_ERROR: the crosshair stays where the player points
+        x = pl.x;
+        y = pl.y;
+    } else {  // where the shots land (a saved calibration moves them)
+        x = pl.x + g_cal_dx[p & 1].load(std::memory_order_relaxed);
+        y = pl.y + g_cal_dy[p & 1].load(std::memory_order_relaxed);
+    }
     if (pl.aim == "none") return false;
     if (pad_aim(pl)) return player_pad(pl) != nullptr || takes_system_mouse(p & 1);
     return true;  // mouse, raw mouse / lightgun / Wiimote
