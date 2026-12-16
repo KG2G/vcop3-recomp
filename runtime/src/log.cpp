@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <vector>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -158,24 +159,46 @@ double uptime() {
 Sink g_err{-1, -1}, g_out{-1, -1};  // console + log file behind stderr / stdout (start())
 #endif
 
-// A run that didn't close normally -- a crash, a freeze the player had to end, an error at startup --
-// leaves a log without the closing "[log] ... after N s" line (or with a [crash] line). Two more starts
-// would rotate it away, often before anyone looks, so it is kept as vc3.crash.log (until the next such run).
-static bool keep_if_failed(const std::filesystem::path& log, const std::filesystem::path& keep) {
-    std::ifstream in(log, std::ios::binary);
-    if (!in) return false;
-    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
+// One log file for everything: each start of the program adds its run at the end of vc3.log, below a divider line;
+// the oldest runs go once the file holds more than kKeepRuns of them or grows past kKeepBytes. (There used to be
+// vc3.prev.log and vc3.crash.log as well -- three files confused people attaching logs to their reports.)
+constexpr const char* kDivider = "[log] ======== a new run starts here (earlier runs above, the newest at the end) ========";
+constexpr int kKeepRuns = 6;
+constexpr size_t kKeepBytes = 4u << 20;
+
+// A run that didn't close normally -- a crash, a freeze the player had to end, an error at startup -- has no closing
+// "[log] ... after N s" line (or has a [crash] line).
+static bool run_failed(std::string s) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     if (s.empty()) return false;
     const size_t nl = s.find_last_of('\n');
     const std::string last = nl == std::string::npos ? s : s.substr(nl + 1);
     const bool closed = last.rfind("[log] ", 0) == 0 && last.find(" after ") != std::string::npos;
     const bool crashed = s.rfind("[crash]", 0) == 0 || s.find("\n[crash]") != std::string::npos;
-    if (closed && !crashed) return false;
-    std::error_code ec;
-    std::filesystem::copy_file(log, keep, std::filesystem::copy_options::overwrite_existing, ec);
-    return !ec;
+    return !closed || crashed;
+}
+
+// The log as it is before this run: trimmed to the newest runs, true if its last run didn't close normally.
+static bool trim_old_runs(const std::filesystem::path& log) {
+    std::ifstream in(log, std::ios::binary);
+    if (!in) return false;
+    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    if (s.empty()) return false;
+    std::vector<size_t> starts{0};  // where each run begins
+    for (size_t at = s.find(kDivider); at != std::string::npos; at = s.find(kDivider, at + 1))
+        if (at > 0) starts.push_back(at);
+    const bool failed = run_failed(s.substr(starts.back()));
+    // The oldest runs out (room for this one), the newest always kept; one huge run: its end.
+    size_t keep = starts.size() > size_t(kKeepRuns - 1) ? starts.size() - size_t(kKeepRuns - 1) : 0;
+    while (keep + 1 < starts.size() && s.size() - starts[keep] > kKeepBytes) ++keep;
+    size_t from = starts[keep];
+    if (s.size() - from > kKeepBytes) from = s.size() - kKeepBytes;
+    if (from > 0) {
+        std::ofstream out(log, std::ios::binary | std::ios::trunc);
+        out << s.substr(from);
+    }
+    return failed;
 }
 
 void start(const std::string& dir) {
@@ -184,8 +207,7 @@ void start(const std::string& dir) {
     const fs::path log = fs::path(dir) / "vc3.log";
     g_folder = fs::absolute(dir, ec).string();
     // A restart of the program by itself (launcher <-> game, Exit to launcher, a netplay session ending): the same
-    // log goes on. Rotated each time, a netplay game's log was gone two restarts later (back to the lobby, the next
-    // game), before anyone could copy it.
+    // run goes on in the log.
     const char* cont = std::getenv("VC3_LOG_CONTINUE");
     const bool append = cont && *cont == '1' && fs::exists(log, ec);
 #ifdef _WIN32
@@ -193,18 +215,17 @@ void start(const std::string& dir) {
 #else
     unsetenv("VC3_LOG_CONTINUE");
 #endif
-    const bool kept = !append && keep_if_failed(log, fs::path(dir) / "vc3.crash.log");
-    if (!append) fs::rename(log, fs::path(dir) / "vc3.prev.log", ec);
+    const bool failed = !append && trim_old_runs(log);
+    fs::remove(fs::path(dir) / "vc3.prev.log", ec);  // (from older versions)
+    fs::remove(fs::path(dir) / "vc3.crash.log", ec);
 #ifdef _WIN32
     // Windows: a GUI program without a console; both streams append to the file.
     // (wide-character opens: the narrow ones fail for folder names with non-ASCII characters)
-    if (!append)
-        if (std::FILE* t = _wfopen(log.c_str(), L"w")) std::fclose(t);
     if (_wfreopen(log.c_str(), L"a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
     if (FILE* o = _wfreopen(log.c_str(), L"a", stdout)) std::setvbuf(o, nullptr, _IONBF, 0);
     SetUnhandledExceptionFilter(on_exception);
 #else
-    const int file = open(log.c_str(), O_WRONLY | O_CREAT | (append ? 0 : O_TRUNC) | O_APPEND, 0644);
+    const int file = open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (file >= 0) {
         g_err = Sink{dup(STDERR_FILENO), file};
         g_out = Sink{dup(STDOUT_FILENO), file};
@@ -222,8 +243,12 @@ void start(const std::string& dir) {
     }
 #endif
     for (int sig : {SIGABRT, SIGFPE, SIGILL}) std::signal(sig, on_signal);
-    if (kept) std::fprintf(stderr, "[log] the previous run didn't close normally: its log is kept as vc3.crash.log\n");
-    if (append) std::fprintf(stderr, "\n[log] ---- the program restarted itself; this log goes on ----\n");
+    if (append) std::fprintf(stderr, "\n[log] ---- the program restarted itself; this run goes on ----\n");
+    else {
+        if (fs::file_size(log, ec) > 0 && !ec) std::fprintf(stderr, "\n\n");
+        std::fprintf(stderr, "%s\n", kDivider);
+        if (failed) std::fprintf(stderr, "[log] the run above didn't close normally (a crash, or the program was ended)\n");
+    }
 }
 
 void move_to(const std::string& dir) {
@@ -237,9 +262,6 @@ void move_to(const std::string& dir) {
     std::fflush(stdout);
     fs::copy_file(from / "vc3.log", to / "vc3.log", fs::copy_options::overwrite_existing, ec);
     if (ec) return;  // (keep writing where we are)
-    fs::copy_file(from / "vc3.prev.log", to / "vc3.prev.log", fs::copy_options::overwrite_existing, ec);
-    if (fs::exists(from / "vc3.crash.log", ec))
-        fs::copy_file(from / "vc3.crash.log", to / "vc3.crash.log", fs::copy_options::overwrite_existing, ec);
     const fs::path p = to / "vc3.log";
 #ifdef _WIN32
     if (_wfreopen(p.c_str(), L"a", stderr)) std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -251,8 +273,6 @@ void move_to(const std::string& dir) {
     close(file);
 #endif
     fs::remove(from / "vc3.log", ec);
-    fs::remove(from / "vc3.prev.log", ec);
-    fs::remove(from / "vc3.crash.log", ec);
     g_folder = to.string();
 }
 

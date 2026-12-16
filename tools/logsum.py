@@ -35,8 +35,10 @@ def parse(lines):
         line = raw.rstrip("\n")
         r = runs[-1]
         # a new run: after the last one's end line, or where the program restarted itself
-        if (r.end and not line.startswith("[log] closed") and not line.startswith("[main] quitting")) or \
-                line.startswith("[log] ---- the program restarted"):
+        new_run = line.startswith("[log] ======== a new run starts here") or line.startswith("[log] ---- the program restarted")
+        if not new_run and r.end and line.strip() and not line.startswith("[log] closed") and not line.startswith("[main] quitting"):
+            new_run = True  # (older logs: no divider)
+        if new_run and (r.head or r.timeline or r.end or r.problems):
             runs.append(Run())
             r = runs[-1]
             where = ""
@@ -76,6 +78,8 @@ def parse(lines):
                 r.present.append(m.groups())
         elif line.startswith("[log] closed") or line.startswith("[main] quitting"):
             r.end = line.split("] ", 1)[1]
+        elif line.startswith("[crash]"):
+            r.end = "CRASHED: " + line.split("] ", 1)[1]
         if PROBLEM.search(line) and not line.startswith("[update]") and "didn't close normally" not in line:
             r.problems.append(line[:200])
     return [r for r in runs if r.head or r.timeline or r.problems or r.end]

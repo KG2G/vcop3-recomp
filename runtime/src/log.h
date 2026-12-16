@@ -7,7 +7,7 @@
 #include <string>
 
 namespace vc3::log {
-// Send stdout/stderr to <dir>/vc3.log (the run before is kept as vc3.prev.log) and set up
+// Send stdout/stderr to <dir>/vc3.log (each run added at its end, the oldest trimmed: one file) and set up
 // crash reports.
 void start(const std::string& dir);
 // Version, system and settings: once the settings are final.
@@ -18,7 +18,7 @@ void crashed(const char* what);
 void on_crash(void (*fn)());
 // The last line: how the session ended.
 void end(const char* how);
-// Continue the log in another folder (the data folder moved): the log so far (and vc3.prev.log)
+// Continue the log in another folder (the data folder moved): the log so far
 // is moved there.
 void move_to(const std::string& dir);
 // The folder vc3.log is in (empty: no log).

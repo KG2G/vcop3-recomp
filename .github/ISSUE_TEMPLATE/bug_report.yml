@@ -60,7 +60,7 @@ body:
     id: log
     attributes:
       label: Log file (required)
-      description: Drag and drop `vc3.log` (and `vc3.crash.log` if the game crashed) into this box to attach it.
+      description: Drag and drop `vc3.log` into this box to attach it (it holds the last few runs, crashes included).
       placeholder: Drop vc3.log here
     validations:
       required: true

@@ -111,7 +111,7 @@ so recoil guns, rumble and lamp tools can react:
 ## Files
 
 - `settings.ini`: in the per-user data folder (Linux: `~/.local/share/vcop3-recomp/vcop3-recomp/`).
-- `vc3.log` (and `vc3.prev.log` from the run before): the log, in the data folder (the launcher's
+- `vc3.log`: the log, one file with the last few runs (the newest at the end), in the data folder (the launcher's
   **Open log folder** button opens it). Attach it to bug reports: it lists the version, OS, CPU,
   graphics card and driver, display mode, settings, what the game was doing, slow frames and
   crashes. It holds no personal information: no user or computer names, no folder paths (the
