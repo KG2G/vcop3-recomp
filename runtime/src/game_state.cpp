@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "io/jvs.h"
 #include "log.h"
 #include "vc3/memory.h"
 #include "vc3/recomp.h"
@@ -33,6 +34,28 @@ std::string lower(std::string s) {
     return s;
 }
 }  // namespace
+
+std::string mission_name(long stage) {
+    switch (stage) {
+        case 0: return "Normal mission";
+        case 1: return "Simple mission";
+        case 2: return "Hard mission";
+        case 3: return "Final mission";
+        case 9: return "attract demo";
+        default: return "stage " + std::to_string(stage);
+    }
+}
+
+std::string where() {
+    long stage = 0, section = 0, frame = 0;
+    value("stage", stage);
+    value("section", section);
+    value("frame", frame);
+    char b[160];
+    if (section >= 0) std::snprintf(b, sizeof b, "%s, section %ld, stage frame %ld", mission_name(stage).c_str(), section, frame);
+    else std::snprintf(b, sizeof b, "%s, stage frame %ld", mission_name(stage).c_str(), frame);
+    return b;
+}
 
 std::string state_name(int state) {
     if (state < 0 || state >= kStates) return "";
@@ -121,12 +144,9 @@ void progress_tick(uint64_t vblank) {
         value(p ? "p2" : "p1", s.player[p]);
         value(p ? "lives2" : "lives1", s.lives[p]);
     }
-    long frame = 0;
-    value("frame", frame);
-    char where[96];
-    std::snprintf(where, sizeof where, "(stage %ld frame %ld, section %ld)", s.stage, frame, s.section);
+    const std::string at = where();
     auto line = [&](const char* what) {
-        std::fprintf(stderr, "[progress] %.2f s vblank %llu: %s %s\n", log::uptime(), (unsigned long long)vblank, what, where);
+        std::fprintf(stderr, "[progress] %.2f s vblank %llu: %s (%s)\n", log::uptime(), (unsigned long long)vblank, what, at.c_str());
     };
     char buf[128];
     if (last.state == -99) {  // the first vblank: where it starts, nothing more
@@ -140,8 +160,13 @@ void progress_tick(uint64_t vblank) {
         std::snprintf(buf, sizeof buf, "state %ld %s", s.state, n.c_str());
         line(buf);
     }
-    if (s.stage != last.stage) std::snprintf(buf, sizeof buf, "stage %ld", s.stage), line(buf);
-    if (s.section != last.section) std::snprintf(buf, sizeof buf, "section %ld", s.section), line(buf);
+    if (s.stage != last.stage) std::snprintf(buf, sizeof buf, "%s", mission_name(s.stage).c_str()), line(buf);
+    if (s.section != last.section) {
+        std::snprintf(buf, sizeof buf, "section %ld", s.section), line(buf);
+        // VC3_SECTION_SHOTS=1 (testing): a picture at each new section (work/checks/sSTAGE_SECTION.ppm), for naming them.
+        static const bool shots = std::getenv("VC3_SECTION_SHOTS") != nullptr;
+        if (shots && s.section >= 0 && playing) io::request_shot("s" + std::to_string(s.stage) + "_" + std::to_string(s.section));
+    }
     for (int p = 0; p < 2; ++p) {
         if (s.player[p] != last.player[p]) {
             const long v = s.player[p];

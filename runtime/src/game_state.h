@@ -11,6 +11,10 @@ namespace vc3::game {
 // 0 not playing, 2 playing, 8 continue, 16 game over, 128 attract demo), lives1/lives2,
 // weapon1/weapon2. False for an unknown name.
 bool value(const std::string& key, long& out);
+// "Normal mission" etc. for a stage number (0 normal, 1 simple, 2 hard, 3 final, 9 the attract demo).
+std::string mission_name(long stage);
+// Where the game is now, for the log: mission, section, stage frame.
+std::string where();
 // The game's own name of a state number ("" when unknown).
 std::string state_name(int state);
 // A condition "key=value", "key!=value", "key>=value", "key<=value", "key>value", "key<value"

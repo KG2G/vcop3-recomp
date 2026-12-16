@@ -570,11 +570,7 @@ void run_steps(uint64_t vblank) {
                 ++at;
                 break;
             case Step::kShot: {
-                {
-                    std::lock_guard lk(g_shot_m);
-                    g_shot_name = st.text;
-                }
-                g_shot_requests.fetch_add(1);
+                request_shot(st.text);
                 std::fprintf(stderr, "[script] vblank %llu: shot %s\n", (unsigned long long)vblank, st.text.c_str());
                 ++at;
                 break;
@@ -632,6 +628,13 @@ void script_tick(uint64_t vblank) {
         if (e.at == vblank) apply(e, vblank, true);
 }
 
+void request_shot(const std::string& name) {
+    {
+        std::lock_guard lk(g_shot_m);
+        g_shot_name = name;
+    }
+    g_shot_requests.fetch_add(1);
+}
 bool script_quit() { return g_script_quit.load(); }
 bool script_shot(std::string& name) {
     static unsigned taken = 0;

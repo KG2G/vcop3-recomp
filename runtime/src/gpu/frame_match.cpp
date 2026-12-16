@@ -37,16 +37,6 @@ void normalise(std::vector<float>& v) {
         for (float& f : v) f = float(f / len);
 }
 
-std::string where() {
-    long state = 0, stage = 0, section = 0, frame = 0;
-    game::value("state", state);
-    game::value("stage", stage);
-    game::value("section", section);
-    game::value("frame", frame);
-    char b[128];
-    std::snprintf(b, sizeof b, "%s, stage %ld frame %ld, section %ld", game::state_name(int(state)).c_str(), stage, frame, section);
-    return b;
-}
 }  // namespace
 
 bool load(const std::vector<std::string>& files) {
@@ -123,7 +113,7 @@ void feed(const uint8_t* rgba, int w, int h, uint64_t vblank) {
         for (size_t i = 0; i < v.size(); ++i) c += double(v[i]) * r.px[i];
         best_now = std::max(best_now, c);
         if (c > r.best) {
-            r.best = c, r.best_vblank = vblank, r.best_where = where();
+            r.best = c, r.best_vblank = vblank, r.best_where = game::where();
             if (c >= 0.5 && c - r.logged >= 0.02) {  // (each clear step up)
                 r.logged = c;
                 std::fprintf(stderr, "[match] %.1f s vblank %llu: %s %.0f%% (%s)\n", log::uptime(), (unsigned long long)vblank,

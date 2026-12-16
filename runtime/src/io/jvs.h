@@ -68,6 +68,7 @@ bool change_taken(int p);
 void script_tick(uint64_t vblank);
 bool script_quit();                 // the script asked to quit (quit, or a failed wait)
 bool script_shot(std::string& name);  // a picture asked for since the last call
+void request_shot(const std::string& name);  // ask for a picture (the next new one, to work/checks/NAME.ppm)
 void det_latch(uint64_t vblank);  // deterministic mode: the controls the game sees from this vblank on
 CabinetState state();  // thread-safe snapshot (buttons: what the game is being shown)
 // The game polls the controls (one I/O board message).
