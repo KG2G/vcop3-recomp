@@ -95,6 +95,10 @@ const std::vector<Option> kOptions = {
      "Standard: a crosshair in each player's color.\nGame cursor: the game's own aiming rings from its menus "
      "(player 1 cyan, player 2 red).\nCustom: an image of your own for each player.",
      {{"standard", "Standard"}, {"game", "Game cursor"}, {"custom", "Custom"}}, "standard"},
+    {"crosshair_size", "VC3_CROSSHAIR_SIZE", "Display", "Crosshair size",
+     "Relative to the window's height (the screen's when fullscreen); 100% is 5% of it across.",
+     {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, {"2.5", "250%"},
+      {"3", "300%"}}, "1"},
     {"crosshair_color_p1", "VC3_CROSSHAIR_COLOR_P1", "Display", "P1 crosshair color",
      "Player 1's crosshair. (In the game itself player 1's shots and sparks are blue, player 2's red.) "
      "A custom crosshair image is shown in its own colors.",
@@ -103,10 +107,6 @@ const std::vector<Option> kOptions = {
      "Player 2's crosshair. (In the game itself player 1's shots and sparks are blue, player 2's red.) "
      "A custom crosshair image is shown in its own colors.",
      {{"ff2828", "Red"}, {"288cff", "Blue"}, {"28dc3c", "Green"}, {"ffdc28", "Yellow"}, {"ff8c1e", "Orange"}, {"b450ff", "Purple"}, {"ff64c8", "Pink"}, {"28e6e6", "Cyan"}, {"ffffff", "White"}}, "288cff"},
-    {"crosshair_size", "VC3_CROSSHAIR_SIZE", "Display", "Crosshair size",
-     "Relative to the window's height (the screen's when fullscreen); 100% is 5% of it across.",
-     {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}, {"2.5", "250%"},
-      {"3", "300%"}}, "1"},
     // Custom crosshair images (file paths; empty: the built-in crosshair). Edited by their own launcher rows.
     {"crosshair_image_p1", "VC3_CROSSHAIR_IMAGE_P1", "Display", "", "", {}, ""},
     {"crosshair_image_p2", "VC3_CROSSHAIR_IMAGE_P2", "Display", "", "", {}, ""},
