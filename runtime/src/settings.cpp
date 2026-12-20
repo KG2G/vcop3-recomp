@@ -337,6 +337,11 @@ const std::vector<Option> kOptions = {
     {"skip_launcher", nullptr, "Launcher", "Launcher at start",
      "Skip it: the game starts straight away. Turn it back on in the pause menu's Options, or start the program "
      "with --launcher.", {{"0", "Show"}, {"1", "Skip it"}}, "0"},
+    {"menu_language", nullptr, "Launcher", "Menu language",
+     "The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). "
+     "System: the language your system is set to.",
+     {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
+      {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"}}, "auto"},
 };
 
 std::string trim(const std::string& s) {

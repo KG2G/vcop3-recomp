@@ -40,6 +40,7 @@
 #include "kernel/ps.h"
 #include "install.h"
 #include "updater.h"
+#include "i18n.h"
 #include "pause.h"
 #include "netplay.h"
 #include "pause_menu.h"
@@ -114,6 +115,7 @@ int main(int argc, char** argv) {
     // project root above the executable if either has the game or is a source checkout, otherwise
     // the per-user data folder (installed builds: ~/.local/share/vcop3-recomp/vcop3-recomp/).
     if (!no_settings) settings::load();
+    i18n::set_language(settings::get("menu_language"));  // (the pause menu's texts)
     pause_menu::set_saving(!no_settings);  // (the pause menu saves its changes to settings.ini)
     if (!no_settings && !settings::get("install_dir").empty()) {
         install::use_location(settings::get("install_dir"));  // the player's chosen folder

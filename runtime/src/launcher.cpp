@@ -27,9 +27,48 @@
 #include "updater.h"
 #include "io/input.h"
 #include "settings.h"
+#include "i18n.h"
 
 namespace vc3::launcher {
 namespace {
+
+// A status message made elsewhere (install, netplay) in the menu language: whole messages by their text, the ones
+// with a name or number in them by their pattern. Others (errors with file names, hashes) stay in English.
+std::string tr_msg(const std::string& m) {
+    struct Pattern { const char* pre; const char* post; const char* fmt; };
+    static const Pattern kPatterns[] = {
+        {"Checking ", "", "Checking %s"},
+        {"Building the game (", "%)", "Building the game (%s%%)"},
+        {"Waiting for the other player on port ", "", "Waiting for the other player on port %s"},
+        {"Connecting to ", "...", "Connecting to %s..."},
+        {"", " tried to join with a different version", "%s tried to join with a different version"},
+        {"", " joined", "%s joined"},
+        {"Couldn't find the address ", "", "Couldn't find the address %s"},
+    };
+    if (i18n::language() == i18n::Lang::kEn || m.empty()) return m;
+    if (const char* t = tr(m.c_str()); t != m.c_str()) return t;
+    for (const Pattern& p : kPatterns) {
+        const size_t a = std::strlen(p.pre), b = std::strlen(p.post);
+        if (m.size() > a + b && !m.compare(0, a, p.pre) && !m.compare(m.size() - b, b, p.post)) {
+            char buf[512];
+            std::snprintf(buf, sizeof buf, tr(p.fmt), m.substr(a, m.size() - a - b).c_str());
+            return buf;
+        }
+    }
+    return m;
+}
+// (The whole messages netplay.cpp / install.cpp make, listed for tools/i18n.py.)
+[[maybe_unused]] const char* const kMessages[] = {
+    N_("Unpacking files"), N_("Verifying"), N_("Game files installed"),
+    N_("The other player left"), N_("The host closed the lobby"), N_("Timed out: nothing heard from the other player"),
+    N_("Connection lost"), N_("The host is running a different version of the game: use the same release"),
+    N_("No answer from the host. Check the address and the port; the host's firewall must allow UDP on that port "
+       "(and over the internet, the host's router must forward it)."),
+    N_("Windows networking didn't start"), N_("Couldn't open a network socket"),
+    N_("The port after ':' isn't a number from 1 to 65535"), N_("Enter the host's IP address"),
+    N_("Game files not installed"), N_("work/fs/vc3.xbe is a different version than this build was made from"),
+    N_("The host already has a player"), N_("The other player went back to the lobby"),
+};
 
 // Vulkan is offered only when the build includes it.
 bool vulkan_built() {
@@ -238,7 +277,9 @@ struct Capture {
 constexpr Uint64 kCaptureMs = 5000;
 std::string capture_prompt() {
     const Uint64 left = kCaptureMs - std::min(kCaptureMs, SDL_GetTicks() - g_cap.since);
-    return "Press a key, mouse or gamepad button (cancels in " + std::to_string((left + 999) / 1000) + " s)";
+    char b[160];
+    std::snprintf(b, sizeof b, tr("Press a key, mouse or gamepad button (cancels in %d s)"), int((left + 999) / 1000));
+    return b;
 }
 std::vector<SDL_Gamepad*> g_pads;
 
@@ -252,9 +293,9 @@ std::string pretty(const std::string& tok) {
         static const char* const kStick[][2] = {{"nup", "up"}, {"ndown", "down"}, {"nleft", "left"}, {"nright", "right"}};
         for (const auto& st : kStick)
             if (n == st[0]) return std::string("Nunchuk stick ") + st[1];
-        return "Mouse " + n;
+        return std::string(tr("Mouse")) + " " + n;
     }
-    if (k == "pad") return "Pad " + n;
+    if (k == "pad") return std::string(tr("Pad")) + " " + n;
     return tok;
 }
 std::string pretty_list(const std::string& s) {
@@ -267,7 +308,7 @@ std::string pretty_list(const std::string& s) {
         out += pretty(s.substr(i, j - i));
         i = j + 1;
     }
-    return out.empty() ? "(none)" : out;
+    return out.empty() ? tr("(none)") : out;
 }
 std::string key_of(int p, const char* what) { return "p" + std::to_string(p + 1) + "_" + what; }
 
@@ -314,17 +355,17 @@ void controls_page(float label_w) {
         const std::string cur = settings::get(o.key);
         const char* lab = cur.c_str();
         for (const auto& c : o.choices)
-            if (cur == c.value) lab = c.label;
+            if (cur == c.value) lab = tr(c.label);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(o.label);
+        ImGui::TextUnformatted(tr(o.label));
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##opt", lab)) {
             for (const auto& c : o.choices)
-                if (ImGui::Selectable(c.label, cur == c.value)) settings::set(o.key, c.value);
+                if (ImGui::Selectable(tr(c.label), cur == c.value)) settings::set(o.key, c.value);
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o.help);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", tr(o.help));
         ImGui::PopID();
         if (!std::strcmp(o.key, "calibration")) {
             // The calibrations the game-start calibration screen saved (hooks.cpp aim_calibrated): a line
@@ -346,7 +387,7 @@ void controls_page(float label_w) {
                 const bool saved = !lines[p].empty();
                 ImGui::PushID(p);
                 ImGui::BeginDisabled(!saved);
-                if (ImGui::Button(p ? "Reset P2 aim" : "Reset P1 aim")) {
+                if (ImGui::Button(p ? tr("Reset P2 aim") : tr("Reset P1 aim"))) {
                     lines[p].clear();
                     std::error_code ec;
                     if (lines[0].empty() && lines[1].empty()) std::filesystem::remove(cal, ec);
@@ -357,13 +398,13 @@ void controls_page(float label_w) {
                 }
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
-                    tooltip("Player %d: %s", p + 1,
-                            saved ? "forgets the calibration saved from the calibration screen: aiming goes back to "
-                                    "default (the test menu's GUN ADJUSTMENT)."
-                                  : "no calibration saved: aiming is default (the test menu's GUN ADJUSTMENT).");
+                    tooltip(tr("Player %d: %s"), p + 1,
+                            saved ? tr("forgets the calibration saved from the calibration screen: aiming goes back to "
+                                       "default (the test menu's GUN ADJUSTMENT).")
+                                  : tr("no calibration saved: aiming is default (the test menu's GUN ADJUSTMENT)."));
                 if (saved) {
                     ImGui::SameLine();
-                    ImGui::TextDisabled("calibrated");
+                    ImGui::TextDisabled(tr("calibrated"));
                 }
                 ImGui::PopID();
                 if (p == 0) ImGui::SameLine(0.0f, 2.0f * ImGui::GetStyle().ItemSpacing.x);
@@ -384,39 +425,39 @@ void controls_page(float label_w) {
     const bool one_player = netplay::status().state == netplay::State::Connected;
     for (int p = 0; p < (one_player ? 1 : 2); ++p) {
         ImGui::Spacing();
-        ImGui::SeparatorText(one_player ? "Your controls (netplay)" : p == 0 ? "Player 1" : "Player 2");
+        ImGui::SeparatorText(one_player ? tr("Your controls (netplay)") : p == 0 ? tr("Player 1") : tr("Player 2"));
         ImGui::PushID(p);
         // Aim device
         const std::string aim = settings::get(key_of(p, "aim").c_str());
         std::string aim_label = aim;
         for (const auto& d : devices)
-            if (d.id == aim) aim_label = d.label;
+            if (d.id == aim) aim_label = tr(d.label.c_str());
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Aiming device");
+        ImGui::TextUnformatted(tr("Aiming device"));
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##aim", aim_label.c_str())) {
             for (const auto& d : devices)
-                if (ImGui::Selectable(d.label.c_str(), d.id == aim)) settings::set(key_of(p, "aim").c_str(), d.id);
+                if (ImGui::Selectable(tr(d.label.c_str()), d.id == aim)) settings::set(key_of(p, "aim").c_str(), d.id);
             ImGui::EndCombo();
         }
         if (aim == "none") {  // (the player is off: no gamepad, settings or buttons to show)
             ImGui::SetCursorPosX(label_w);
-            ImGui::TextColored(ImVec4(0.62f, 0.66f, 0.74f, 1.0f), "This player is off: no aiming and no buttons.");
+            ImGui::TextColored(ImVec4(0.62f, 0.66f, 0.74f, 1.0f), tr("This player is off: no aiming and no buttons."));
             ImGui::PopID();
             continue;
         }
         // Gamepad slot
         const std::string pad = settings::get(key_of(p, "pad").c_str());
         auto pad_label = [](int slot) {
-            if (slot == 0) return std::string("None");
-            std::string l = "Gamepad " + std::to_string(slot);
+            if (slot == 0) return std::string(tr("None"));
+            std::string l = std::string(tr("Gamepad")) + " " + std::to_string(slot);
             if (slot >= 1 && slot <= int(g_pads.size())) l += std::string(" - ") + SDL_GetGamepadName(g_pads[size_t(slot - 1)]);
-            else l += " (not connected)";
+            else l += tr(" (not connected)");
             return l;
         };
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Gamepad");
+        ImGui::TextUnformatted(tr("Gamepad"));
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##pad", pad_label(std::atoi(pad.c_str())).c_str())) {
@@ -432,8 +473,8 @@ void controls_page(float label_w) {
             ImGui::SetCursorPosX(label_w);
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
-                               p == 0 ? "This gamepad is also selected for player 2."
-                                      : "This gamepad is also selected for player 1: player 1's rumble and adaptive trigger settings are used for it.");
+                               p == 0 ? tr("This gamepad is also selected for player 2.")
+                                      : tr("This gamepad is also selected for player 1: player 1's rumble and adaptive trigger settings are used for it."));
             ImGui::PopTextWrapPos();
         }
         // Stick settings: only while this player aims with a gamepad stick (the aim speed also for keys); the mouse
@@ -477,17 +518,17 @@ void controls_page(float label_w) {
             const std::string cur = settings::get(o->key);
             const char* lab = cur.c_str();
             for (const auto& c : o->choices)
-                if (cur == c.value) lab = c.label;
+                if (cur == c.value) lab = tr(c.label);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(o->label);
+            ImGui::TextUnformatted(tr(o->label));
             ImGui::SameLine(label_w);
             ImGui::SetNextItemWidth(-1);
             if (ImGui::BeginCombo("##opt", lab)) {
                 for (const auto& c : o->choices)
-                    if (ImGui::Selectable(c.label, cur == c.value)) settings::set(o->key, c.value);
+                    if (ImGui::Selectable(tr(c.label), cur == c.value)) settings::set(o->key, c.value);
                 ImGui::EndCombo();
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", o->help);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", tr(o->help));
             ImGui::PopID();
         }
         // Buttons. Recenter (the last action) first, right under the gyro settings, and only while gyro aiming is on.
@@ -499,9 +540,9 @@ void controls_page(float label_w) {
             const std::string k = key_of(p, io::input::kActions[a]);
             const bool cap = g_cap.player == p && g_cap.action == a;
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(io::input::kActionLabels[a]);
+            ImGui::TextUnformatted(tr(io::input::kActionLabels[a]));
             ImGui::SameLine(label_w);
-            const float bw = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2;
+            const float bw = ImGui::CalcTextSize(tr("Clear")).x + ImGui::GetStyle().FramePadding.x * 2;
             const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + ImGui::GetStyle().ItemSpacing.x);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
             ImGui::Button(cap ? capture_prompt().c_str() : pretty_list(settings::get(k.c_str())).c_str(),
@@ -509,14 +550,14 @@ void controls_page(float label_w) {
             ImGui::PopStyleVar();
             if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", pretty_list(settings::get(k.c_str())).c_str());
             ImGui::SameLine();
-            if (ImGui::Button("Set", ImVec2(bw, 0))) g_cap = {p, a, false, SDL_GetTicks()};
+            if (ImGui::Button(tr("Set"), ImVec2(bw, 0))) g_cap = {p, a, false, SDL_GetTicks()};
             ImGui::SameLine();
             if (ImGui::Button("+", ImVec2(bw, 0))) g_cap = {p, a, true, SDL_GetTicks()};
             ImGui::SameLine();
-            if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k.c_str(), "");
+            if (ImGui::Button(tr("Clear"), ImVec2(bw, 0))) settings::set(k.c_str(), "");
             ImGui::PopID();
         }
-        if (ImGui::Button("Reset to defaults")) {
+        if (ImGui::Button(tr("Reset to defaults"))) {
             for (int a = 0; a < io::input::kActionCount; ++a)
                 settings::set(key_of(p, io::input::kActions[a]).c_str(), io::input::default_binding(p, io::input::kActions[a]));
             settings::set(key_of(p, "aim").c_str(), p == 0 ? "mouse" : "pad");
@@ -526,58 +567,58 @@ void controls_page(float label_w) {
     }
     // Cabinet buttons
     ImGui::Spacing();
-    ImGui::SeparatorText("Cabinet");
+    ImGui::SeparatorText(tr("Cabinet"));
     for (const int c : {0, 1, 2, 4}) {
         const char* k = cabinet_key(c);
         ImGui::PushID(k);
         const bool cap = g_cap.player == 2 && g_cap.action == c;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(c == 0 ? "Test (operator menu)" : c == 1 ? "Service" : c == 2 ? "Pause menu" : "Exit game");
+        ImGui::TextUnformatted(c == 0 ? tr("Test (operator menu)") : c == 1 ? tr("Service") : c == 2 ? tr("Pause menu") : tr("Exit game"));
         ImGui::SameLine(label_w);
-        const float bw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
+        const float bw = ImGui::CalcTextSize(tr("Default")).x + ImGui::GetStyle().FramePadding.x * 2;
         const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + ImGui::GetStyle().ItemSpacing.x);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         const std::string bound = settings::get(k);
-        ImGui::Button(cap ? capture_prompt().c_str() : bound.empty() ? "(none)" : pretty_list(bound).c_str(),
+        ImGui::Button(cap ? capture_prompt().c_str() : bound.empty() ? tr("(none)") : pretty_list(bound).c_str(),
                       ImVec2(tw, 0));
         if (c == 4 && !cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            tooltip("Closes the game at once, without a menu (handy with frontends). A key or gamepad button; "
-                    "none by default.");
+            tooltip(tr("Closes the game at once, without a menu (handy with frontends). A key or gamepad button; "
+                    "none by default."));
         ImGui::PopStyleVar();
         ImGui::SameLine();
-        if (ImGui::Button("Set", ImVec2(bw, 0))) g_cap = {2, c, false, SDL_GetTicks()};
+        if (ImGui::Button(tr("Set"), ImVec2(bw, 0))) g_cap = {2, c, false, SDL_GetTicks()};
         ImGui::SameLine();
         if (ImGui::Button("+", ImVec2(bw, 0))) g_cap = {2, c, true, SDL_GetTicks()};
         ImGui::SameLine();
         if (c != 2) {
-            if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k, "");
-        } else if (ImGui::Button("Default", ImVec2(bw, 0))) {
+            if (ImGui::Button(tr("Clear"), ImVec2(bw, 0))) settings::set(k, "");
+        } else if (ImGui::Button(tr("Default"), ImVec2(bw, 0))) {
             for (const auto& o : settings::options())
                 if (!std::strcmp(o.key, "pause")) settings::set(k, o.def);
         }
         ImGui::PopID();
     }
     ImGui::Spacing();
-    ImGui::TextWrapped("Mouse buttons are the buttons of the player's aim device (the system mouse, or the chosen "
+    ImGui::TextWrapped(tr("Mouse buttons are the buttons of the player's aim device (the system mouse, or the chosen "
                        "mouse / lightgun / Wiimote: Set, then press the Wiimote's or its Nunchuk's button). Pad buttons are the player's gamepad. F2 / F3: test / service. Pause menu: "
-                       "Esc or the gamepad's guide button by default (any gamepad). Exit game: closes the game at once (none by default).");
+                       "Esc or the gamepad's guide button by default (any gamepad). Exit game: closes the game at once (none by default)."));
 #ifdef _WIN32
-    ImGui::TextWrapped("Separate mice, lightguns and Wiimotes: Windows moves its cursor with every mouse, so give each "
+    ImGui::TextWrapped(tr("Separate mice, lightguns and Wiimotes: Windows moves its cursor with every mouse, so give each "
                        "player their own device instead of pairing one with \"System mouse\". Wiimote support on Windows "
-                       "is experimental: pair them with Windows over Bluetooth first.");
+                       "is experimental: pair them with Windows over Bluetooth first."));
 #endif
     if (!denied.empty()) {  // devices seen but not allowed to be opened
         std::string names;
         for (const std::string& n : denied) names += (names.empty() ? "" : ", ") + n;
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
-                           "Can't open: %s. Add yourself to the 'input' group (sudo usermod -aG input $USER), then log "
-                           "out and back in.", names.c_str());
+                           tr("Can't open: %s. Add yourself to the 'input' group (sudo usermod -aG input $USER), then log "
+                           "out and back in."), names.c_str());
         ImGui::PopTextWrapPos();
     } else if (!raw_ok)
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
-                           "Individual mice and lightguns can't be read: add yourself to the 'input' group\n"
-                           "(sudo usermod -aG input $USER), then log out and back in.");
+                           tr("Individual mice and lightguns can't be read: add yourself to the 'input' group\n"
+                           "(sudo usermod -aG input $USER), then log out and back in."));
 }
 
 // ---------------------------------------------------------------- game files page
@@ -588,7 +629,7 @@ void SDLCALL on_pick(void* which, const char* const* list, int);
 
 // The crosshair image rows of the Display section (a file per player; empty: the built-in crosshair).
 void crosshair_image_rows(SDL_Window* win, float label_w) {
-    static const SDL_DialogFileFilter kImages[] = {{"Images", "png;bmp;tga;jpg;jpeg;gif"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter kImages[] = {{tr("Images"), "png;bmp;tga;jpg;jpeg;gif"}, {tr("All files"), "*"}};
     for (int p = 0; p < 2; ++p) {
         const char* key = p == 0 ? "crosshair_image_p1" : "crosshair_image_p2";
         {
@@ -602,29 +643,29 @@ void crosshair_image_rows(SDL_Window* win, float label_w) {
         const bool locked = settings::overridden(key);
         ImGui::PushID(p);
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("Crosshair image P%d", p + 1);
+        ImGui::Text(tr("Crosshair image P%d"), p + 1);
         const char* help = "An image (PNG, BMP, TGA, JPG or GIF) drawn as this player's crosshair, centred on the aim. "
                            "One larger than the crosshair size is scaled down to fit (Crosshair size sets how big); a "
                            "smaller one is drawn pixel for pixel. Transparent parts stay see-through. None: the standard "
                            "crosshair (in this player's crosshair colour).";
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", help);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", tr(help));
         ImGui::SameLine(label_w);
-        const float bw = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
-        std::string shown = "(none: the standard crosshair)";
+        const float bw = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::GetStyle().FramePadding.x * 2;
+        std::string shown = tr("(none: the standard crosshair)");
         if (!cur.empty()) {
             shown = std::filesystem::path(cur).filename().string();
             int w = 0, h = 0;
             shown += vc3::gpu::crosshair::probe(cur.c_str(), w, h) ? " (" + std::to_string(w) + "x" + std::to_string(h) + ")"
-                                                         : " (can't be read: the standard crosshair is used)";
+                                                         : tr(" (can't be read: the standard crosshair is used)");
         }
         ImGui::BeginDisabled(locked);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ImGui::GetStyle().ItemSpacing.x);
         char buf[512];
         std::snprintf(buf, sizeof buf, "%s", shown.c_str());
         ImGui::InputText("##img", buf, sizeof buf, ImGuiInputTextFlags_ReadOnly);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", cur.empty() ? help : cur.c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) tooltip("%s", cur.empty() ? tr(help) : cur.c_str());
         ImGui::SameLine();
-        if (ImGui::Button("Browse...", ImVec2(bw, 0)))
+        if (ImGui::Button(tr("Browse..."), ImVec2(bw, 0)))
             SDL_ShowOpenFileDialog(on_pick, reinterpret_cast<void*>(intptr_t(3 + p)), win, kImages, 2, nullptr, false);
         ImGui::EndDisabled();
         ImGui::PopID();
@@ -698,39 +739,39 @@ void game_files_page(SDL_Window* win, float label_w) {
     std::string why;
     const bool ok = pr.state != 1 && install::installed(&why);
     ImGui::Spacing();
-    if (ok) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Game files installed and verified.");
-    else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s.", why.empty() ? "Installing" : why.c_str());
+    if (ok) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("Game files installed and verified."));
+    else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s.", why.empty() ? tr("Installing") : tr_msg(why).c_str());
     ImGui::Spacing();
-    ImGui::TextWrapped("Virtua Cop 3 needs a dump of the game you legally own: the vcop3 zip with the "
+    ImGui::TextWrapped(tr("Virtua Cop 3 needs a dump of the game you legally own: the vcop3 zip with the "
                        "security chip data (317-0354-com.data) and the GD-ROM image gdx-0003b.chd. They are "
-                       "checked by SHA-1, then the game is built and unpacked (about 500 MB).");
+                       "checked by SHA-1, then the game is built and unpacked (about 500 MB)."));
     ImGui::Spacing();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Pick them below:");
+    ImGui::TextUnformatted(tr("Pick them below:"));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Look again")) {  // (files next to the program are filled in)
+    if (ImGui::SmallButton(tr("Look again"))) {  // (files next to the program are filled in)
         const install::Files f = install::find();
         if (!f.pic.empty()) g_files.pic = f.pic;
         if (!f.chd.empty()) g_files.chd = f.chd;
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-        tooltip("Fill in the files if they are in the program's folder.");
+        tooltip(tr("Fill in the files if they are in the program's folder."));
     ImGui::Spacing();
-    static const SDL_DialogFileFilter kZip[] = {{"vcop3 zip or PIC data", "zip;data"}, {"All files", "*"}};
-    static const SDL_DialogFileFilter kChd[] = {{"GD-ROM image (CHD)", "chd"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter kZip[] = {{tr("vcop3 zip or PIC data"), "zip;data"}, {tr("All files"), "*"}};
+    static const SDL_DialogFileFilter kChd[] = {{tr("GD-ROM image (CHD)"), "chd"}, {tr("All files"), "*"}};
     for (int i = 0; i < 2; ++i) {
         ImGui::PushID(i);
         std::string& path = i == 0 ? g_files.pic : g_files.chd;
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(i == 0 ? "vcop3.zip" : "gdx-0003b.chd");
         ImGui::SameLine(label_w);
-        const float bw = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
+        const float bw = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ImGui::GetStyle().ItemSpacing.x);
         char buf[1024];
         std::snprintf(buf, sizeof buf, "%s", path.c_str());
         if (ImGui::InputText("##path", buf, sizeof buf)) path = buf;
         ImGui::SameLine();
-        if (ImGui::Button("Browse...", ImVec2(bw, 0)))
+        if (ImGui::Button(tr("Browse..."), ImVec2(bw, 0)))
             SDL_ShowOpenFileDialog(on_pick, reinterpret_cast<void*>(intptr_t(i)), win, i == 0 ? kZip : kChd, 2,
                                    install::program_dir().c_str(), false);
         ImGui::PopID();
@@ -738,10 +779,10 @@ void game_files_page(SDL_Window* win, float label_w) {
     // Install location
     {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Install to");
+        ImGui::TextUnformatted(tr("Install to"));
         ImGui::SameLine(label_w);
-        const float bw = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
-        const float dw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
+        const float bw = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::GetStyle().FramePadding.x * 2;
+        const float dw = ImGui::CalcTextSize(tr("Default")).x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - dw - 2 * ImGui::GetStyle().ItemSpacing.x);
         // A typed folder applies when the field is left (Enter, Tab or a click elsewhere); while it
         // is being edited it isn't refreshed from the setting (it used to snap back unless Enter was
@@ -757,35 +798,35 @@ void game_files_page(SDL_Window* win, float label_w) {
             apply_location(buf);  // everything goes there (portable)
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            tooltip("Where everything goes: the game files (about 500 MB, with saves and shader caches),\n"
+            tooltip(tr("Where everything goes: the game files (about 500 MB, with saves and shader caches),\n"
                               "settings.ini and vc3.log. A folder of your own keeps it all together (portable);\n"
                               "Default is the per-user data folder. After changing it, press INSTALL (or move the\n"
-                              "work folder over).");
+                              "work folder over)."));
         ImGui::SameLine();
-        if (ImGui::Button("Browse...##loc", ImVec2(bw, 0)) && pr.state != 1)
+        if (ImGui::Button(tr("Browse...##loc"), ImVec2(bw, 0)) && pr.state != 1)
             SDL_ShowOpenFolderDialog(on_pick, reinterpret_cast<void*>(intptr_t(2)), win, install::location().c_str(), false);
         ImGui::SameLine();
-        if (ImGui::Button("Default", ImVec2(dw, 0)) && pr.state != 1) {
+        if (ImGui::Button(tr("Default"), ImVec2(dw, 0)) && pr.state != 1) {
             apply_location("");
         }
         if (g_location_failed)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Can't write to that folder: pick one you can write to.");
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Can't write to that folder: pick one you can write to."));
     }
     ImGui::Spacing();
     // Installing starts from the INSTALL button below; here only a reinstall.
     const bool busy = pr.state == 1;
     if (ok) {
         ImGui::BeginDisabled(busy || g_files.pic.empty() || g_files.chd.empty());
-        if (ImGui::Button("Reinstall", ImVec2(ImGui::CalcTextSize("Reinstall").x * 2, 0))) {
+        if (ImGui::Button(tr("Reinstall"), ImVec2(ImGui::CalcTextSize(tr("Reinstall")).x * 2, 0))) {
             settings::save();  // keep the chosen install folder even if the launcher is closed afterwards
             install::start(g_files);
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
-            tooltip("Install the game files again from the zip and CHD above.");
+            tooltip(tr("Install the game files again from the zip and CHD above."));
     } else if (!busy && pr.state != 3) {
-        ImGui::TextDisabled(g_files.pic.empty() || g_files.chd.empty() ? "Pick both files, then press INSTALL."
-                                                                       : "Press INSTALL below.");
+        ImGui::TextDisabled(g_files.pic.empty() || g_files.chd.empty() ? tr("Pick both files, then press INSTALL.")
+                                                                       : tr("Press INSTALL below."));
     }
     if (pr.state != 0) {
         std::string msg;
@@ -794,7 +835,8 @@ void game_files_page(SDL_Window* win, float label_w) {
             msg = pr.message;
         }
         if (ok) ImGui::SameLine();
-        ImGui::ProgressBar(pr.fraction, ImVec2(-1, 0), pr.state == 1 ? nullptr : (pr.state == 2 ? "Done" : "Failed"));
+        ImGui::ProgressBar(pr.fraction, ImVec2(-1, 0), pr.state == 1 ? nullptr : (pr.state == 2 ? tr("Done") : tr("Failed")));
+        msg = tr_msg(msg);
         if (pr.state == 3) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", msg.c_str());
         else ImGui::TextDisabled("%s", msg.c_str());
     }
@@ -817,9 +859,9 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
     const std::string cur = v == netplay::kMenu ? "menu" : std::to_string(v);
     std::string cur_label = cur;
     for (const auto& c : opt->choices)
-        if (cur == c.value) cur_label = c.label;
+        if (cur == c.value) cur_label = tr(c.label);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(opt->label);
+    ImGui::TextUnformatted(tr(opt->label));
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(-1.0f);
     bool changed = false;
@@ -827,7 +869,7 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
     if (ImGui::BeginCombo((std::string("##np_") + key).c_str(), cur_label.c_str())) {
         for (const auto& c : opt->choices) {
             const bool sel = cur == c.value;
-            if (ImGui::Selectable(c.label, sel)) {
+            if (ImGui::Selectable(tr(c.label), sel)) {
                 v = !std::strcmp(c.value, "menu") ? netplay::kMenu : uint8_t(std::atoi(c.value));
                 changed = true;
             }
@@ -836,7 +878,7 @@ bool np_option_row(const char* key, uint8_t& v, float label_w, bool enabled) {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
-    if (*opt->help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", opt->help);
+    if (*opt->help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", tr(opt->help));
     return changed;
 }
 
@@ -850,22 +892,22 @@ void np_lobby(float label_w) {
     const np::Status st = np::status();
     np::Lobby l = st.lobby;
     const bool host = st.is_host;
-    ImGui::TextColored(kNpGood, "%s %s", host ? "Hosting for" : "Connected to", st.peer_name.c_str());
+    ImGui::TextColored(kNpGood, "%s %s", host ? tr("Hosting for") : tr("Connected to"), st.peer_name.c_str());
     ImGui::SameLine();
-    if (st.ping_ms >= 0) ImGui::TextColored(kNpMuted, "  round trip %d ms", st.ping_ms);
-    else ImGui::TextColored(kNpMuted, "  measuring the connection...");
+    if (st.ping_ms >= 0) ImGui::TextColored(kNpMuted, tr("  round trip %d ms"), st.ping_ms);
+    else ImGui::TextColored(kNpMuted, tr("  measuring the connection..."));
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(kNpMuted, host ? "You choose the settings for both games. When you're both ready, press Start."
-                                      : "The host chooses the settings for both games. Press Ready when you are.");
+    ImGui::TextColored(kNpMuted, "%s", host ? tr("You choose the settings for both games. When you're both ready, press Start.")
+                                            : tr("The host chooses the settings for both games. Press Ready when you are."));
     ImGui::PopTextWrapPos();
     bool changed = false;
     const bool can = host && !l.starting;
-    ImGui::SeparatorText("Players");
+    ImGui::SeparatorText(tr("Players"));
     {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Player 1 (left)");
+        ImGui::TextUnformatted(tr("Player 1 (left)"));
         ImGui::SameLine(label_w);
-        const char* names[2] = {host ? "You" : st.peer_name.c_str(), host ? st.peer_name.c_str() : "You"};
+        const char* names[2] = {host ? tr("You") : st.peer_name.c_str(), host ? st.peer_name.c_str() : tr("You")};
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::BeginDisabled(!can);
         const int p1 = l.host_slot;  // 0: the host is Player 1
@@ -878,26 +920,30 @@ void np_lobby(float label_w) {
     }
     {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Input delay");
+        ImGui::TextUnformatted(tr("Input delay"));
         ImGui::SameLine(label_w);
-        std::string cur = l.delay_auto ? "Automatic (now " + std::to_string(np::input_delay_frames(st)) + " frames)"
-                                       : std::to_string(l.delay_frames) + (l.delay_frames == 1 ? " frame" : " frames");
+        char cur_b[96];
+        if (l.delay_auto) std::snprintf(cur_b, sizeof cur_b, tr("Automatic (now %d frames)"), np::input_delay_frames(st));
+        else std::snprintf(cur_b, sizeof cur_b, l.delay_frames == 1 ? tr("%d frame") : tr("%d frames"), l.delay_frames);
+        std::string cur = cur_b;
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::BeginDisabled(!can);
         if (ImGui::BeginCombo("##np_delay", cur.c_str())) {
-            if (ImGui::Selectable("Automatic (from the connection)", l.delay_auto)) l.delay_auto = 1, changed = true;
+            if (ImGui::Selectable(tr("Automatic (from the connection)"), l.delay_auto)) l.delay_auto = 1, changed = true;
             for (int f = 1; f <= 10; ++f) {
-                const std::string t = std::to_string(f) + (f == 1 ? " frame" : " frames");
+                char t_b[48];
+                std::snprintf(t_b, sizeof t_b, f == 1 ? tr("%d frame") : tr("%d frames"), f);
+                const std::string t = t_b;
                 if (ImGui::Selectable(t.c_str(), !l.delay_auto && l.delay_frames == f)) l.delay_auto = 0, l.delay_frames = uint8_t(f), changed = true;
             }
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
-            tooltip("Your shots and moves take effect this many frames later, on both screens alike (one frame is 1/60 s).\n"
-                    "Automatic follows the connection: more for a slower one.");
+            tooltip(tr("Your shots and moves take effect this many frames later, on both screens alike (one frame is 1/60 s).\n"
+                    "Automatic follows the connection: more for a slower one."));
     }
-    ImGui::SeparatorText("Game");
+    ImGui::SeparatorText(tr("Game"));
     bool lobby_custom = false;
     {  // Difficulty preset: whichever preset the four rows below match (else Custom); choosing one sets them.
         const settings::Option* opt = nullptr;
@@ -907,22 +953,22 @@ void np_lobby(float label_w) {
         auto as_text = [](uint8_t v) { return v == netplay::kMenu ? std::string("menu") : std::to_string(v); };
         static bool np_custom = false;  // (Custom chosen here: its rows show though they match a preset)
         const char* cur = "custom";
-        const char* cur_label = "Custom";
+        const char* cur_label = tr("Custom");
         for (const auto& c : opt->choices)
             if (const char* const* pv = settings::preset_values(c.value)) {
                 bool match = true;
                 for (int i = 0; i < 4; ++i) match &= as_text(*vals[i]) == pv[i];
-                if (match && !(np_custom && can)) cur = c.value, cur_label = c.label;
+                if (match && !(np_custom && can)) cur = c.value, cur_label = tr(c.label);
             }
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(opt->label);
+        ImGui::TextUnformatted(tr(opt->label));
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::BeginDisabled(!can);
         if (ImGui::BeginCombo("##np_difficulty_preset", cur_label)) {
             for (const auto& c : opt->choices) {
                 const bool sel = !std::strcmp(cur, c.value);
-                if (ImGui::Selectable(c.label, sel) && !sel) {
+                if (ImGui::Selectable(tr(c.label), sel) && !sel) {
                     np_custom = !settings::preset_values(c.value);
                     if (const char* const* pv = settings::preset_values(c.value)) {
                         for (int i = 0; i < 4; ++i) *vals[i] = uint8_t(std::atoi(pv[i]));
@@ -934,7 +980,7 @@ void np_lobby(float label_w) {
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", opt->help);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) tooltip("%s", tr(opt->help));
         lobby_custom = !std::strcmp(cur, "custom");
     }
     if (lobby_custom) {  // (the difficulty's four: only for Custom)
@@ -944,7 +990,7 @@ void np_lobby(float label_w) {
         changed |= np_option_row("gun_looseness", l.looseness, label_w, can);
     }
     changed |= np_option_row("region", l.region, label_w, can);
-    ImGui::SeparatorText("Cheats");
+    ImGui::SeparatorText(tr("Cheats"));
     struct Bit { const char* key; uint8_t bit; };
     for (const Bit& b : {Bit{"cheat_ammo", np::kCheatAmmo}, Bit{"cheat_lives", np::kCheatLives}, Bit{"cheat_slowmo", np::kCheatSlowmo},
                          Bit{"cheat_final", np::kCheatFinal}}) {
@@ -965,21 +1011,21 @@ void np_lobby(float label_w) {
     ImGui::Separator();
     const bool my_ready = host ? l.host_ready : l.guest_ready, their_ready = host ? l.guest_ready : l.host_ready;
     if (l.starting) {
-        ImGui::TextColored(kNpGood, "Starting...");
+        ImGui::TextColored(kNpGood, tr("Starting..."));
     } else {
         if (g_np_focus_ready) g_np_focus_ready = false, ImGui::SetKeyboardFocusHere(), ImGui::SetNavCursorVisible(true);
-        if (ImGui::Button(my_ready ? "Not ready" : "Ready")) np::set_ready(!my_ready);
+        if (ImGui::Button(my_ready ? tr("Not ready") : tr("Ready"))) np::set_ready(!my_ready);
         ImGui::SameLine();
-        ImGui::TextColored(my_ready ? kNpGood : kNpMuted, my_ready ? "You're ready." : "You're not ready.");
+        ImGui::TextColored(my_ready ? kNpGood : kNpMuted, my_ready ? tr("You're ready.") : tr("You're not ready."));
         ImGui::SameLine();
-        ImGui::TextColored(their_ready ? kNpGood : kNpMuted, "%s %s ready.", st.peer_name.c_str(), their_ready ? "is" : "isn't");
+        ImGui::TextColored(their_ready ? kNpGood : kNpMuted, their_ready ? tr("%s is ready.") : tr("%s isn't ready."), st.peer_name.c_str());
         if (host) {
             ImGui::BeginDisabled(!(my_ready && their_ready));
-            if (ImGui::Button("Start")) np::start();
+            if (ImGui::Button(tr("Start"))) np::start();
             ImGui::EndDisabled();
             ImGui::SameLine();
         }
-        if (ImGui::Button("Leave")) g_np_resume.clear(), np::disconnect();
+        if (ImGui::Button(tr("Leave"))) g_np_resume.clear(), np::disconnect();
     }
 }
 
@@ -996,7 +1042,7 @@ void netplay_resume() {
         init = true;
         if (const char* e = std::getenv("VC3_NETPLAY_RESUME")) resume = e;
         if (const char* e = std::getenv("VC3_NETPLAY_NAME")) name = e;
-        if (const char* e = std::getenv("VC3_NETPLAY_MESSAGE")) g_np_note = e;
+        if (const char* e = std::getenv("VC3_NETPLAY_MESSAGE")) g_np_note = tr_msg(e);
         for (const char* e : {"VC3_NETPLAY_RESUME", "VC3_NETPLAY_NAME", "VC3_NETPLAY_MESSAGE"}) platform::unset_env(e);
         if (name.empty()) name = settings::get("netplay_name");
     }
@@ -1005,7 +1051,7 @@ void netplay_resume() {
     if (resume.rfind("host:", 0) == 0) {
         if (!netplay::host(name, uint16_t(std::atoi(resume.c_str() + 5)), err)) {
             if (++tries < 10) { next_try = ImGui::GetTime() + 1.0; return; }  // (the port may still be closing)
-            g_np_note = "Couldn't host again: " + err;
+            g_np_note = tr("Couldn't host again: ") + tr_msg(err);
         }
         resume.clear();
     } else if (resume.rfind("join:", 0) == 0) {
@@ -1014,7 +1060,7 @@ void netplay_resume() {
         if (netplay::status().state == netplay::State::Idle && tries > 0 && tries >= 4) { resume.clear(); return; }
         ++tries;
         next_try = ImGui::GetTime() + 2.0;
-        if (!netplay::join(name, resume.substr(5), err)) g_np_note = "Couldn't join again: " + err, resume.clear();
+        if (!netplay::join(name, resume.substr(5), err)) g_np_note = tr("Couldn't join again: ") + tr_msg(err), resume.clear();
     } else {
         resume.clear();
     }
@@ -1066,10 +1112,10 @@ void netplay_page(float label_w) {
         }
     };
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(kNpMuted, "Play together over a home network or the internet. One player hosts, the other joins with the "
-                                 "host's address. Both need the same version of this program.");
-    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Experimental. Netplay needs more from your PC than playing alone: both "
-                       "PCs run the whole game in step, so the slower one sets the pace for both.");
+    ImGui::TextColored(kNpMuted, tr("Play together over a home network or the internet. One player hosts, the other joins with the "
+                                 "host's address. Both need the same version of this program."));
+    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Experimental. Netplay needs more from your PC than playing alone: both "
+                       "PCs run the whole game in step, so the slower one sets the pace for both."));
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 4));
     const bool busy = st.state != np::State::Idle;
@@ -1079,7 +1125,7 @@ void netplay_page(float label_w) {
     static bool name_keys = std::getenv("VC3_NETPLAY_KEYS") != nullptr, addr_keys = name_keys,
                 port_keys = name_keys;  // (testing: all open)
     enum Keys { kDigits, kAddress, kLetters };
-    const float keys_w = ImGui::CalcTextSize("Keyboard").x + ImGui::GetStyle().FramePadding.x * 2;
+    const float keys_w = ImGui::CalcTextSize(tr("Keyboard")).x + ImGui::GetStyle().FramePadding.x * 2;
     auto keys = [&](char* buf, size_t size, Keys kind) {
         static bool upper = true;
         const bool letters = kind == kLetters;
@@ -1105,8 +1151,8 @@ void netplay_page(float label_w) {
             ImGui::SameLine();
             return ImGui::Button(label, ImVec2(width, 0));
         };
-        const char* const del = letters ? "Del##n" : "Del##a";
-        const char* const clear = letters ? "Clear##n" : "Clear##a";
+        const char* const del = letters ? tr("Del##n") : tr("Del##a");
+        const char* const clear = letters ? tr("Clear##n") : tr("Clear##a");
         const float wide = w * 2 + sp;
         row("1234567890");
         if (key(del, wide) && buf[0]) buf[std::strlen(buf) - 1] = 0, changed = true;
@@ -1125,11 +1171,11 @@ void netplay_page(float label_w) {
         row("asdfghjkl-");
         if (key(upper ? "abc" : "ABC", wide)) upper = !upper;
         row("zxcvbnm_.");
-        if (key("Space", wide + w + sp) && std::strlen(buf) + 1 < size) std::strcat(buf, " "), changed = true;
+        if (key(tr("Space"), wide + w + sp) && std::strlen(buf) + 1 < size) std::strcat(buf, " "), changed = true;
         return changed;
     };
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Your name");
+    ImGui::TextUnformatted(tr("Your name"));
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(-(keys_w + ImGui::GetStyle().ItemSpacing.x));
     // (only these characters can be typed: letters, digits, space, - _ . -- at most 12, the buffer's size)
@@ -1137,24 +1183,24 @@ void netplay_page(float label_w) {
         const ImWchar c = d->EventChar;
         return (c < 128 && (std::isalnum(int(c)) || c == ' ' || c == '-' || c == '_' || c == '.')) ? 0 : 1;
     };
-    ImGui::InputTextWithHint("##npname", "shown to the other player", name, sizeof name, ImGuiInputTextFlags_CallbackCharFilter, name_chars);
+    ImGui::InputTextWithHint("##npname", tr("shown to the other player"), name, sizeof name, ImGuiInputTextFlags_CallbackCharFilter, name_chars);
     keep_typed(name, sizeof name, typed_name);
     ImGui::SameLine();
-    if (ImGui::Button(name_keys ? "Hide##nk" : "Keyboard##nk", ImVec2(keys_w, 0))) name_keys = !name_keys;
+    if (ImGui::Button(name_keys ? tr("Hide##nk") : tr("Keyboard##nk"), ImVec2(keys_w, 0))) name_keys = !name_keys;
     if (name_keys && keys(name, sizeof name, kLetters)) typed_name = name, save();
     ImGui::EndDisabled();
 
-    ImGui::SeparatorText("Host a game");
+    ImGui::SeparatorText(tr("Host a game"));
     ImGui::BeginDisabled(busy);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Port (UDP)");
+    ImGui::TextUnformatted(tr("Port (UDP)"));
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(140);
     if (ImGui::InputInt("##npport", &port, 0, 0)) port = std::clamp(port, 1, 65535), save();
     ImGui::SameLine();
-    if (ImGui::Button(port_keys ? "Hide##pk" : "Keyboard##pk", ImVec2(keys_w, 0))) port_keys = !port_keys;
+    if (ImGui::Button(port_keys ? tr("Hide##pk") : tr("Keyboard##pk"), ImVec2(keys_w, 0))) port_keys = !port_keys;
     ImGui::SameLine();
-    const bool host = ImGui::Button("Host");
+    const bool host = ImGui::Button(tr("Host"));
     if (port_keys) {
         // (the keys edit this text; the port follows it while it holds a number -- empty after Clear keeps the old one)
         static char port_text[6] = "";
@@ -1175,26 +1221,26 @@ void netplay_page(float label_w) {
         save();
         g_np_save_at = 0, settings::save();  // (now: a session may restart the program)
         err.clear();
-        if (!np::host(name, uint16_t(port), err)) err = "Couldn't host: " + err;
+        if (!np::host(name, uint16_t(port), err)) err = tr("Couldn't host: ") + tr_msg(err);
     }
     ImGui::EndDisabled();
     {
         static const std::string mine = np::local_addresses();
         ImGui::PushTextWrapPos(0.0f);
         if (!mine.empty())
-            ImGui::TextColored(kNpMuted, "This PC on your network: %s (for a player on the same network). Over the internet, the "
-                                         "other player needs your public IP address, and UDP port %d forwarded to this PC on your router.",
+            ImGui::TextColored(kNpMuted, tr("This PC on your network: %s (for a player on the same network). Over the internet, the "
+                                         "other player needs your public IP address, and UDP port %d forwarded to this PC on your router."),
                                mine.c_str(), port);
         else
-            ImGui::TextColored(kNpMuted, "Over the internet, the other player needs your public IP address, and UDP port %d forwarded "
-                                         "to this PC on your router.", port);
+            ImGui::TextColored(kNpMuted, tr("Over the internet, the other player needs your public IP address, and UDP port %d forwarded "
+                                         "to this PC on your router."), port);
         ImGui::PopTextWrapPos();
     }
 
-    ImGui::SeparatorText("Join a game");
+    ImGui::SeparatorText(tr("Join a game"));
     ImGui::BeginDisabled(busy);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Host's address");
+    ImGui::TextUnformatted(tr("Host's address"));
     ImGui::SameLine(label_w);
     const float join_w = 90.0f;
     ImGui::SetNextItemWidth(-(keys_w + join_w + ImGui::GetStyle().ItemSpacing.x * 2));
@@ -1202,29 +1248,29 @@ void netplay_page(float label_w) {
         const ImWchar c = d->EventChar;
         return (c < 128 && (std::isalnum(int(c)) || c == '.' || c == ':' || c == '-')) ? 0 : 1;
     };
-    const bool enter = ImGui::InputTextWithHint("##npaddr", "IP, or IP:port", address, sizeof address,
+    const bool enter = ImGui::InputTextWithHint("##npaddr", tr("IP, or IP:port"), address, sizeof address,
                                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter, addr_chars);
     keep_typed(address, sizeof address, typed_address);
     ImGui::SameLine();
-    if (ImGui::Button(addr_keys ? "Hide##ak" : "Keyboard##ak", ImVec2(keys_w, 0))) addr_keys = !addr_keys;
+    if (ImGui::Button(addr_keys ? tr("Hide##ak") : tr("Keyboard##ak"), ImVec2(keys_w, 0))) addr_keys = !addr_keys;
     ImGui::SameLine();
-    bool join = ImGui::Button("Join", ImVec2(-1, 0)) || enter;
+    bool join = ImGui::Button(tr("Join"), ImVec2(-1, 0)) || enter;
     if (addr_keys && keys(address, sizeof address, kAddress)) typed_address = address, save();
     if (join) {
         save();
         g_np_save_at = 0, settings::save();  // (now: a session may restart the program)
         err.clear();
-        if (!np::join(name, address, err)) err = "Couldn't join: " + err;
+        if (!np::join(name, address, err)) err = tr("Couldn't join: ") + tr_msg(err);
     }
     ImGui::EndDisabled();
 
     ImGui::Dummy(ImVec2(0, 6));
     ImGui::PushTextWrapPos(0.0f);
     if (!err.empty()) ImGui::TextColored(kNpBad, "%s", err.c_str());
-    else if (!st.message.empty()) ImGui::TextColored(busy ? ImVec4(1, 1, 1, 1) : kNpMuted, "%s", st.message.c_str());
+    else if (!st.message.empty()) ImGui::TextColored(busy ? ImVec4(1, 1, 1, 1) : kNpMuted, "%s", tr_msg(st.message).c_str());
     ImGui::PopTextWrapPos();
     if (st.state == np::State::Hosting || st.state == np::State::Joining) {
-        if (ImGui::Button(st.state == np::State::Hosting ? "Stop hosting" : "Cancel")) g_np_resume.clear(), np::disconnect();
+        if (ImGui::Button(st.state == np::State::Hosting ? tr("Stop hosting") : tr("Cancel"))) g_np_resume.clear(), np::disconnect();
     }
 }
 
@@ -1234,61 +1280,61 @@ void update_window() {
     const State s = updater::state();
     const bool offer = s == State::kAvailable || s == State::kDownloading || s == State::kInstalled || s == State::kInstallFailed;
     if (offer && !g_update_dismissed && !g_update_opened) {
-        ImGui::OpenPopup("Update available");
+        ImGui::OpenPopup("###update");
         g_update_opened = true;
     }
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSize(ImVec2(disp.x * 0.86f, disp.y * 0.8f), ImGuiCond_Always);
     ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Update available", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
+    if (!ImGui::BeginPopupModal((std::string(tr("Update available")) + "###update").c_str(), nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
     const std::string latest = updater::latest_version();
-    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Version %s is available (you have %s).", latest.c_str(),
+    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("Version %s is available (you have %s)."), latest.c_str(),
                        updater::current_version().c_str());
-    ImGui::TextDisabled("What's new:");
+    ImGui::TextDisabled(tr("What's new:"));
     const float buttons = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing();
     ImGui::BeginChild("changelog", ImVec2(0, -buttons), ImGuiChildFlags_Borders);
     ImGui::TextWrapped("%s", updater::changelog().c_str());
     ImGui::EndChild();
     const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
     auto later = [&] {
-        if (ImGui::Button("Not now", ImVec2(bw, 0))) {
+        if (ImGui::Button(tr("Not now"), ImVec2(bw, 0))) {
             g_update_dismissed = true;
             ImGui::CloseCurrentPopup();
         }
     };
     auto page = [&] {
-        if (ImGui::Button("Open the download page", ImVec2(bw, 0))) SDL_OpenURL(updater::releases_page().c_str());
+        if (ImGui::Button(tr("Open the download page"), ImVec2(bw, 0))) SDL_OpenURL(updater::releases_page().c_str());
     };
     switch (s) {
         case State::kAvailable:
             if (std::getenv("VC3_LAUNCHER_AUTOUPDATE") && updater::can_install()) updater::start_install();  // (testing)
             if (updater::can_install()) {
-                ImGui::TextUnformatted("Only the program is replaced: the installed game, settings and saves stay.");
-                if (ImGui::Button("Update now", ImVec2(bw, 0))) {
+                ImGui::TextUnformatted(tr("Only the program is replaced: the installed game, settings and saves stay."));
+                if (ImGui::Button(tr("Update now"), ImVec2(bw, 0))) {
                     settings::save();
                     updater::start_install();
                 }
             } else {
-                ImGui::TextWrapped("This copy can't update itself (its folder can't be written, or it isn't a release "
-                                   "build): download the new version from the release page.");
+                ImGui::TextWrapped(tr("This copy can't update itself (its folder can't be written, or it isn't a release "
+                                   "build): download the new version from the release page."));
                 page();
             }
             ImGui::SameLine();
             later();
             break;
         case State::kDownloading:
-            ImGui::TextUnformatted("Downloading and checking the new version...");
+            ImGui::TextUnformatted(tr("Downloading and checking the new version..."));
             ImGui::ProgressBar(updater::progress(), ImVec2(-1, 0));
             break;
         case State::kInstalled:
-            ImGui::TextUnformatted("Updated. Restarting...");
+            ImGui::TextUnformatted(tr("Updated. Restarting..."));
             ImGui::EndPopup();
             updater::restart();  // (returns only if the new program couldn't be started)
             g_update_dismissed = true;
             return;
         case State::kInstallFailed:
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s Nothing was changed.", updater::error().c_str());
-            if (ImGui::Button("Try again", ImVec2(bw, 0))) updater::start_install();
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s %s", updater::error().c_str(), tr("Nothing was changed."));
+            if (ImGui::Button(tr("Try again"), ImVec2(bw, 0))) updater::start_install();
             ImGui::SameLine();
             page();
             later();
@@ -1459,6 +1505,8 @@ bool run() {
                 if (f % 4 == 2) io.AddKeyEvent(keys[size_t(f / 4)], false);
             }
         }
+        i18n::set_language(settings::get("menu_language"));  // (changes at once)
+        i18n::prepare_font();
         ImGui::NewFrame();
         if (static const bool nl = std::getenv("VC3_LAUNCHER_NAVLOG") != nullptr; nl) {  // (testing) the cursor per frame
             static ImGuiID last_nav = 0, last_active = 0;
@@ -1478,11 +1526,11 @@ bool run() {
             ImGui::Image(ImTextureID(intptr_t(g_art.logo)), ImVec2(lh * float(g_art.logo_w) / float(g_art.logo_h), lh));
         } else {
             ImGui::SetWindowFontScale(1.6f);
-            ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "VIRTUA COP 3");
+            ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), tr("VIRTUA COP 3"));
             ImGui::SetWindowFontScale(1.0f);
         }
         {  // the version, in the top right corner
-            const std::string v = "Version " + updater::current_version();
+            const std::string v = std::string(tr("Version")) + " " + updater::current_version();
             const ImVec2 sz = ImGui::CalcTextSize(v.c_str());
             const ImGuiStyle& st = ImGui::GetStyle();
             ImGui::GetWindowDrawList()->AddText(
@@ -1522,7 +1570,7 @@ bool run() {
                                         (!std::strcmp(want_tab, "settings") && &page == kPages));
         const bool pick = (show_first && &page == kPages) || (asked && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6);
         const int tab_i = int(&page - kPages);
-        const bool tab_open = ImGui::BeginTabItem(page.title, nullptr, (pick ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(tab_i));
+        const bool tab_open = ImGui::BeginTabItem((std::string(tr(page.title)) + "###" + page.id).c_str(), nullptr, (pick ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(tab_i));
         if (ImGui::IsItemFocused()) g_tab_focus_now = true;
         if (!tab_open) continue;
         g_tab_cur = tab_i;
@@ -1547,17 +1595,17 @@ bool run() {
             if (std::strcmp(section, o.section)) {
                 section = o.section;
                 ImGui::Spacing();
-                if (page.sections.size() > 1) ImGui::SeparatorText(section);
+                if (page.sections.size() > 1) ImGui::SeparatorText(tr(section));
             }
             const bool locked = settings::overridden(o.key);
             const std::string cur = settings::get(o.key);
             const bool res_row = !std::strcmp(o.key, "res_scale");  // (choices show the render size)
-            auto label_of = [&](const settings::Choice& c) { return res_row ? resolution_label(c.value, c.label) : std::string(c.label); };
+            auto label_of = [&](const settings::Choice& c) { return res_row ? resolution_label(c.value, tr(c.label)) : std::string(tr(c.label)); };
             std::string cur_label = cur;
             for (const auto& c : o.choices)
                 if (cur == c.value) cur_label = label_of(c);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(o.label);
+            ImGui::TextUnformatted(tr(o.label));
             ImGui::SameLine(label_w);
             const bool ff_row = !std::strcmp(o.key, "cheat_fast_forward");  // + its key, next to it
             ImGui::SetNextItemWidth(ff_row ? ImGui::GetContentRegionAvail().x * 0.3f : -1.0f);
@@ -1573,25 +1621,25 @@ bool run() {
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
-                if (locked) tooltip("Set by %s=%s in the environment", o.env, cur.c_str());
-                else if (*o.help) tooltip("%s", o.help);
+                if (locked) tooltip(tr("Set by %s=%s in the environment"), o.env, cur.c_str());
+                else if (*o.help) tooltip("%s", tr(o.help));
             }
             if (ff_row) {
                 const ImGuiStyle& st = ImGui::GetStyle();
-                const float dw = ImGui::CalcTextSize("Default").x + st.FramePadding.x * 2;
+                const float dw = ImGui::CalcTextSize(tr("Default")).x + st.FramePadding.x * 2;
                 const bool cap = g_cap.player == 2 && g_cap.action == 3;
                 const std::string bind = settings::get("fast_forward");
                 ImGui::SameLine();
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                 const std::string text = cap ? capture_prompt()
-                                             : "Hold: " + (bind.empty() ? std::string("(none)") : pretty_list(bind));
+                                             : tr("Hold: ") + (bind.empty() ? std::string(tr("(none)")) : pretty_list(bind));
                 if (ImGui::Button((text + "##ffkey").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - dw - st.ItemSpacing.x, 0)))
                     g_cap = {2, 3, false, SDL_GetTicks()};
                 ImGui::PopStyleVar();
                 if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                    tooltip("The key or button to hold for fast-forward. Click, then press it.");
+                    tooltip(tr("The key or button to hold for fast-forward. Click, then press it."));
                 ImGui::SameLine();
-                if (ImGui::Button("Default##ffkey", ImVec2(dw, 0)))
+                if (ImGui::Button(tr("Default##ffkey"), ImVec2(dw, 0)))
                     for (const auto& d : settings::options())
                         if (!std::strcmp(d.key, "fast_forward")) settings::set("fast_forward", d.def);
             }
@@ -1603,21 +1651,21 @@ bool run() {
                     const std::string k = key_of(p, io::input::kActions[a]);
                     const bool cap = g_cap.player == p && g_cap.action == a;
                     ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(p == 0 ? "Turbo button (player 1)" : "Turbo button (player 2)");
+                    ImGui::TextUnformatted(p == 0 ? tr("Turbo button (player 1)") : tr("Turbo button (player 2)"));
                     ImGui::SameLine(label_w);
-                    const float bw = ImGui::CalcTextSize("Clear").x + st.FramePadding.x * 2;
+                    const float bw = ImGui::CalcTextSize(tr("Clear")).x + st.FramePadding.x * 2;
                     const float tw = ImGui::GetContentRegionAvail().x - 3 * (bw + st.ItemSpacing.x);
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                     ImGui::Button(cap ? capture_prompt().c_str() : pretty_list(settings::get(k.c_str())).c_str(), ImVec2(tw, 0));
                     ImGui::PopStyleVar();
                     if (!cap && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                        tooltip("Hold it to keep firing (the guns that fire once per pull). Set: press the key or button.");
+                        tooltip(tr("Hold it to keep firing (the guns that fire once per pull). Set: press the key or button."));
                     ImGui::SameLine();
-                    if (ImGui::Button("Set", ImVec2(bw, 0))) g_cap = {p, a, false, SDL_GetTicks()};
+                    if (ImGui::Button(tr("Set"), ImVec2(bw, 0))) g_cap = {p, a, false, SDL_GetTicks()};
                     ImGui::SameLine();
                     if (ImGui::Button("+", ImVec2(bw, 0))) g_cap = {p, a, true, SDL_GetTicks()};
                     ImGui::SameLine();
-                    if (ImGui::Button("Clear", ImVec2(bw, 0))) settings::set(k.c_str(), "");
+                    if (ImGui::Button(tr("Clear"), ImVec2(bw, 0))) settings::set(k.c_str(), "");
                     ImGui::PopID();
                 }
             }
@@ -1627,8 +1675,8 @@ bool run() {
                 ImGui::SetCursorPosX(label_w);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
-                                   "Warning: with the shader cache off the game will stutter whenever something "
-                                   "new appears, every time you play.");
+                                   tr("Warning: with the shader cache off the game will stutter whenever something "
+                                   "new appears, every time you play."));
                 ImGui::PopTextWrapPos();
             }
         }
@@ -1638,7 +1686,7 @@ bool run() {
         }
         static const bool open_controls = std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "controls");
         const bool controls_open =
-            ImGui::BeginTabItem("Controls", nullptr, (open_controls && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(4));
+            ImGui::BeginTabItem((std::string(tr("Controls")) + "###controls").c_str(), nullptr, (open_controls && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(4));
         if (ImGui::IsItemFocused()) g_tab_focus_now = true;
         if (controls_open) {
             g_tab_cur = 4;
@@ -1652,7 +1700,7 @@ bool run() {
         {
             // (VC3_NETPLAY_PAGE: back from a netplay game -- this tab first)
             static const bool np_first = std::getenv("VC3_NETPLAY_PAGE") || (std::getenv("VC3_LAUNCHER_TAB") && !std::strcmp(std::getenv("VC3_LAUNCHER_TAB"), "netplay"));
-            const bool np_open = ImGui::BeginTabItem("Netplay", nullptr, (np_first && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(5));
+            const bool np_open = ImGui::BeginTabItem((std::string(tr("Netplay")) + "###netplay").c_str(), nullptr, (np_first && ImGui::GetFrameCount() < 3 ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(5));
             if (ImGui::IsItemFocused()) g_tab_focus_now = true;
             if (np_open) {
                 g_tab_cur = 5;
@@ -1686,7 +1734,7 @@ bool run() {
             const bool show_failure = failed && !failed_shown;
             failed_shown = failed;
             const bool files_open =
-                ImGui::BeginTabItem("Game files", nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
+                ImGui::BeginTabItem((std::string(tr("Game files")) + "###files").c_str(), nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
             if (ImGui::IsItemFocused()) g_tab_focus_now = true;
             if (files_open) {
                 g_tab_cur = 6;
@@ -1738,11 +1786,11 @@ bool run() {
         }
         char label[96];
         const bool in_lobby = netplay::status().state == netplay::State::Connected;
-        if (ready && in_lobby) std::snprintf(label, sizeof label, "PLAY (netplay: the host starts)");
-        else if (ready) std::snprintf(label, sizeof label, "PLAY");
-        else if (installing) std::snprintf(label, sizeof label, "Installing... %d%%", int(ipr.fraction * 100.0f));
-        else if (can_install) std::snprintf(label, sizeof label, "INSTALL");
-        else std::snprintf(label, sizeof label, "PLAY (pick your game files first)");
+        if (ready && in_lobby) std::snprintf(label, sizeof label, tr("PLAY (netplay: the host starts)"));
+        else if (ready) std::snprintf(label, sizeof label, tr("PLAY"));
+        else if (installing) std::snprintf(label, sizeof label, tr("Installing... %d%%"), int(ipr.fraction * 100.0f));
+        else if (can_install) std::snprintf(label, sizeof label, tr("INSTALL"));
+        else std::snprintf(label, sizeof label, tr("PLAY (pick your game files first)"));
         ImGui::BeginDisabled((!ready && !can_install) || in_lobby);
         const bool pressed = ImGui::Button(label, ImVec2(bw, 0)) || (g_press_main && (ready || can_install));
         g_press_main = false;
@@ -1759,22 +1807,22 @@ bool run() {
         ImGui::EndDisabled();
         ImGui::PopStyleColor(2);
         ImGui::SameLine();
-        if (ImGui::Button("Quit", ImVec2(bw, 0))) done = true;
+        if (ImGui::Button(tr("Quit"), ImVec2(bw, 0))) done = true;
         ImGui::Spacing();
         if (g_just_installed && ready)
-            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Installed. Check the settings, then press PLAY.");
+            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("Installed. Check the settings, then press PLAY."));
         // The log, for bug reports (it holds no personal information: see log.h).
         if (!log::folder().empty()) {
-            if (ImGui::SmallButton("Open log folder")) SDL_OpenURL(("file://" + log::folder()).c_str());
+            if (ImGui::SmallButton(tr("Open log folder"))) SDL_OpenURL(("file://" + log::folder()).c_str());
             if (ImGui::IsItemHovered())
-                tooltip("vc3.log describes your system, settings and any problems (no names or folder paths).\n"
-                                  "Attach it when reporting a problem.");
+                tooltip(tr("vc3.log describes your system, settings and any problems (no names or folder paths).\n"
+                                  "Attach it when reporting a problem."));
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("Settings: %s", privacy::scrub(settings::file_path()).c_str());  // (in screenshots too)
+        ImGui::TextDisabled(tr("Settings: %s"), privacy::scrub(settings::file_path()).c_str());  // (in screenshots too)
         if (g_update_dismissed && updater::state() == updater::State::kAvailable) {  // "Not now": offer again here
             ImGui::SameLine();
-            const std::string l = "Update to " + updater::latest_version();
+            const std::string l = std::string(tr("Update to")) + " " + updater::latest_version();
             if (ImGui::SmallButton(l.c_str())) g_update_dismissed = g_update_opened = false;
         }
         update_window();
