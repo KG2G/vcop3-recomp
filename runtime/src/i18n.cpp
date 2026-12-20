@@ -99,6 +99,10 @@ const char* code() {
 }
 
 const char* tr(const char* en) {
+    // The language list's 日本語 without a Japanese font (it would show as ???): its English name.
+    if (en && !std::strcmp(en, "\u65e5\u672c\u8a9e") && ImGui::GetCurrentContext() && !ImGui::GetIO().Fonts->Fonts.empty() &&
+        ImGui::GetIO().Fonts->Fonts[0]->Sources.Size < 2)
+        return "Japanese";
     if (!en || !*en || g_lang == Lang::kEn) return en;
     const char* id = std::strstr(en, "##");
     if (!id) {
@@ -146,8 +150,8 @@ std::string cjk_font_path() {
     return "";
 }
 
-void prepare_font() {
-    if (g_lang != Lang::kJa || !ImGui::GetCurrentContext()) return;
+void prepare_font(bool always) {
+    if ((g_lang != Lang::kJa && !always) || !ImGui::GetCurrentContext()) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     if (!atlas->Fonts.empty() && atlas->Fonts[0]->Sources.Size > 1) return;  // (merged already)
     static const std::string path = cjk_font_path();

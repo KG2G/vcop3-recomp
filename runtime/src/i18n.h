@@ -21,7 +21,8 @@ const char* tr(const char* en);
 std::string cjk_font_path();
 // Before ImGui::NewFrame (the launcher's and the pause menu's own ImGui contexts): for 日本語, the system's Japanese
 // font is merged into the current context's font once (ImGui loads only the glyphs used).
-void prepare_font();
+// always: also in other languages (the launcher: its language list shows 日本語).
+void prepare_font(bool always = false);
 
 }  // namespace vc3::i18n
 
