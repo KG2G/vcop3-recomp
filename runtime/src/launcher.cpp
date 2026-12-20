@@ -1506,7 +1506,7 @@ bool run() {
             }
         }
         i18n::set_language(settings::get("menu_language"));  // (changes at once)
-        i18n::prepare_font(true);
+        i18n::prepare_font();
         ImGui::NewFrame();
         if (static const bool nl = std::getenv("VC3_LAUNCHER_NAVLOG") != nullptr; nl) {  // (testing) the cursor per frame
             static ImGuiID last_nav = 0, last_active = 0;

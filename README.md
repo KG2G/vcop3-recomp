@@ -152,6 +152,7 @@ OpenGL 4.5, and needs Windows 10 version 1803 or newer.
 * **Players who report issues and test builds**: thank you
 * **Sega**: the original game. Please support official releases.
 * **Libraries**: SDL3, libepoxy, shaderc, Zydis, Dear ImGui, miniz, libchdr, volk, stb_image and SMAA
+* **Font**: Noto Sans CJK JP (Google / Adobe; SIL Open Font License 1.1, [third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)), cut down to the Japanese menus' characters
 
 ## License
 
@@ -169,6 +170,8 @@ own licences (all permissive: MIT, BSD, zlib, Apache 2.0, public domain).
 Fetched at build time: Zydis, Dear ImGui, miniz, libchdr, volk (MIT: Vulkan loaded at runtime),
 stb_image (Sean Barrett, public domain: custom crosshair images), and SMAA (Jorge Jimenez et al., MIT licence: the reference shader and its
 lookup tables).
+In the repository: `third_party/fonts/NotoSansJP-subset.ttf`, a subset of Noto Sans CJK JP (SIL Open Font License 1.1,
+`third_party/fonts/OFL.txt`) for the Japanese menus, made by `tools/jp_font_gen.py`.
 
 Virtua Cop 3 is a trademark of Sega. This project contains no Sega code or data; it only works
 with a dump you supply.

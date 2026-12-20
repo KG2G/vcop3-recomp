@@ -236,6 +236,20 @@ def main(argv):
         for s in wrong:
             print("  placeholders differ:", json.dumps(s, ensure_ascii=False), "->", json.dumps(t[s], ensure_ascii=False))
         bad |= bool(missing or wrong)
+    # The Japanese characters must be in the embedded font subset (else they show as ?): tools/jp_font_gen.py.
+    try:
+        from fontTools.ttLib import TTFont
+        font = ROOT / "third_party" / "fonts" / "NotoSansJP-subset.ttf"
+        have = set(TTFont(str(font))["cmap"].getBestCmap())
+        texts = en + [v for lang in LANGS for v in table(lang).values()]
+        lacking = sorted({c for t in texts for c in t if ord(c) > 0xFF and ord(c) not in have})
+        if lacking:
+            print(f"font: {len(lacking)} characters missing from {font.name}: {''.join(lacking)} -> run tools/jp_font_gen.py")
+            bad = True
+        else:
+            print(f"font: {font.name} has every character")
+    except ImportError:
+        print("font: not checked (needs fontTools: pip install fonttools)")
     return 1 if bad else 0
 
 

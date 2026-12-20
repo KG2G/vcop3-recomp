@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <string_view>
 #include <unordered_map>
 
@@ -99,10 +98,6 @@ const char* code() {
 }
 
 const char* tr(const char* en) {
-    // The language list's 日本語 without a Japanese font (it would show as ???): its English name.
-    if (en && !std::strcmp(en, "\u65e5\u672c\u8a9e") && ImGui::GetCurrentContext() && !ImGui::GetIO().Fonts->Fonts.empty() &&
-        ImGui::GetIO().Fonts->Fonts[0]->Sources.Size < 2)
-        return "Japanese";
     if (!en || !*en || g_lang == Lang::kEn) return en;
     const char* id = std::strstr(en, "##");
     if (!id) {
@@ -117,54 +112,20 @@ const char* tr(const char* en) {
     return s.c_str();
 }
 
-std::string cjk_font_path() {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-#ifdef _WIN32
-    const char* windir = std::getenv("WINDIR");
-    const std::string fonts = std::string(windir && *windir ? windir : "C:\\Windows") + "\\Fonts\\";
-    for (const char* f : {"YuGothM.ttc", "YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"})
-        if (fs::exists(fonts + f, ec)) return fonts + f;
-#else
-    // fontconfig's pick for Japanese, then the usual places of Noto Sans CJK / Droid Sans Fallback.
-    if (std::FILE* p = popen("fc-match -f '%{file}' ':lang=ja' 2>/dev/null", "r")) {
-        char buf[1024] = {};
-        const size_t n = std::fread(buf, 1, sizeof buf - 1, p);
-        pclose(p);
-        std::string f(buf, n);
-        const auto ext = fs::path(f).extension().string();
-        if (!f.empty() && fs::exists(f, ec) && (ext == ".ttf" || ext == ".otf" || ext == ".ttc") &&
-            (f.find("CJK") != std::string::npos || f.find("JP") != std::string::npos || f.find("Fallback") != std::string::npos ||
-             f.find("Gothic") != std::string::npos || f.find("IPA") != std::string::npos || f.find("Takao") != std::string::npos ||
-             f.find("VL-") != std::string::npos || f.find("Sazanami") != std::string::npos))
-            return f;
-    }
-    for (const char* f : {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                          "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                          "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-                          "/usr/share/fonts/noto-cjk/NotoSansCJKjp-Regular.otf",
-                          "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-                          "/usr/share/fonts/droid/DroidSansFallbackFull.ttf"})
-        if (fs::exists(f, ec)) return f;
-#endif
-    return "";
+namespace {
+#include "font_jp.inc"  // (kJapaneseFont: third_party/fonts/NotoSansJP-subset.ttf, embedded by CMake)
 }
 
-void prepare_font(bool always) {
-    if ((g_lang != Lang::kJa && !always) || !ImGui::GetCurrentContext()) return;
+void prepare_font() {
+    if (!ImGui::GetCurrentContext()) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-    if (!atlas->Fonts.empty() && atlas->Fonts[0]->Sources.Size > 1) return;  // (merged already)
-    static const std::string path = cjk_font_path();
-    static bool told = false;
-    if (path.empty()) {
-        if (!told) told = true, std::fprintf(stderr, "[i18n] no Japanese font found on this system: the menus' Japanese texts can't be shown\n");
-        return;
-    }
     if (atlas->Fonts.empty()) atlas->AddFontDefault();
-    if (atlas->Fonts[0]->Sources.Size > 1) return;
+    if (atlas->Fonts[0]->Sources.Size > 1 || sizeof kJapaneseFont < 16) return;  // (merged already / built without it)
     ImFontConfig cfg;
     cfg.MergeMode = true;
-    if (atlas->AddFontFromFileTTF(path.c_str(), 13.0f, &cfg)) std::fprintf(stderr, "[i18n] Japanese font: %s\n", std::filesystem::path(path).filename().string().c_str());
+    cfg.FontDataOwnedByAtlas = false;  // (ours: static)
+    std::snprintf(cfg.Name, sizeof cfg.Name, "Noto Sans CJK JP (subset)");
+    atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(kJapaneseFont), int(sizeof kJapaneseFont), 0.0f, &cfg);
 }
 
 }  // namespace vc3::i18n

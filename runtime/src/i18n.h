@@ -17,12 +17,9 @@ const char* code();
 // The text in the current language (the same pointer for English or when not translated). An ImGui id suffix
 // ("##id" / "###id") is kept as it is. The pointer stays valid for the program's life.
 const char* tr(const char* en);
-// A font file with Japanese glyphs on this system ("" if none found): merged into the menu font for 日本語.
-std::string cjk_font_path();
-// Before ImGui::NewFrame (the launcher's and the pause menu's own ImGui contexts): for 日本語, the system's Japanese
-// font is merged into the current context's font once (ImGui loads only the glyphs used).
-// always: also in other languages (the launcher: its language list shows 日本語).
-void prepare_font(bool always = false);
+// Before ImGui::NewFrame (the launcher's and the pause menu's own ImGui contexts): the Japanese characters (an embedded
+// Noto Sans CJK JP subset, tools/jp_font_gen.py) are merged into the context's font once (ImGui loads only the glyphs used).
+void prepare_font();
 
 }  // namespace vc3::i18n
 
