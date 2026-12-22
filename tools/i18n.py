@@ -160,7 +160,7 @@ def display_lists():
 
 # Shown as they are in every language: numbers / units, language and product names.
 KEEP = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano", "\u65e5\u672c\u8a9e", "OpenGL", "Vulkan", "XInput",
-        "Raw Input", "SMAA", "FXAA", "DualSense", "Wiimote"}
+        "Raw Input", "SMAA", "FXAA", "DualSense", "Wiimote", "RS3 Reaper"}
 
 
 def needs_translation(s):

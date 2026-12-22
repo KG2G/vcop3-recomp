@@ -240,9 +240,18 @@ void win_loop() {
 
 }  // namespace
 
+int clients() {
+    std::lock_guard<std::mutex> lk(g_mu);
+#ifdef _WIN32
+    return int(g_clients.size() + g_win_clients.size());
+#else
+    return int(g_clients.size());
+#endif
+}
+
 void start() {
-    const char* e = std::getenv("VC3_OUTPUTS");
-    if (e && !std::strcmp(e, "0")) return;
+    const char* e = std::getenv("VC3_OUTPUTS");  // (auto / mame: on; reaper: the guns only, 0: off)
+    if (e && (!std::strcmp(e, "0") || !std::strcmp(e, "reaper"))) return;
 #ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);

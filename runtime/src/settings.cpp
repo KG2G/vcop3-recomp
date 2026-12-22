@@ -283,12 +283,18 @@ const std::vector<Option> kOptions = {
      "Generally not needed: aiming devices are calibrated by their own software and drivers."
      "\nTest menu: CALIBRATION. Not in netplay.",
      {{"0", "No"}, {"1", "Yes"}}, "0"},
-    {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / lamp outputs",
-     "Sends the game's outputs the way MAME does, for MAMEHooker, QMamehook and similar tools (gun "
-     "recoil, rumble, lamps): P1/P2_CtmRecoil at each shot, _Ammo, _Clip, _Life, _Damaged when hit, "
-     "_LmpStart, under the game name \"vcop3\". Windows: MAME's window messages; all systems: TCP "
-     "port 8000, reachable from this PC only.",
-     {{"1", "On"}, {"0", "Off"}}, "1"},
+    {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / force feedback",
+     "Gun recoil, rumble and lamps from the game.\n"
+     "Auto: both below. MAMEHooker, QMamehook and similar tools get the outputs; RS3 Reaper guns that players aim "
+     "with are driven directly, except a gun such a tool already drives (it keeps it).\n"
+     "MAME outputs: the game's outputs the way MAME sends them (game name \"vcop3\"): P1/P2_CtmRecoil at each "
+     "shot, _Ammo, _Clip, _Life, _Damaged when hit, _LmpStart. Windows: MAME's window messages; all systems: "
+     "TCP port 8000, reachable from this PC only.\n"
+     "RS3 Reaper: Retro Shooter RS3 Reaper guns only, over their own port: recoil, the side LEDs (rounds left), "
+     "the slide (locked back when empty, home at a reload) and rumble when hit; each gun goes to the player "
+     "aiming with it and back to its own control when the game closes. Linux: be in the group of "
+     "/dev/ttyACM* (uucp or dialout).",
+     {{"auto", "Auto"}, {"mame", "MAME outputs (MAMEHooker, ...)"}, {"reaper", "RS3 Reaper"}, {"0", "Off"}}, "auto"},
     {"recoil_ms", "VC3_RECOIL_MS", "Controls", "Recoil pulse length",
      "How long P1/P2_CtmRecoil stays on at each shot (the outputs above). Longer suits rumble motors or a weak "
      "solenoid; shorter, a strong solenoid. With a machine gun a new shot can come sooner: each shot still gets "
@@ -300,13 +306,6 @@ const std::vector<Option> kOptions = {
      "that need a longer or shorter signal.",
      {{"100", "100 ms"}, {"167", "167 ms"}, {"250", "250 ms (default)"}, {"500", "500 ms"}, {"750", "750 ms"},
       {"1000", "1 s"}, {"1500", "1.5 s"}, {"2000", "2 s"}}, "250"},
-    {"reaper", "VC3_REAPER", "Controls", "RS3 Reaper feedback",
-     "Retro Shooter RS3 Reaper light guns: the game drives their recoil, the side LEDs (the rounds left), the "
-     "slide (locked back when empty, home at a reload) and the rumble when you're hit. Automatic: any Reaper "
-     "plugged in is taken over while you play and handed back to its own control when the game closes; each gun "
-     "goes to the player aiming with it. Programs like MAMEHooker must not hold its port. Linux: be in the group "
-     "of /dev/ttyACM* (uucp or dialout).",
-     {{"auto", "Automatic"}, {"off", "Off"}}, "auto"},
     {"p1_aim", nullptr, "Controls", "", "", {}, "mouse"},
     {"p1_pad", nullptr, "Controls", "", "", {}, "1"},
     {"p1_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},
@@ -435,6 +434,11 @@ void load() {
         if (eq == std::string::npos) continue;
         const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
         if (k == "rumble" || k == "adaptive_triggers") old_shared[k] = v;  // (before v0.1.27: both players)
+        if (k == "outputs" && v == "1") {  // (before v0.1.34: on / off)
+            g_values[k] = "auto";
+            seen.insert(k);
+            continue;
+        }
         const Option* o = find(k.c_str());
         if (!o) continue;
         seen.insert(k);

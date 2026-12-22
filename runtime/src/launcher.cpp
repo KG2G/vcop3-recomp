@@ -350,7 +350,7 @@ void controls_page(float label_w) {
     for (const auto& o : settings::options()) {
         if (std::strcmp(o.section, "Controls") || o.choices.empty() || !*o.label) continue;
         if (!std::strncmp(o.key, "p1_", 3) || !std::strncmp(o.key, "p2_", 3)) continue;  // (in the player blocks)
-        if ((!std::strcmp(o.key, "recoil_ms") || !std::strcmp(o.key, "damage_ms")) && settings::get("outputs") == "0") continue;
+        if ((!std::strcmp(o.key, "recoil_ms") || !std::strcmp(o.key, "damage_ms")) && (settings::get("outputs") == "0" || settings::get("outputs") == "reaper")) continue;
         ImGui::PushID(o.key);
         const std::string cur = settings::get(o.key);
         const char* lab = cur.c_str();

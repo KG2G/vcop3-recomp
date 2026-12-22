@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "io/input.h"
+#include "io/outputs.h"
 #include "netplay.h"
 
 #ifdef _WIN32
@@ -24,6 +25,7 @@
 #else
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 #include <cerrno>
@@ -90,7 +92,7 @@ Handle open_port(const std::string& name, std::string& why) {
     HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD e = GetLastError();
-        why = e == ERROR_ACCESS_DENIED ? "in use by another program (MAMEHooker, Hook of the Reaper, ...)"
+        why = e == ERROR_ACCESS_DENIED ? "in use by another program (MAMEHooker, Hook of the Reaper, ...): left to it"
                                        : "can't be opened (error " + std::to_string(e) + ")";
         return h;
     }
@@ -156,8 +158,39 @@ std::vector<Port> find_ports() {
     return out;
 }
 
+// Another program (QMamehook, ...) has the port open: Linux lets several open it, so this looks in /proc.
+bool open_elsewhere(const std::string& path) {
+    char want[1024];
+    if (!realpath(path.c_str(), want)) return false;
+    const std::string self = std::to_string(getpid());
+    bool found = false;
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            if (found || e->d_name[0] < '1' || e->d_name[0] > '9' || self == e->d_name) continue;
+            const std::string fds = std::string("/proc/") + e->d_name + "/fd";
+            if (DIR* f = opendir(fds.c_str())) {
+                while (dirent* x = readdir(f)) {
+                    char target[1024];
+                    const ssize_t n = readlink((fds + "/" + x->d_name).c_str(), target, sizeof target - 1);
+                    if (n > 0 && (target[n] = 0, !std::strcmp(target, want))) {
+                        found = true;
+                        break;
+                    }
+                }
+                closedir(f);
+            }
+        }
+        closedir(d);
+    }
+    return found;
+}
+
 Handle open_port(const std::string& name, std::string& why) {
     const std::string path = name[0] == '/' ? name : "/dev/" + name;
+    if (open_elsewhere(path)) {
+        why = "in use by another program (QMamehook, ...): left to it";
+        return -1;
+    }
     const int fd = open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) {
         why = errno == EACCES || errno == EPERM ? "not allowed: add yourself to the group that owns " + path +
@@ -174,6 +207,7 @@ Handle open_port(const std::string& name, std::string& why) {
     t.c_cflag &= ~(CSTOPB | PARENB | CRTSCTS);
     tcsetattr(fd, TCSANOW, &t);
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    ioctl(fd, TIOCEXCL);  // (ours while the game runs: no other program opens it meanwhile)
     tcflush(fd, TCIOFLUSH);
     return fd;
 }
@@ -196,6 +230,7 @@ int g_map[2] = {-1, -1};  // player -> gun index
 std::thread g_thread;
 std::atomic<bool> g_quit{false}, g_on{false};
 std::map<std::string, int> g_failed;  // port name -> tries that failed (told once)
+bool g_auto = true;  // setting "outputs" auto: a connected output tool (MAMEHooker, ...) drives the guns instead
 
 // The game's side, per player (update(); the game thread).
 struct PlayerState {
@@ -232,15 +267,17 @@ const char* next_command(Gun& g, double now, double& wait) {
     return c;
 }
 
-// Which gun is whose: the gun a player aims with (its USB ids), then by the gun's player switch, and a lone gun with
-// the system mouse to player 1. (Netplay: this PC's player, with the Player 1 controls.)
-void map_players() {
+// Which gun is whose (indices into ports; -1 none). Only a gun a player uses is taken over; others keep their own
+// recoil. The gun a player aims with (its USB ids), else -- for a player aiming with the system mouse, which any gun
+// may move -- a lone gun goes to player 1, then the gun whose player switch matches. (Netplay: this PC's player, with
+// the Player 1 controls.)
+void pick(const std::vector<Port>& ports, int map[2]) {
     std::string aim[2];
     if (netplay::in_game()) aim[netplay::my_player() & 1] = io::input::start_aim(0);
     else aim[0] = io::input::start_aim(0), aim[1] = io::input::start_aim(1);
     static std::map<std::string, int> numbers;  // aim setting -> the gun's switch number (0: not a Reaper)
     int want[2] = {0, 0};
-    bool any[2] = {false, false};  // the system mouse (any gun moves it)
+    bool mouse[2] = {false, false};
     for (int p = 0; p < 2; ++p) {
         if (aim[p].rfind("raw:", 0) == 0 || aim[p].rfind("joy:", 0) == 0) {
             auto it = numbers.find(aim[p]);
@@ -251,28 +288,18 @@ void map_players() {
             }
             want[p] = it->second;
         } else {
-            any[p] = aim[p] == "mouse";
+            mouse[p] = aim[p] == "mouse";
         }
     }
-    std::lock_guard lk(g_mu);
-    std::vector<bool> used(g_guns.size(), false);
-    int map[2] = {-1, -1};
-    for (int p = 0; p < 2; ++p)  // the gun the player aims with
-        for (size_t i = 0; i < g_guns.size() && want[p]; ++i)
-            if (!used[i] && map[p] < 0 && g_guns[i].port.number == want[p]) map[p] = int(i), used[i] = true;
-    int left = 0;
-    for (size_t i = 0; i < g_guns.size(); ++i) left += !used[i];
-    if (left == 1 && any[0] && map[0] < 0)  // one gun, moving the system mouse: player 1's
-        for (size_t i = 0; i < g_guns.size(); ++i)
-            if (!used[i]) map[0] = int(i), used[i] = true;
-    for (int p = 0; p < 2; ++p)  // by the gun's player switch
-        for (size_t i = 0; i < g_guns.size() && any[p]; ++i)
-            if (!used[i] && map[p] < 0 && g_guns[i].port.number == p + 1) map[p] = int(i), used[i] = true;
+    std::vector<bool> used(ports.size(), false);
+    map[0] = map[1] = -1;
     for (int p = 0; p < 2; ++p)
-        if (map[p] != g_map[p]) {
-            g_map[p] = map[p];
-            if (map[p] >= 0) std::fprintf(stderr, "[reaper] player %d: %s (Retro Shooter %d)\n", p + 1, g_guns[size_t(map[p])].port.name.c_str(), g_guns[size_t(map[p])].port.number);
-        }
+        for (size_t i = 0; i < ports.size() && want[p]; ++i)
+            if (!used[i] && map[p] < 0 && ports[i].number == want[p]) map[p] = int(i), used[i] = true;
+    if (mouse[0] && map[0] < 0 && ports.size() == 1 && !used[0]) map[0] = 0, used[0] = true;
+    for (int p = 0; p < 2; ++p)
+        for (size_t i = 0; i < ports.size() && mouse[p]; ++i)
+            if (!used[i] && map[p] < 0 && ports[i].number == p + 1) map[p] = int(i), used[i] = true;
 }
 
 void take_over(Gun& g) {
@@ -293,47 +320,79 @@ void hand_back(Gun& g) {
 
 // Every 2 s: guns plugged in / out (opened, handed back), players mapped; in between, the commands as they are due.
 void run() {
-    double next_scan = 0;
+    // Auto: a few seconds first, for an output tool already running to connect and open the ports of the guns it drives.
+    const double started = now_ms();
+    double next_scan = started + (g_auto ? 4000 : 0);
+    bool tool_told = false;
     std::unique_lock lk(g_mu);
     while (!g_quit) {
         const double now = now_ms();
         if (now >= next_scan) {
             next_scan = now + 2000;
+            // (Auto: a gun whose port an output tool such as MAMEHooker opened first is that tool's: opening it fails.)
+            if (const bool tool = g_auto && io::outputs::clients() > 0; tool != tool_told) {
+                tool_told = tool;
+                if (tool) std::fprintf(stderr, "[reaper] an output tool (MAMEHooker, ...) is connected: guns it drives are left to it\n");
+            }
             lk.unlock();
             const std::vector<Port> ports = find_ports();
             lk.lock();
-            // gone
+            // the guns players use now
+            int want[2];
+            lk.unlock();
+            pick(ports, want);
+            lk.lock();
+            auto wanted = [&](const std::string& name) {
+                for (int p = 0; p < 2; ++p)
+                    if (want[p] >= 0 && ports[size_t(want[p])].name == name) return true;
+                return false;
+            };
+            // unplugged / no player's any more: handed back (not under the lock -- the game posts)
+            std::vector<Gun> back;
             for (size_t i = 0; i < g_guns.size();)
-                if (std::none_of(ports.begin(), ports.end(), [&](const Port& p) { return p.name == g_guns[i].port.name; })) {
-                    std::fprintf(stderr, "[reaper] %s unplugged\n", g_guns[i].port.name.c_str());
-                    close_port(g_guns[i].h);
-                    g_guns.erase(g_guns.begin() + long(i));
-                    g_map[0] = g_map[1] = -1;
-                } else ++i;
-            // new
-            for (const Port& p : ports) {
-                if (std::any_of(g_guns.begin(), g_guns.end(), [&](const Gun& g) { return g.port.name == p.name; })) continue;
+                if (!wanted(g_guns[i].port.name)) back.push_back(g_guns[i]), g_guns.erase(g_guns.begin() + long(i));
+                else ++i;
+            if (!back.empty()) {
+                g_map[0] = g_map[1] = -1;
+                lk.unlock();
+                for (Gun& g : back) {
+                    const bool there = std::any_of(ports.begin(), ports.end(), [&](const Port& p) { return p.name == g.port.name; });
+                    if (there) hand_back(g);
+                    else close_port(g.h);
+                    std::fprintf(stderr, "[reaper] %s: %s\n", g.port.name.c_str(), there ? "no player's: back to its own control" : "unplugged");
+                }
+                lk.lock();
+            }
+            // newly a player's: taken over
+            for (int p = 0; p < 2; ++p) {
+                if (want[p] < 0) continue;
+                const Port& port = ports[size_t(want[p])];
+                if (std::any_of(g_guns.begin(), g_guns.end(), [&](const Gun& g) { return g.port.name == port.name; })) continue;
                 std::string why;
                 lk.unlock();
-                const Handle h = open_port(p.name, why);
+                const Handle h = open_port(port.name, why);
                 lk.lock();
                 if (h == kNoHandle) {
-                    if (g_failed[p.name]++ == 0) std::fprintf(stderr, "[reaper] %s (Retro Shooter %d): %s\n", p.name.c_str(), p.number, why.c_str());
+                    if (g_failed[port.name]++ == 0) std::fprintf(stderr, "[reaper] %s (Retro Shooter %d): %s\n", port.name.c_str(), port.number, why.c_str());
                     continue;
                 }
                 Gun g;
-                g.port = p;
+                g.port = port;
                 g.h = h;
                 lk.unlock();
                 take_over(g);
                 lk.lock();
-                std::fprintf(stderr, "[reaper] %s (Retro Shooter %d): the game's recoil, LEDs and rumble\n", p.name.c_str(), p.number);
+                std::fprintf(stderr, "[reaper] %s (Retro Shooter %d): the game's recoil, LEDs and rumble\n", port.name.c_str(), port.number);
                 g_guns.push_back(g);
-                g_map[0] = g_map[1] = -1;
             }
-            lk.unlock();
-            map_players();
-            lk.lock();
+            for (int p = 0; p < 2; ++p) {
+                int m = -1;
+                for (size_t i = 0; i < g_guns.size() && want[p] >= 0; ++i)
+                    if (g_guns[i].port.name == ports[size_t(want[p])].name) m = int(i);
+                if (m != g_map[p] && m >= 0)
+                    std::fprintf(stderr, "[reaper] player %d: %s (Retro Shooter %d)\n", p + 1, g_guns[size_t(m)].port.name.c_str(), g_guns[size_t(m)].port.number);
+                g_map[p] = m;
+            }
         }
         double wait = next_scan - now;
         for (Gun& g : g_guns) {
@@ -346,16 +405,20 @@ void run() {
         }
         g_cv.wait_for(lk, std::chrono::microseconds(int64_t(std::max(wait, 0.0) * 1000) + 500));
     }
-    for (Gun& g : g_guns) hand_back(g);
-    if (!g_guns.empty()) std::fprintf(stderr, "[reaper] guns back to their own control\n");
-    g_guns.clear();
+    std::vector<Gun> back;
+    back.swap(g_guns);
+    g_map[0] = g_map[1] = -1;
+    lk.unlock();
+    for (Gun& g : back) hand_back(g);
+    if (!back.empty()) std::fprintf(stderr, "[reaper] guns back to their own control\n");
 }
 
 }  // namespace
 
 void start() {
-    const char* e = std::getenv("VC3_REAPER");
-    if (e && (!std::strcmp(e, "off") || !std::strcmp(e, "0"))) return;
+    const char* e = std::getenv("VC3_OUTPUTS");  // auto (or unset) / reaper: on; mame, 0: off
+    if (e && (!std::strcmp(e, "0") || !std::strcmp(e, "mame"))) return;
+    g_auto = !e || std::strcmp(e, "reaper") != 0;
     if (g_on.exchange(true)) return;
     g_quit = false;
     g_thread = std::thread(run);

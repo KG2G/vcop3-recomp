@@ -79,10 +79,10 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   (DualSense, DualShock 4, Switch Pro / Joy-Con, Steam Deck: turning the pad moves the crosshair), its speed and a
   Recenter button (right stick click by default), aim speed, stick dead zone and
   response, mouse sensitivity; rumble; DualSense adaptive triggers (each weapon
-  feels different); RS3 Reaper light guns (Automatic: the game drives their recoil, ammo LEDs, slide and rumble
-  itself, no other program needed; Linux: be in the uucp / dialout group); controller API; aim calibration screen at game start (off by default; the result is saved, with a reset button per player); recoil / lamp
-  outputs for MAMEHooker, QMamehook and similar tools (as MAME sends them, game name `vcop3`; see
-  [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
+  feels different); controller API; aim calibration screen at game start (off by default; the result is saved, with a reset button per player); recoil /
+  force feedback (Auto by default: outputs for MAMEHooker, QMamehook and similar tools, as MAME sends them, game name
+  `vcop3`, and RS3 Reaper light guns driven directly -- recoil, ammo LEDs, slide and rumble, no other program needed --
+  except a gun such a tool already drives; or MAME outputs only, RS3 Reaper only, Off; see [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on
   Windows mice and lightguns through Raw Input and Wiimotes over HID (experimental on Windows; pair
   them with Windows over Bluetooth first). A Wiimote's Nunchuk works too (experimental): Z is the pedal (E.S. slow motion) and C

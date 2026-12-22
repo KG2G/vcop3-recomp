@@ -1,8 +1,9 @@
 // Retro Shooter RS3 Reaper light guns: the game's own feedback, sent over the gun's serial port (the "external
 // control" commands of Retro Shooter's manual, 115200 8N1, two characters each): recoil and the side LEDs counting
 // the rounds left at every shot the game fires, the slide locked back when empty, back home at a reload, rumble when
-// hit. Setting "reaper" (VC3_REAPER): auto (default: any Reaper plugged in is taken over while the game runs and
-// handed back to its own control at the end) or off. Windows: the COM ports; Linux: /dev/ttyACM* (the "uucp" or
+// hit. Setting "outputs" (VC3_OUTPUTS): auto (default: any Reaper plugged in is taken over while the game runs and
+// handed back to its own control at the end; a gun whose port an output tool such as MAMEHooker opened first is
+// left to that tool), reaper (the same, without waiting for tools), mame / 0 (never). Only guns players use. Windows: the COM ports; Linux: /dev/ttyACM* (the "uucp" or
 // "dialout" group). Each gun goes to the player aiming with it (its USB ids), else by its player switch.
 #pragma once
 

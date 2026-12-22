@@ -4,7 +4,7 @@
 //   lines (each ends in '\r'), "pause = 1/0", "mame_stop = 1" (MAME's "output network").
 // - Windows: MAME's window-message protocol (a hidden "MAMEOutput" window; clients register,
 //   get "MAMEOutputUpdateState" messages and ask for names with "MAMEOutputGetIDString").
-// Off with VC3_OUTPUTS=0.
+// Setting "outputs" (VC3_OUTPUTS): auto / mame (on), reaper (RS3 Reaper guns only: io/reaper.h), 0 (off).
 #pragma once
 
 #include <cstddef>
@@ -27,6 +27,8 @@ void start();
 void stop();
 void set(Id id, int value);
 void set_paused(bool paused);
+// Output tools connected now (TCP and, on Windows, window-message clients): MAMEHooker, QMamehook, ...
+int clients();
 // The game's JVS general outputs (first byte: start lamps 0x80 P1, 0x10 P2; the others lamps).
 void jvs_general(const uint8_t* data, size_t n);
 
