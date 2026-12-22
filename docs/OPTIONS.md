@@ -80,8 +80,8 @@ Controls are set in the launcher's Controls tab (stored in `settings.ini`).
 Controls -> Recoil / force feedback (`VC3_OUTPUTS`): `auto` (default) = both below, `mame` = MAME outputs only,
 `reaper` = RS3 Reaper only, `0` = off.
 
-**RS3 Reaper**: Retro Shooter RS3 Reaper guns that players aim with (picked as their aiming device, or one gun moving
-the system mouse) are driven over their own serial port (Retro Shooter's external control commands): recoil and the
+**RS3 Reaper**: Retro Shooter RS3 Reaper guns picked as a player's aiming device (Controls -> Player 1 / 2) are
+driven (a Reaper not picked keeps its own recoil) over their own serial port (Retro Shooter's external control commands): recoil and the
 side LEDs (rounds left) at each shot, the slide locked back when empty and home at a reload, rumble when hit. They are
 found by their USB ids (any COM / ttyACM number) and handed back to their own control when the game closes. In
 `auto` the game waits a few seconds at start and leaves alone any gun whose port another program (MAMEHooker, Hook

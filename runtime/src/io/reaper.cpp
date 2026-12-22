@@ -267,39 +267,27 @@ const char* next_command(Gun& g, double now, double& wait) {
     return c;
 }
 
-// Which gun is whose (indices into ports; -1 none). Only a gun a player uses is taken over; others keep their own
-// recoil. The gun a player aims with (its USB ids), else -- for a player aiming with the system mouse, which any gun
-// may move -- a lone gun goes to player 1, then the gun whose player switch matches. (Netplay: this PC's player, with
-// the Player 1 controls.)
+// Which gun is whose (indices into ports; -1 none): only a gun picked as a player's aiming device (its USB ids); any
+// other keeps its own recoil. (Netplay: this PC's player, with the Player 1 controls.)
 void pick(const std::vector<Port>& ports, int map[2]) {
+    map[0] = map[1] = -1;
+    if (ports.empty()) return;
     std::string aim[2];
     if (netplay::in_game()) aim[netplay::my_player() & 1] = io::input::start_aim(0);
     else aim[0] = io::input::start_aim(0), aim[1] = io::input::start_aim(1);
     static std::map<std::string, int> numbers;  // aim setting -> the gun's switch number (0: not a Reaper)
-    int want[2] = {0, 0};
-    bool mouse[2] = {false, false};
-    for (int p = 0; p < 2; ++p) {
-        if (aim[p].rfind("raw:", 0) == 0 || aim[p].rfind("joy:", 0) == 0) {
-            auto it = numbers.find(aim[p]);
-            if (it == numbers.end()) {
-                uint16_t v = 0, pr = 0;
-                io::input::aim_usb_id(aim[p], v, pr);
-                it = numbers.emplace(aim[p], switch_number(v, pr)).first;
-            }
-            want[p] = it->second;
-        } else {
-            mouse[p] = aim[p] == "mouse";
-        }
-    }
     std::vector<bool> used(ports.size(), false);
-    map[0] = map[1] = -1;
-    for (int p = 0; p < 2; ++p)
-        for (size_t i = 0; i < ports.size() && want[p]; ++i)
-            if (!used[i] && map[p] < 0 && ports[i].number == want[p]) map[p] = int(i), used[i] = true;
-    if (mouse[0] && map[0] < 0 && ports.size() == 1 && !used[0]) map[0] = 0, used[0] = true;
-    for (int p = 0; p < 2; ++p)
-        for (size_t i = 0; i < ports.size() && mouse[p]; ++i)
-            if (!used[i] && map[p] < 0 && ports[i].number == p + 1) map[p] = int(i), used[i] = true;
+    for (int p = 0; p < 2; ++p) {
+        if (aim[p].rfind("raw:", 0) && aim[p].rfind("joy:", 0)) continue;  // (not a separate device)
+        auto it = numbers.find(aim[p]);
+        if (it == numbers.end()) {
+            uint16_t v = 0, pr = 0;
+            io::input::aim_usb_id(aim[p], v, pr);
+            it = numbers.emplace(aim[p], switch_number(v, pr)).first;
+        }
+        for (size_t i = 0; i < ports.size() && it->second; ++i)
+            if (!used[i] && map[p] < 0 && ports[i].number == it->second) map[p] = int(i), used[i] = true;
+    }
 }
 
 void take_over(Gun& g) {

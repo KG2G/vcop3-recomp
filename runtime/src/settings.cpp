@@ -285,14 +285,14 @@ const std::vector<Option> kOptions = {
      {{"0", "No"}, {"1", "Yes"}}, "0"},
     {"outputs", "VC3_OUTPUTS", "Controls", "Recoil / force feedback",
      "Gun recoil, rumble and lamps from the game.\n"
-     "Auto: both below. MAMEHooker, QMamehook and similar tools get the outputs; RS3 Reaper guns that players aim "
-     "with are driven directly, except a gun such a tool already drives (it keeps it).\n"
+     "Auto: both below. MAMEHooker, QMamehook and similar tools get the outputs; RS3 Reaper guns picked as a "
+     "player's aiming device are driven directly, except a gun such a tool already drives (it keeps it).\n"
      "MAME outputs: the game's outputs the way MAME sends them (game name \"vcop3\"): P1/P2_CtmRecoil at each "
      "shot, _Ammo, _Clip, _Life, _Damaged when hit, _LmpStart. Windows: MAME's window messages; all systems: "
      "TCP port 8000, reachable from this PC only.\n"
      "RS3 Reaper: Retro Shooter RS3 Reaper guns only, over their own port: recoil, the side LEDs (rounds left), "
-     "the slide (locked back when empty, home at a reload) and rumble when hit; each gun goes to the player "
-     "aiming with it and back to its own control when the game closes. Linux: be in the group of "
+     "the slide (locked back when empty, home at a reload) and rumble when hit; a gun picked as a player's "
+     "aiming device, back to its own control when the game closes. Linux: be in the group of "
      "/dev/ttyACM* (uucp or dialout).",
      {{"auto", "Auto"}, {"mame", "MAME outputs (MAMEHooker, ...)"}, {"reaper", "RS3 Reaper"}, {"0", "Off"}}, "auto"},
     {"recoil_ms", "VC3_RECOIL_MS", "Controls", "Recoil pulse length",

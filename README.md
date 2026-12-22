@@ -81,7 +81,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   response, mouse sensitivity; rumble; DualSense adaptive triggers (each weapon
   feels different); controller API; aim calibration screen at game start (off by default; the result is saved, with a reset button per player); recoil /
   force feedback (Auto by default: outputs for MAMEHooker, QMamehook and similar tools, as MAME sends them, game name
-  `vcop3`, and RS3 Reaper light guns driven directly -- recoil, ammo LEDs, slide and rumble, no other program needed --
+  `vcop3`, and RS3 Reaper light guns picked as an aiming device driven directly -- recoil, ammo LEDs, slide and rumble, no other program needed --
   except a gun such a tool already drives; or MAME outputs only, RS3 Reaper only, Off; see [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on
   Windows mice and lightguns through Raw Input and Wiimotes over HID (experimental on Windows; pair
