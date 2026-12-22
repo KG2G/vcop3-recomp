@@ -267,27 +267,33 @@ const char* next_command(Gun& g, double now, double& wait) {
     return c;
 }
 
-// Which gun is whose (indices into ports; -1 none): only a gun picked as a player's aiming device (its USB ids); any
-// other keeps its own recoil. (Netplay: this PC's player, with the Player 1 controls.)
-void pick(const std::vector<Port>& ports, int map[2]) {
-    map[0] = map[1] = -1;
-    if (ports.empty()) return;
-    std::string aim[2];
-    if (netplay::in_game()) aim[netplay::my_player() & 1] = io::input::start_aim(0);
-    else aim[0] = io::input::start_aim(0), aim[1] = io::input::start_aim(1);
-    static std::map<std::string, int> numbers;  // aim setting -> the gun's switch number (0: not a Reaper)
-    std::vector<bool> used(ports.size(), false);
-    for (int p = 0; p < 2; ++p) {
-        if (aim[p].rfind("raw:", 0) && aim[p].rfind("joy:", 0)) continue;  // (not a separate device)
-        auto it = numbers.find(aim[p]);
-        if (it == numbers.end()) {
+// The gun switch number (1-4) of the Reaper each player picked as their aiming device (its USB ids); 0: none.
+// (Netplay: this PC's player, with the Player 1 controls.) The aiming devices are fixed for the run: looked up once.
+void wanted(int num[2]) {
+    static int cached[2] = {-1, -1};
+    if (cached[0] < 0) {
+        std::string aim[2];
+        if (netplay::in_game()) aim[netplay::my_player() & 1] = io::input::start_aim(0);
+        else aim[0] = io::input::start_aim(0), aim[1] = io::input::start_aim(1);
+        for (int p = 0; p < 2; ++p) {
             uint16_t v = 0, pr = 0;
-            io::input::aim_usb_id(aim[p], v, pr);
-            it = numbers.emplace(aim[p], switch_number(v, pr)).first;
+            if (!aim[p].rfind("raw:", 0) || !aim[p].rfind("joy:", 0)) io::input::aim_usb_id(aim[p], v, pr);
+            cached[p] = switch_number(v, pr);
         }
-        for (size_t i = 0; i < ports.size() && it->second; ++i)
-            if (!used[i] && map[p] < 0 && ports[i].number == it->second) map[p] = int(i), used[i] = true;
     }
+    num[0] = cached[0], num[1] = cached[1];
+}
+
+// Which port is whose (indices into ports; -1 none): only a gun picked as a player's aiming device; any other keeps
+// its own recoil.
+void pick(const std::vector<Port>& ports, int map[2]) {
+    int num[2];
+    wanted(num);
+    std::vector<bool> used(ports.size(), false);
+    map[0] = map[1] = -1;
+    for (int p = 0; p < 2; ++p)
+        for (size_t i = 0; i < ports.size() && num[p]; ++i)
+            if (!used[i] && map[p] < 0 && ports[i].number == num[p]) map[p] = int(i), used[i] = true;
 }
 
 void take_over(Gun& g) {
@@ -308,6 +314,11 @@ void hand_back(Gun& g) {
 
 // Every 2 s: guns plugged in / out (opened, handed back), players mapped; in between, the commands as they are due.
 void run() {
+    int num[2];
+    wanted(num);
+    if (!num[0] && !num[1]) return;  // (no Reaper picked as an aiming device: nothing to do, ever)
+    std::fprintf(stderr, "[reaper] picked as an aiming device:%s%s\n", num[0] ? " player 1" : "", num[1] ? " player 2" : "");
+    bool need_scan = true;  // a picked gun not held (not found yet, busy, unplugged): looked for every 2 s
     // Auto: a few seconds first, for an output tool already running to connect and open the ports of the guns it drives.
     const double started = now_ms();
     double next_scan = started + (g_auto ? 4000 : 0);
@@ -315,7 +326,7 @@ void run() {
     std::unique_lock lk(g_mu);
     while (!g_quit) {
         const double now = now_ms();
-        if (now >= next_scan) {
+        if (need_scan && now >= next_scan) {
             next_scan = now + 2000;
             // (Auto: a gun whose port an output tool such as MAMEHooker opened first is that tool's: opening it fails.)
             if (const bool tool = g_auto && io::outputs::clients() > 0; tool != tool_told) {
@@ -323,6 +334,7 @@ void run() {
                 if (tool) std::fprintf(stderr, "[reaper] an output tool (MAMEHooker, ...) is connected: guns it drives are left to it\n");
             }
             lk.unlock();
+            if (std::getenv("VC3_TRACE_REAPER")) std::fprintf(stderr, "[reaper] looking for the guns\n");
             const std::vector<Port> ports = find_ports();
             lk.lock();
             // the guns players use now
@@ -381,15 +393,26 @@ void run() {
                     std::fprintf(stderr, "[reaper] player %d: %s (Retro Shooter %d)\n", p + 1, g_guns[size_t(m)].port.name.c_str(), g_guns[size_t(m)].port.number);
                 g_map[p] = m;
             }
+            need_scan = (num[0] && g_map[0] < 0) || (num[1] && g_map[1] < 0);
         }
-        double wait = next_scan - now;
-        for (Gun& g : g_guns) {
+        double wait = need_scan ? next_scan - now : 1000;
+        for (size_t i = 0; i < g_guns.size();) {
+            Gun& g = g_guns[i];
             double w = 0;
             if (const char* c = next_command(g, now_ms(), w)) {
-                if (!write_port(g.h, c)) std::fprintf(stderr, "[reaper] %s: write failed\n", g.port.name.c_str());
                 if (std::getenv("VC3_TRACE_REAPER")) std::fprintf(stderr, "[reaper] %s %s\n", g.port.name.c_str(), c);
+                if (!write_port(g.h, c)) {  // unplugged (or gone): looked for again
+                    std::fprintf(stderr, "[reaper] %s: gone (unplugged?); looking for it every 2 s\n", g.port.name.c_str());
+                    close_port(g.h);
+                    g_guns.erase(g_guns.begin() + long(i));
+                    for (int& m : g_map) m = m == int(i) ? -1 : m > int(i) ? m - 1 : m;  // (the other player's gun stays)
+                    need_scan = true;
+                    next_scan = now_ms() + 2000;
+                    continue;
+                }
             }
             wait = std::min(wait, w);
+            ++i;
         }
         g_cv.wait_for(lk, std::chrono::microseconds(int64_t(std::max(wait, 0.0) * 1000) + 500));
     }
