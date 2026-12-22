@@ -103,6 +103,7 @@ std::map<std::string, RawState*> g_raw;  // by name ("Name" or "Name #2")
 struct EvDev {
     std::string path, name;
     bool rel = false, abs = false;
+    uint16_t vendor = 0, product = 0;  // USB ids (EVIOCGID)
 };
 bool test_bit(const unsigned long* bits, int b) { return (bits[b / (8 * sizeof(long))] >> (b % (8 * sizeof(long)))) & 1; }
 
@@ -172,9 +173,10 @@ std::vector<EvDev> scan_evdev(bool* access_ok) {
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof key), key);
         ioctl(fd, EVIOCGBIT(EV_REL, sizeof rel), rel);
         ioctl(fd, EVIOCGBIT(EV_ABS, sizeof ab), ab);
-        close(fd);
         const bool button = test_bit(ev, EV_KEY) && test_bit(key, BTN_LEFT);
         EvDev dv{p, name};
+        if (input_id id{}; ioctl(fd, EVIOCGID, &id) == 0) dv.vendor = id.vendor, dv.product = id.product;
+        close(fd);
         dv.rel = test_bit(ev, EV_REL) && test_bit(rel, REL_X) && test_bit(rel, REL_Y);
         dv.abs = test_bit(ev, EV_ABS) && test_bit(ab, ABS_X) && test_bit(ab, ABS_Y);
         if (!button || !(dv.rel || dv.abs)) continue;
@@ -1838,6 +1840,32 @@ std::vector<std::string> unopenable_devices() {
 #else
     return {};
 #endif
+}
+
+bool aim_usb_id(const std::string& aim, uint16_t& vendor, uint16_t& product) {
+    vendor = product = 0;
+    if (aim.rfind("raw:", 0) == 0) {
+        const std::string name = aim.substr(4);
+#ifdef __linux__
+        for (const EvDev& d : scan_evdev(nullptr))
+            if (d.name == name) vendor = d.vendor, product = d.product;
+#elif defined(_WIN32)
+        for (const WinMouse& m : scan_rawinput())
+            if (m.name == name) {
+                std::string up = m.path;
+                for (char& c : up) c = char(std::toupper((unsigned char)c));
+                const size_t v = up.find("VID_"), pp = up.find("PID_");
+                if (v != std::string::npos && pp != std::string::npos) {
+                    vendor = uint16_t(std::strtoul(up.substr(v + 4, 4).c_str(), nullptr, 16));
+                    product = uint16_t(std::strtoul(up.substr(pp + 4, 4).c_str(), nullptr, 16));
+                }
+            }
+#endif
+    } else if (aim.rfind("joy:", 0) == 0) {
+        for (const auto& [id, name] : joystick_list())
+            if (name == aim.substr(4)) vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
+    }
+    return vendor || product;
 }
 
 std::vector<std::string> raw_device_names(bool* access_ok) {

@@ -20,6 +20,7 @@
 #include "vc3/recomp.h"
 #include "vc3/memory.h"
 #include "io/outputs.h"
+#include "io/reaper.h"
 #include "io/input.h"
 #include "kernel/ps.h"
 #include "pause.h"
@@ -495,6 +496,7 @@ void game_outputs() {
         if (shot) io::input::rumble(p, 0.25f, 0.55f, 80);
         if (hit) io::input::rumble(p, 0.9f, 0.6f, 250);
         io::input::trigger_weapon(p, playing ? type : -1, playing && mag == 0);  // (DualSense adaptive triggers)
+        io::reaper::update(p, playing, mag, type, shot, hit);  // (RS3 Reaper light guns)
         o::set(id(o::P1_CtmRecoil), s.recoil > 0);
         o::set(id(o::P1_Damaged), s.damaged > 0);
         o::set(id(o::P1_Ammo), mag);

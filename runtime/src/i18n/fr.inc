@@ -379,3 +379,6 @@
     {"Game files not installed", "Fichiers du jeu non installés"},
     {"work/fs/vc3.xbe is a different version than this build was made from", "work/fs/vc3.xbe n'est pas la version pour laquelle ce build a été fait"},
     {"System", "Système"},
+    {"Automatic", "Automatique"},
+    {"RS3 Reaper feedback", "Retour RS3 Reaper"},
+    {"Retro Shooter RS3 Reaper light guns: the game drives their recoil, the side LEDs (the rounds left), the slide (locked back when empty, home at a reload) and the rumble when you're hit. Automatic: any Reaper plugged in is taken over while you play and handed back to its own control when the game closes; each gun goes to the player aiming with it. Programs like MAMEHooker must not hold its port. Linux: be in the group of /dev/ttyACM* (uucp or dialout).", "Pistolets optiques Retro Shooter RS3 Reaper : le jeu commande leur recul, les LED latérales (les balles restantes), la culasse (bloquée en arrière quand le chargeur est vide, revenue à la recharge) et les vibrations quand vous êtes touché. Automatique : tout Reaper branché est pris en charge pendant la partie et rendu à son propre contrôle à la fermeture du jeu ; chaque pistolet va au joueur qui vise avec. Les programmes comme MAMEHooker ne doivent pas occuper son port. Linux : faites partie du groupe de /dev/ttyACM* (uucp ou dialout)."},

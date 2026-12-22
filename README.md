@@ -79,7 +79,8 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   (DualSense, DualShock 4, Switch Pro / Joy-Con, Steam Deck: turning the pad moves the crosshair), its speed and a
   Recenter button (right stick click by default), aim speed, stick dead zone and
   response, mouse sensitivity; rumble; DualSense adaptive triggers (each weapon
-  feels different); controller API; aim calibration screen at game start (off by default; the result is saved, with a reset button per player); recoil / lamp
+  feels different); RS3 Reaper light guns (Automatic: the game drives their recoil, ammo LEDs, slide and rumble
+  itself, no other program needed; Linux: be in the uucp / dialout group); controller API; aim calibration screen at game start (off by default; the result is saved, with a reset button per player); recoil / lamp
   outputs for MAMEHooker, QMamehook and similar tools (as MAME sends them, game name `vcop3`; see
   [docs/OPTIONS.md](docs/OPTIONS.md)). On Linux,
   separate mice, lightguns and Wiimotes are read from `/dev/input` (be in the `input` group); on

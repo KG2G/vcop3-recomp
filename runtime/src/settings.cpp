@@ -300,6 +300,13 @@ const std::vector<Option> kOptions = {
      "that need a longer or shorter signal.",
      {{"100", "100 ms"}, {"167", "167 ms"}, {"250", "250 ms (default)"}, {"500", "500 ms"}, {"750", "750 ms"},
       {"1000", "1 s"}, {"1500", "1.5 s"}, {"2000", "2 s"}}, "250"},
+    {"reaper", "VC3_REAPER", "Controls", "RS3 Reaper feedback",
+     "Retro Shooter RS3 Reaper light guns: the game drives their recoil, the side LEDs (the rounds left), the "
+     "slide (locked back when empty, home at a reload) and the rumble when you're hit. Automatic: any Reaper "
+     "plugged in is taken over while you play and handed back to its own control when the game closes; each gun "
+     "goes to the player aiming with it. Programs like MAMEHooker must not hold its port. Linux: be in the group "
+     "of /dev/ttyACM* (uucp or dialout).",
+     {{"auto", "Automatic"}, {"off", "Off"}}, "auto"},
     {"p1_aim", nullptr, "Controls", "", "", {}, "mouse"},
     {"p1_pad", nullptr, "Controls", "", "", {}, "1"},
     {"p1_trigger", nullptr, "Controls", "", "", {}, "mouse:left,pad:righttrigger"},

@@ -26,6 +26,7 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,10 @@ std::vector<std::string> raw_device_names(bool* access_ok = nullptr);
 // Aim devices (mice, lightguns, Wiimotes) seen at the last scan that this program isn't allowed to open
 // (Linux: not in the 'input' group), by name.
 std::vector<std::string> unopenable_devices();
+
+// The USB vendor / product ids of an aiming device setting ("raw:NAME" a separate mouse / light gun, "joy:NAME" a
+// joystick); false if not known (the system mouse, a gamepad, a device not plugged in).
+bool aim_usb_id(const std::string& aim, uint16_t& vendor, uint16_t& product);
 
 // Default bindings per player and action (for the launcher's reset).
 std::string default_binding(int player, const char* action);
