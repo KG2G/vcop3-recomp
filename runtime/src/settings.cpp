@@ -440,6 +440,10 @@ void load() {
             continue;
         }
         const Option* o = find(k.c_str());
+        if (!o && !k.rfind("netplay_", 0)) {  // (the Netplay page's own: name, address, port, the host's lobby)
+            g_values[k] = v;
+            continue;
+        }
         if (!o) continue;
         seen.insert(k);
         if (o->choices.empty()) g_values[k] = v;  // free-form (control bindings)
@@ -526,6 +530,9 @@ bool save() {
     if (!f) return false;
     f << "# Virtua Cop 3 (recomp) settings - edited by the launcher\n";
     for (const auto& o : kOptions) f << o.key << " = " << g_values[o.key] << "\n";
+    // The Netplay page's own (no options of their own: never written before v0.1.34, so forgotten at each start).
+    for (const auto& [k, v] : g_values)
+        if (!k.rfind("netplay_", 0) && !find(k.c_str())) f << k << " = " << v << "\n";
     return bool(f);
 }
 
