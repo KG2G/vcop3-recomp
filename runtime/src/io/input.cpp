@@ -1462,10 +1462,22 @@ void update_mouse_mode() {
 #endif
         if (g_p[i].aim == "mouse" && !g_p[i].raw && g_mouse_sens[i] != 1.0f) want_rel = true;
     }
-    if (pause::menu_open()) want_rel = false;
-    if (SDL_Window* w = SDL_GetKeyboardFocus(); w && SDL_GetWindowRelativeMouseMode(w) != want_rel) {
+    const bool menu = pause::menu_open();
+    if (menu) want_rel = false;
+    SDL_Window* w = SDL_GetKeyboardFocus();  // (none while the game is in the background: nothing held then)
+    if (!w) return;
+    if (SDL_GetWindowRelativeMouseMode(w) != want_rel) {
         const bool ok = SDL_SetWindowRelativeMouseMode(w, want_rel);
         std::fprintf(stderr, "[input] relative mouse mode %s%s%s\n", want_rel ? "on" : "off", ok ? "" : " failed: ", ok ? "" : SDL_GetError());
+    }
+    // The mouse stays in the game window while playing (no click lands on another window or a second screen; a
+    // light gun aimed off the window stops at its edge = off screen for the off-screen reload); free in the pause menu.
+    if (SDL_GetWindowMouseGrab(w) == menu) {
+        const bool ok = SDL_SetWindowMouseGrab(w, !menu);
+        static int told = 0;  // (the first few: a log isn't filled by pause menu use)
+        if (told < 4 || !ok)
+            ++told, std::fprintf(stderr, "[input] mouse %s%s%s\n", menu ? "free (pause menu)" : "locked to the game window",
+                                 ok ? "" : " -- failed: ", ok ? "" : SDL_GetError());
     }
 }
 
@@ -1477,14 +1489,11 @@ void update() {
     const float dt = std::min(0.1f, float(now - g_last_tick) * 1e-9f);
     g_last_tick = now;
 #ifdef _WIN32
-    // Separate devices: the absolute ones map through the game window, and the system cursor (which
-    // every mouse on Windows moves) stays inside it so nothing clicks outside the game.
-    if (g_win_uses_raw)
-        if (SDL_Window* w = SDL_GetKeyboardFocus()) {
-            if (!g_game_hwnd)
-                g_game_hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-            if (!SDL_GetWindowMouseGrab(w)) SDL_SetWindowMouseGrab(w, true);
-        }
+    // Separate devices: the absolute ones map through the game window (the system cursor, which every mouse on
+    // Windows moves, stays inside it while playing: update_mouse_mode).
+    if (g_win_uses_raw && !g_game_hwnd)
+        if (SDL_Window* w = SDL_GetKeyboardFocus())
+            g_game_hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 #endif
     // Joystick aim devices -> their players' RawState (aim 1:1, buttons held).
     for (Player& p : g_p)
