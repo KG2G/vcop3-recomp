@@ -200,7 +200,7 @@ static PadFrame det_local(int p) {  // (g_m held) this PC's controls for player 
     if (p == 0 && g_state.service) f.bits |= kPadService;
     if (netplay::pause_wanted()) {  // (netplay pause menu: this player presses nothing meanwhile)
         f.bits &= kPadOffscreen;
-        f.flags |= kPadFlagPause;
+        if (!netplay::pause_from_peer()) f.flags |= kPadFlagPause;  // (a menu the other player's pause opened: theirs)
     }
     return f;
 }

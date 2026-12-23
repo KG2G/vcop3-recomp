@@ -148,8 +148,9 @@ void ensure(int w, int h, float scale) {
 }
 
 int g_np_by = -1;  // (netplay) who opened the menu: 0 = Player 1, 1 = Player 2
-void open() {
-    g_np_by = netplay::in_game() ? netplay::my_player() : -1;
+void open(bool from_peer = false) {  // (from_peer: the other player's synced pause opened it)
+    g_np_by = !netplay::in_game() ? -1 : from_peer ? 1 - netplay::my_player() : netplay::my_player();
+    netplay::set_pause_from_peer(from_peer);  // (before pause::set: the game thread reads both)
     pause::set(true);
     g_page = Page::kMain;
     g_focus_first = true;
@@ -237,13 +238,13 @@ ImGuiKey pad_key(Uint8 b) {
 
 }  // namespace
 
-// Netplay: the pause menu is open on both PCs together -- one player opening it opens it for the other, one
+// Netplay (synced pause, the lobby's default): the pause menu is open on both PCs together -- one player opening it opens it for the other, one
 // resuming closes it for both (the games stay frozen while either has it open).
 void netplay_tick() {
-    if (!netplay::in_game()) return;
+    if (!netplay::in_game() || !netplay::synced_pause()) return;  // (not synced: each player's menu is their own)
     static bool peer_was = false;
     const bool peer = netplay::peer_pause_wanted();
-    if (peer && !peer_was && !pause::menu_open()) open(), g_np_by = 1 - netplay::my_player();
+    if (peer && !peer_was && !pause::menu_open()) open(true);
     else if (!peer && peer_was && pause::menu_open()) close();
     peer_was = peer;
 }
@@ -388,7 +389,7 @@ void frame(SDL_Window* win) {
             for (char& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
     }
     ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "%s", title.c_str());
-    if (netplay::in_game()) {  // (netplay) who paused: both PCs agree once the games are frozen
+    if (netplay::in_game() && netplay::synced_pause()) {  // (netplay) who paused: both PCs agree once the games are frozen
         const int s = netplay::sync_paused_by(), by = s >= 0 ? s : g_np_by;
         if (by >= 0) {
             ImGui::SameLine();

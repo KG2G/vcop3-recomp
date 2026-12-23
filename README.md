@@ -90,9 +90,11 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   device rather than pairing one with "System mouse".
 - **Netplay** (experimental): two-player over a home network or the internet. One player hosts (over the internet, with the
   UDP port forwarded to the host PC on its router), the other joins with the host's address; Windows and Linux
-  play together. In the lobby the host picks who is player 1, the input delay (automatic from the connection, or
-  1-10 frames) and the game settings for both (difficulty, region, cheats; the lobby keeps its own, apart from
-  playing alone). Both PCs run the whole game in step, so the slower one sets the pace: netplay needs more from a
+  play together. In the lobby the host picks who is player 1, the input mode (Fair Input Delay: both players' shots a
+  few frames late alike, the input delay automatic from the connection or 1-10 frames; Host Input Authority: no delay
+  for the host, the other player's shots a round trip late), Synced pause (on: either player's pause menu freezes
+  both games; off: it opens over the running game) and the game settings for both (difficulty, region, cheats; the
+  lobby keeps its own, apart from playing alone). Both PCs run the whole game in step, so the slower one sets the pace: netplay needs more from a
   PC than playing alone. On-screen keyboards for the name, address and port work with a controller (Steam Deck).
 - **Game files**: install as above.
 - **Updates**: when the launcher starts it checks GitHub for a newer version (Game > Updates >

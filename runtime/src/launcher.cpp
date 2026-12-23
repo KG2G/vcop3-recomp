@@ -918,7 +918,25 @@ void np_lobby(float label_w) {
         }
         ImGui::EndDisabled();
     }
-    {
+    {  // Fair Input Delay / Host Input Authority (hotd3-recomp's two modes)
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Input mode"));
+        ImGui::SameLine(label_w);
+        const char* names[2] = {tr("Fair Input Delay"), tr("Host Input Authority")};
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::BeginCombo("##np_mode", names[l.host_authority & 1])) {
+            for (int i = 0; i < 2; ++i)
+                if (ImGui::Selectable(names[i], l.host_authority == i)) l.host_authority = uint8_t(i), changed = true;
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            tooltip(tr("Fair Input Delay: both players' shots take effect a few frames later, the same for both.\n"
+                    "Host Input Authority: the host plays with no delay; the other player's shots take effect after the whole "
+                    "round trip. For when one player should have no delay, or the input delay feels too long."));
+    }
+    if (!l.host_authority) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("Input delay"));
         ImGui::SameLine(label_w);
@@ -942,6 +960,23 @@ void np_lobby(float label_w) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
             tooltip(tr("Your shots and moves take effect this many frames later, on both screens alike (one frame is 1/60 s).\n"
                     "Automatic follows the connection: more for a slower one."));
+    }
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Synced pause"));
+        ImGui::SameLine(label_w);
+        const char* names[2] = {tr("Off"), tr("On")};
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::BeginCombo("##np_pause", names[l.synced_pause & 1])) {
+            for (int i = 1; i >= 0; --i)
+                if (ImGui::Selectable(names[i], l.synced_pause == i)) l.synced_pause = uint8_t(i), changed = true;
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            tooltip(tr("On: either player's pause menu freezes both games until both resume.\n"
+                    "Off: the pause menu opens over the game, which goes on for both players."));
     }
     ImGui::SeparatorText(tr("Game"));
     bool lobby_custom = false;
@@ -1713,7 +1748,9 @@ bool run() {
                     static netplay::State last = netplay::State::Idle;
                     static int to_end = 0;
                     const netplay::State now = netplay::status().state;
-                    if (now != last && (now == netplay::State::Connected || now == netplay::State::Hosting)) {
+                    // (VC3_LAUNCHER_SCROLL=top, testing: the lobby's top stays in view, for screenshots)
+                    static const bool top = std::getenv("VC3_LAUNCHER_SCROLL") && !std::strcmp(std::getenv("VC3_LAUNCHER_SCROLL"), "top");
+                    if (!top && now != last && (now == netplay::State::Connected || now == netplay::State::Hosting)) {
                         to_end = 3;  // (a few frames: the page's height settles)
                         if (now == netplay::State::Connected) g_np_focus_ready = true;
                     }
@@ -1890,7 +1927,8 @@ bool run() {
             shot && !shot_taken && ImGui::GetFrameCount() >= 20 && idle_frames >= 10 &&
             ImGui::GetFrameCount() >= 20 + 4 * (std::getenv("VC3_LAUNCHER_NAV") ? std::atoi(std::getenv("VC3_LAUNCHER_NAV")) : 0) +
                                          4 * (std::getenv("VC3_LAUNCHER_PAD") ? int(std::strlen(std::getenv("VC3_LAUNCHER_PAD"))) / 2 : 0) &&
-            (!std::getenv("VC3_LAUNCHER_MOUSE") || ImGui::GetTime() >= 1.0)) {  // (a tooltip needs a moment)
+            (!std::getenv("VC3_LAUNCHER_MOUSE") || ImGui::GetTime() >= 1.0) &&  // (a tooltip needs a moment)
+            (!std::getenv("VC3_NETPLAY_HOST") || netplay::status().ping_ms >= 0)) {  // (hosting: the lobby, once joined)
             shot_taken = true;
             if (SDL_Surface* s = SDL_RenderReadPixels(ren, nullptr)) {
                 SDL_Surface* rgb = SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGB24);

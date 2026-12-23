@@ -53,11 +53,11 @@ namespace {
 
 // Packets: "VC3N", protocol version, type, then the type's fields (little endian).
 constexpr char kMagic[4] = {'V', 'C', '3', 'N'};
-constexpr uint8_t kProto = 1;
+constexpr uint8_t kProto = 2;  // (2: Host Input Authority, synced pause switch)
 // (Read once: the network thread must not call getenv while the main thread sets variables.)
 bool g_trace_on() { static const bool on = std::getenv("VC3_NETPLAY_TRACE") != nullptr; return on; }
 int g_test_latency() { static const int ms = std::getenv("VC3_NETPLAY_TEST_LATENCY") ? std::atoi(std::getenv("VC3_NETPLAY_TEST_LATENCY")) : 0; return ms; }
-enum Type : uint8_t { kHello = 1, kWelcome, kDeny, kLobby, kRequest, kReady, kPing, kPong, kBye, kSyncIn, kSyncHash, kReturn };
+enum Type : uint8_t { kHello = 1, kWelcome, kDeny, kLobby, kRequest, kReady, kPing, kPong, kBye, kSyncIn, kSyncHash, kReturn, kSyncAuth };
 
 constexpr auto kResend = std::chrono::milliseconds(400);  // hello / lobby / ping repeats
 constexpr auto kJoinTimeout = std::chrono::seconds(15);   // no answer from the host
@@ -93,12 +93,14 @@ uint32_t g_ready_for = 0;  // the settings_seq the Ready mark was given for
 bool same_settings(const Lobby& a, const Lobby& b) {
     return a.host_slot == b.host_slot && a.delay_auto == b.delay_auto && a.delay_frames == b.delay_frames &&
            a.difficulty == b.difficulty && a.life == b.life && a.collision == b.collision && a.looseness == b.looseness &&
-           a.region == b.region && a.cheats == b.cheats && a.weapon == b.weapon;
+           a.region == b.region && a.cheats == b.cheats && a.weapon == b.weapon &&
+           a.host_authority == b.host_authority && a.synced_pause == b.synced_pause;
 }
 void copy_settings(Lobby& to, const Lobby& from) {
     to.host_slot = from.host_slot; to.delay_auto = from.delay_auto; to.delay_frames = from.delay_frames;
     to.difficulty = from.difficulty; to.life = from.life; to.collision = from.collision; to.looseness = from.looseness;
     to.region = from.region; to.cheats = from.cheats; to.weapon = from.weapon;
+    to.host_authority = from.host_authority; to.synced_pause = from.synced_pause;
 }
 
 struct Buf {
@@ -159,6 +161,7 @@ void put_lobby(Buf& b, const Lobby& l) {
     b.u32(l.seq); b.u32(l.settings_seq); b.u8(l.host_slot); b.u8(l.delay_auto); b.u8(l.delay_frames);
     b.u8(l.difficulty); b.u8(l.life); b.u8(l.collision); b.u8(l.looseness); b.u8(l.region); b.u8(l.cheats); b.u8(l.weapon);
     b.u8(l.host_ready); b.u8(l.guest_ready); b.u8(l.starting); b.u8(l.delay_fixed); b.u16(l.aspect_milli);
+    b.u8(l.host_authority); b.u8(l.synced_pause);
 }
 Lobby get_lobby(Reader& r) {
     Lobby l;
@@ -168,6 +171,7 @@ Lobby get_lobby(Reader& r) {
     l.looseness = game_value(r.u8(), 0, 9); l.region = game_value(r.u8(), 0, 1); l.cheats = r.u8() & 63; l.weapon = weapon_value(r.u8());
     l.host_ready = r.u8() & 1; l.guest_ready = r.u8() & 1; l.starting = r.u8() & 1;
     l.delay_fixed = std::clamp<uint8_t>(r.u8(), 1, 12); l.aspect_milli = [](uint16_t v) { return v ? std::clamp<uint16_t>(v, 1000, 4000) : uint16_t(0); }(r.u16());
+    l.host_authority = r.u8() & 1; l.synced_pause = r.u8() & 1;
     return l;
 }
 
@@ -224,7 +228,7 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
     const Type t = Type(p[5]);
     std::lock_guard lk(g_mu);
     const bool from_peer = g_st.state == State::Connected && same_addr(from, g_peer);
-    if (from_peer && (t == kSyncIn || t == kSyncHash)) {
+    if (from_peer && (t == kSyncIn || t == kSyncHash || t == kSyncAuth)) {
         g_last_heard = Clock::now();
         on_sync(t, r);
         return;
@@ -503,11 +507,11 @@ void load_saved(Lobby& l) {
     l.cheats = 0;
     l.weapon = 0;
     // The lobby's own: "slot,auto,frames" and, once the host changed them in a lobby, its game settings
-    // ("...,difficulty,life,collision,looseness,region,cheats,weapon").
-    unsigned o[10] = {0, 1, 2};
+    // ("...,difficulty,life,collision,looseness,region,cheats,weapon") and then ",host authority,synced pause".
+    unsigned o[12] = {0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1};
     const std::string t = settings::get("netplay_lobby");
-    const int n = t.empty() ? 0 : std::sscanf(t.c_str(), "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", &o[0], &o[1], &o[2], &o[3], &o[4], &o[5], &o[6], &o[7],
-                                             &o[8], &o[9]);
+    const int n = t.empty() ? 0 : std::sscanf(t.c_str(), "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", &o[0], &o[1], &o[2], &o[3], &o[4], &o[5], &o[6],
+                                             &o[7], &o[8], &o[9], &o[10], &o[11]);
     l.host_slot = uint8_t(std::min(o[0], 1u));
     l.delay_auto = uint8_t(std::min(o[1], 1u));
     l.delay_frames = uint8_t(std::clamp(o[2], 1u, 10u));
@@ -520,12 +524,14 @@ void load_saved(Lobby& l) {
         l.cheats = uint8_t(o[8] & 63);
         l.weapon = uint8_t(std::min(o[9], 255u));
     }
+    l.host_authority = uint8_t(std::min(o[10], 1u));
+    l.synced_pause = uint8_t(std::min(o[11], 1u));
 }
 
 static void save_lobby(const Lobby& l) {
     char t[96];
-    std::snprintf(t, sizeof t, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", l.host_slot, l.delay_auto, l.delay_frames, l.difficulty, l.life, l.collision,
-                  l.looseness, l.region, l.cheats, l.weapon);
+    std::snprintf(t, sizeof t, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", l.host_slot, l.delay_auto, l.delay_frames, l.difficulty, l.life,
+                  l.collision, l.looseness, l.region, l.cheats, l.weapon, l.host_authority, l.synced_pause);
     if (settings::get("netplay_lobby") == t) return;
     settings::set("netplay_lobby", t);
     settings::save();
@@ -756,18 +762,30 @@ void force_game_settings() {
 
 // ================================================================ lockstep
 // Both PCs run the game in deterministic mode (det.h); each vblank they agree on both players' controls for
-// that frame before the game sees them. Each side's own controls take effect `g_delay` frames after they
-// were read, on both PCs alike; a frame waits (the game frozen) until the other side's controls for it arrive.
+// that frame before the game sees them.
+// - Fair Input Delay: each side's own controls take effect `g_delay` frames after they were read, on both PCs
+//   alike; a frame waits (the game frozen) until the other side's controls for it arrive.
+// - Host Input Authority (from hotd3-recomp): the host's controls take effect at once, with the other player's
+//   newest that have arrived; the host sends the pair it used for each frame and the other PC plays exactly those
+//   (its own controls a round trip late).
 // Every 128 frames both sides compare a fingerprint of the game's memory (a slice per frame): a difference
 // means the games went apart (a desync), shown in the window title and the log.
 namespace {
 constexpr uint32_t kRing = 1024, kNone = UINT32_MAX;
 constexpr uint32_t kResendFrames = 24;  // frames of controls repeated in each packet (losses)
 struct PadSlot { uint32_t frame = kNone; io::PadFrame pad; };
+struct PairSlot { uint32_t frame = kNone; io::PadFrame pad[2]; };
 std::mutex g_sy_mu;
 std::condition_variable g_sy_cv;
 PadSlot g_mine[kRing], g_theirs[kRing];
 uint32_t g_mine_newest = kNone;
+// Host Input Authority
+constexpr uint32_t kHiaLead = 12;  // how far the host's game may run ahead of the other PC's
+PairSlot g_auth[kRing];            // (both) the pairs the host used
+uint32_t g_auth_newest = kNone;
+uint32_t g_theirs_newest = kNone;  // (host) the newest frame the other PC sent controls for (where its game is)
+uint32_t g_theirs_used = kNone;    // (host) the newest of those already played
+bool g_hia = false;
 // Synced pause: a player's pause flag rising in a frame's controls freezes both games at that frame, until
 // neither player wants the pause (each PC's wish rides on its lockstep packets).
 std::atomic<bool> g_pause_want{false};
@@ -820,6 +838,21 @@ void send_mine() {  // (g_sy_mu held) this side's newest controls, repeated
     b.u32(g_frozen_at);
     b.u8(g_pause_want.load() ? 1 : 0);
     g_outbox.push_back(b);
+}
+void send_auth() {  // (g_sy_mu held; the host, Host Input Authority) the pairs used, newest repeated
+    if (g_auth_newest == kNone) return;
+    Buf b = packet(kSyncAuth);
+    const uint32_t count = std::min(kResendFrames, g_auth_newest + 1);
+    b.u32(g_auth_newest);
+    b.u8(uint8_t(count));
+    for (uint32_t f = g_auth_newest + 1 - count; f <= g_auth_newest; ++f) put_pad(b, g_auth[f % kRing].pad[0]), put_pad(b, g_auth[f % kRing].pad[1]);
+    b.u32(g_frozen_at);
+    b.u8(g_pause_want.load() ? 1 : 0);
+    g_outbox.push_back(b);
+}
+void send_sync() {  // (g_sy_mu held) what this side sends each frame / again while waiting
+    if (g_hia && g_game_host && g_auth_newest != kNone) send_auth();
+    else send_mine();  // (also the host's first frame, the synced start's, until it has pairs to send)
 }
 
 void check_fingerprints() {  // (g_sy_mu held)
@@ -890,6 +923,19 @@ void on_sync(Type t, Reader& r) {  // (g_mu held)
             if (!r.ok) return;
             g_theirs[f % kRing] = PadSlot{f, p};
         }
+        if (g_theirs_newest == kNone || newest > g_theirs_newest) g_theirs_newest = newest;
+        const uint32_t frozen = r.u32();
+        const uint8_t want = r.u8();
+        if (r.ok) g_peer_pause_frame = frozen, g_peer_pause_want = want & 1;
+    } else if (t == kSyncAuth) {
+        g_peer_started = true;
+        const uint32_t newest = r.u32(), count = r.u8();
+        if (!r.ok || count == 0 || count > newest + 1) return;
+        for (uint32_t f = newest + 1 - count; f <= newest; ++f) {
+            const io::PadFrame a = get_pad(r), b = get_pad(r);
+            if (!r.ok) return;
+            g_auth[f % kRing] = PairSlot{f, {a, b}};
+        }
         const uint32_t frozen = r.u32();
         const uint8_t want = r.u8();
         if (r.ok) g_peer_pause_frame = frozen, g_peer_pause_want = want & 1;
@@ -941,12 +987,20 @@ void sync_begin() {
     if (!det::g_on || !in_game()) return;
     std::lock_guard lk(g_sy_mu);
     g_sync_on = true;
-    g_delay = std::clamp<int>(g_game_lobby.delay_fixed, 1, 12);
-    std::fprintf(stderr, "[netplay] lockstep: input delay %d frames%s; you are Player %d\n", g_delay,
-                 g_game_lobby.delay_auto ? " (automatic)" : "", g_my_player + 1);
+    g_hia = g_game_lobby.host_authority;
+    g_delay = g_hia ? 0 : std::clamp<int>(g_game_lobby.delay_fixed, 1, 12);
+    if (g_hia)
+        std::fprintf(stderr, "[netplay] lockstep: Host Input Authority (%s); you are Player %d; pause %s\n",
+                     g_game_host ? "no delay here" : "this side's controls a round trip late", g_my_player + 1,
+                     g_game_lobby.synced_pause ? "synced" : "not synced");
+    else
+        std::fprintf(stderr, "[netplay] lockstep: input delay %d frames%s; you are Player %d; pause %s\n", g_delay,
+                     g_game_lobby.delay_auto ? " (automatic)" : "", g_my_player + 1, g_game_lobby.synced_pause ? "synced" : "not synced");
 }
 
 bool sync_active() { return g_sync_on; }
+bool synced_pause() { return !in_game() || g_game_lobby.synced_pause; }
+bool host_authority() { return in_game() && g_game_lobby.host_authority; }
 
 std::string sync_end_message() {
     std::lock_guard lk(g_sy_mu);
@@ -960,6 +1014,9 @@ std::string sync_desync_note() {
 
 void set_pause_wanted(bool want) { g_pause_want = want; g_sy_cv.notify_all(); }
 bool pause_wanted() { return g_pause_want.load(); }
+std::atomic<bool> g_pause_from_peer{false};
+void set_pause_from_peer(bool from_peer) { g_pause_from_peer = from_peer; }
+bool pause_from_peer() { return g_pause_from_peer.load(); }
 int sync_paused_by() {
     std::lock_guard lk(g_sy_mu);
     return g_paused_by;
@@ -1004,7 +1061,7 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
             if (!g_end_msg.empty() || g_freeze) park(lk);
             g_sy_cv.wait_for(lk, std::chrono::milliseconds(5));
             if (Clock::now() - last_send > std::chrono::milliseconds(30)) {  // (the other side may be waiting on a lost packet)
-                send_mine();
+                send_sync();
                 lk.unlock();
                 flush_outbox();
                 lk.lock();
@@ -1024,48 +1081,82 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
         if (!wait_for([&] { return g_peer_started; })) { pads[0] = pads[1] = neutral; return; }
         std::fprintf(stderr, "[netplay] both games started (frame %u)\n", n);
     }
-    // Automatic input delay: follows the connection during play. Each PC sets its own controls' delay, and the
-    // stream of them stays whole either way, so both games still see the same controls on every frame: one
-    // longer = this frame's controls fill two frames; one shorter = this frame's read is dropped (the frame it
-    // would go to already has controls, sent last frame).
-    bool skip = false;
-    if (g_game_lobby.delay_auto && n >= uint32_t(g_delay)) {
-        const int want = g_st.ping_ms < 0 ? g_delay : delay_for(g_st.ping_ms, g_ping_dev.load());
-        static uint32_t last_change = 0, low_since = kNone;
-        if (want > g_delay && n - last_change >= 30) {
-            const uint32_t gap = n + uint32_t(g_delay);
-            g_mine[gap % kRing] = PadSlot{gap, local};
-            ++g_delay;
-            last_change = n;
-            low_since = kNone;
-            std::fprintf(stderr, "[netplay] frame %u: input delay up to %d frames (round trip %d ms, varies %d ms)\n", n, g_delay,
-                         g_st.ping_ms, g_ping_dev.load());
-        } else if (want < g_delay) {
-            if (low_since == kNone) low_since = n;
-            if (n - low_since >= 600 && n - last_change >= 600) {  // (down only after 10 s of a steadier connection)
-                --g_delay;
-                skip = true;
+    if (g_hia && g_game_host) {
+        // Host Input Authority, the host: its own controls at once, the other player's newest. (The other PC's game
+        // may fall behind -- a slower PC, a lost packet: the host waits for it rather than running away.) Presses
+        // the other player sent since the last frame are kept (a short tap between two of this PC's frames).
+        if (n > kHiaLead && !wait_for([&] { return g_theirs_newest != kNone && g_theirs_newest + kHiaLead >= n; })) {
+            pads[0] = pads[1] = neutral;
+            return;
+        }
+        io::PadFrame theirs = neutral;
+        if (g_theirs_newest != kNone && g_theirs[g_theirs_newest % kRing].frame == g_theirs_newest) {
+            theirs = g_theirs[g_theirs_newest % kRing].pad;
+            const uint32_t from = g_theirs_used == kNone || g_theirs_newest - g_theirs_used > kResendFrames ? g_theirs_newest : g_theirs_used + 1;
+            for (uint32_t f = from; f < g_theirs_newest; ++f)
+                if (g_theirs[f % kRing].frame == f) {
+                    theirs.bits |= g_theirs[f % kRing].pad.bits & ~io::kPadOffscreen;
+                    theirs.flags |= g_theirs[f % kRing].pad.flags & (io::kPadFlagPause | io::kPadFlagGpuSlow);
+                }
+            g_theirs_used = g_theirs_newest;
+        }
+        pads[me] = local;
+        pads[other] = theirs;
+        g_auth[n % kRing] = PairSlot{n, {pads[0], pads[1]}};
+        g_auth_newest = n;
+        send_auth();
+    } else if (g_hia) {
+        // Host Input Authority, the other player: this PC's controls to the host, and the pair the host used.
+        g_mine[n % kRing] = PadSlot{n, local};
+        g_mine_newest = n;
+        send_mine();
+        if (!wait_for([&] { return g_auth[n % kRing].frame == n; })) { pads[0] = pads[1] = neutral; return; }
+        pads[0] = g_auth[n % kRing].pad[0];
+        pads[1] = g_auth[n % kRing].pad[1];
+    } else {
+        // Automatic input delay: follows the connection during play. Each PC sets its own controls' delay, and the
+        // stream of them stays whole either way, so both games still see the same controls on every frame: one
+        // longer = this frame's controls fill two frames; one shorter = this frame's read is dropped (the frame it
+        // would go to already has controls, sent last frame).
+        bool skip = false;
+        if (g_game_lobby.delay_auto && n >= uint32_t(g_delay)) {
+            const int want = g_st.ping_ms < 0 ? g_delay : delay_for(g_st.ping_ms, g_ping_dev.load());
+            static uint32_t last_change = 0, low_since = kNone;
+            if (want > g_delay && n - last_change >= 30) {
+                const uint32_t gap = n + uint32_t(g_delay);
+                g_mine[gap % kRing] = PadSlot{gap, local};
+                ++g_delay;
                 last_change = n;
                 low_since = kNone;
-                std::fprintf(stderr, "[netplay] frame %u: input delay down to %d frames (round trip %d ms, varies %d ms)\n", n,
-                             g_delay, g_st.ping_ms, g_ping_dev.load());
+                std::fprintf(stderr, "[netplay] frame %u: input delay up to %d frames (round trip %d ms, varies %d ms)\n", n, g_delay,
+                             g_st.ping_ms, g_ping_dev.load());
+            } else if (want < g_delay) {
+                if (low_since == kNone) low_since = n;
+                if (n - low_since >= 600 && n - last_change >= 600) {  // (down only after 10 s of a steadier connection)
+                    --g_delay;
+                    skip = true;
+                    last_change = n;
+                    low_since = kNone;
+                    std::fprintf(stderr, "[netplay] frame %u: input delay down to %d frames (round trip %d ms, varies %d ms)\n", n,
+                                 g_delay, g_st.ping_ms, g_ping_dev.load());
+                }
+            } else {
+                low_since = kNone;
             }
-        } else {
-            low_since = kNone;
         }
-    }
-    const uint32_t at = n + uint32_t(g_delay);
-    if (!skip) {
-        g_mine[at % kRing] = PadSlot{at, local};
-        g_mine_newest = at;
-    }
-    send_mine();
-    if (n < uint32_t(g_delay)) {
-        pads[0] = pads[1] = neutral;
-    } else {
-        if (!wait_for([&] { return g_theirs[n % kRing].frame == n; })) { pads[0] = pads[1] = neutral; return; }
-        pads[me] = g_mine[n % kRing].pad;
-        pads[other] = g_theirs[n % kRing].pad;
+        const uint32_t at = n + uint32_t(g_delay);
+        if (!skip) {
+            g_mine[at % kRing] = PadSlot{at, local};
+            g_mine_newest = at;
+        }
+        send_mine();
+        if (n < uint32_t(g_delay)) {
+            pads[0] = pads[1] = neutral;
+        } else {
+            if (!wait_for([&] { return g_theirs[n % kRing].frame == n; })) { pads[0] = pads[1] = neutral; return; }
+            pads[me] = g_mine[n % kRing].pad;
+            pads[other] = g_theirs[n % kRing].pad;
+        }
     }
     // Synced pause: a pause flag that rises in this frame's controls freezes both games here.
     {
@@ -1073,7 +1164,7 @@ void sync_frame(uint64_t frame64, io::PadFrame* pads) {
         const bool rise0 = pz[0] && !g_last_pause[0], rise1 = pz[1] && !g_last_pause[1];
         g_last_pause[0] = pz[0];
         g_last_pause[1] = pz[1];
-        if (rise0 || rise1) {
+        if ((rise0 || rise1) && g_game_lobby.synced_pause) {
             g_frozen_at = n;
             g_paused_by = rise0 ? 0 : 1;
             std::fprintf(stderr, "[netplay] frame %u: paused by Player %d\n", n, g_paused_by + 1);
@@ -1139,7 +1230,7 @@ std::string title_note() {
     if (s.ping_ms >= 0) t += ", " + std::to_string(s.ping_ms) + " ms";
     {
         std::lock_guard lk(g_sy_mu);
-        t += ", delay " + std::to_string(g_delay) + "f";
+        t += g_hia ? std::string(", host input authority") : ", delay " + std::to_string(g_delay) + "f";
     }
     if (const std::string d = sync_desync_note(); !d.empty()) t += " - " + d;
     return t;

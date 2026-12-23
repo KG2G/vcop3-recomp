@@ -28,6 +28,9 @@ struct Lobby {
     uint8_t host_slot = 0;      // 0: the host plays Player 1 (the guest Player 2); 1: the other way round
     uint8_t delay_auto = 1;     // input delay from the measured round trip
     uint8_t delay_frames = 2;   // the delay when not automatic (1..10 frames)
+    uint8_t host_authority = 0;  // 0: Fair Input Delay (both players' controls delayed alike); 1: Host Input Authority
+                                 // (the host's at once, the other player's as they arrive -- a round trip late)
+    uint8_t synced_pause = 1;   // 1: a pause menu freezes both games; 0: it opens over the game, which goes on
     // Game settings (the launcher's Game page; kMenu: the test menu's):
     uint8_t difficulty = kMenu, life = kMenu, collision = kMenu, looseness = kMenu, region = 1;
     uint8_t cheats = 0;         // Cheat bits
@@ -82,9 +85,15 @@ void sync_frame(uint64_t frame, io::PadFrame* pads);
 // Synced pause: this player has the pause menu open (both games freeze at the frame the flag arrives).
 void set_pause_wanted(bool want);
 bool pause_wanted();
+// The pause menu here was opened because the other player paused (synced pause): this side's controls don't
+// carry a pause of their own, so the pause is the other player's (both PCs name the same player).
+void set_pause_from_peer(bool from_peer);
+bool pause_from_peer();
 // While both games are frozen by a pause: who paused (0 = Player 1, 1 = Player 2), else -1.
 int sync_paused_by();
 bool peer_pause_wanted();  // the other player has the pause menu open
+bool synced_pause();       // this game's lobby: pause menus freeze both games (else each opens over the running game)
+bool host_authority();     // this game's lobby: Host Input Authority
 // A player's name for the screen (0: Player 1, 1: Player 2): what they typed, else "Player 1" / "Player 2".
 std::string player_label(int player);
 // The session ended (the other player left, timed out): the message to show, empty while it goes on.
