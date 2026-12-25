@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Virtua Cop 3",
+  "wikidata": "Q7934911",
+  "system": "Arcade",
+  "type": "recomp",
+  "project": "vcop3-recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux", "Steam Deck"],
+  "approach": "Static recompilation of the Sega Chihiro (Xbox-based) game executable to C++, with Xbox kernel HLE and the NV2A GPU on Vulkan / OpenGL",
+  "original": {
+    "revision": "Rev B",
+    "serial": "GDX-0003B",
+    "sha1": "4268aadb83c880d4f3dab1d43ddd0a3a2f8befa2",
+    "files": [
+      {"name": "317-0354-com.data", "sha1": "9f0f4bf6b15f3b6eeea81eaa27b3d25bd94110da"}
+    ]
+  },
+  "notes": "Needs the MAME set vcop3.zip + gdx-0003b.chd (sha1: the CHD's data hash; the zip holds the security PIC data)."
+}
