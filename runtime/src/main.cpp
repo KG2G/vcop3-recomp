@@ -352,6 +352,10 @@ int main(int argc, char** argv) {
             const double t = double(SDL_GetTicks() - started) / 1000.0, at = std::atof(tp), d = std::atof(std::strchr(tp, ':') + 1);
             static const bool options = std::getenv("VC3_TEST_PAUSE_PAGE") != nullptr;  // (options, or a category: pause_menu)
             if (state == 0 && t >= at) state = 1, pause_menu::test_open(true, options);
+            // VC3_TEST_PAUSE_SHOT=file.ppm: the window as shown (the menu over the game), a second before it closes.
+            static bool shot = false;
+            if (state == 1 && !shot && t >= at + d - 1)
+                if (const char* f = std::getenv("VC3_TEST_PAUSE_SHOT")) shot = true, gpu::request_window_shot(f);
             if (state == 1 && t >= at + d) state = 2, pause_menu::test_open(false);
         }
         // VC3_CAPTURE_AFTER=S (testing): an F9 capture after S seconds.

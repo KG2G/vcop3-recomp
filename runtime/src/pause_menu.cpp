@@ -467,8 +467,12 @@ void frame(SDL_Window* win) {
         const float room = ImGui::GetContentRegionAvail().y - back_h;
         const float list_h = std::max(ImGui::GetFrameHeight(), g_list_h > 0 ? std::min(g_list_h, room) : room);
         const float list_y = ImGui::GetCursorPosY();
-        // (The scroll bar is always there: one that appeared a frame late narrowed the rows -- the contents jumped.)
-        ImGui::BeginChild("##options", ImVec2(0, list_h), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+        // A scroll bar only when the rows don't fit, decided here from their measured height (ImGui's own appeared a
+        // frame late and narrowed the rows: the contents jumped). Until they're measured, laid out with one. (Stable:
+        // rows with the bar are never shorter than without it, so the choice doesn't flip back and forth.)
+        const bool bar = g_list_h <= 0 || g_list_h > room + 0.5f;
+        ImGui::BeginChild("##options", ImVec2(0, list_h), ImGuiChildFlags_NavFlattened,
+                          bar ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar);
         const float row_w = ImGui::GetContentRegionAvail().x;
         // Down on Back: round to the top (the list from its top, so the wrap lands on the first row, not the first
         // one showing). Arriving on Back leaves the list where it is.
