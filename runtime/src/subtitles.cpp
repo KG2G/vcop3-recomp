@@ -169,7 +169,7 @@ bool fetch_pack(const std::string& code, const std::filesystem::path& to) {
         const size_t eq = line.find(" = ");
         if (eq != std::string::npos && line[0] != '#' && line.size() > eq + 3) ++texts;
     }
-    return texts >= 100;
+    return texts >= 5;  // (the Japanese pack: only a few words)
 }
 std::string file_text(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);

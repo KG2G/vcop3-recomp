@@ -1,5 +1,6 @@
 // Netplay (see netplay.h). Adapted from hotd3-recomp's netplay (lockstep, lobby).
 #include "netplay.h"
+#include "i18n.h"
 
 #include "det.h"
 #include "io/jvs.h"
@@ -78,6 +79,7 @@ std::string g_join_address;           // (guest) the address joined, to join aga
 constexpr uint16_t kAspectUnknown = 0xffff;
 uint16_t g_my_aspect = 0;                // (guest) this PC's picture shape, told to the host
 uint16_t g_guest_aspect = kAspectUnknown;  // (host) the guest's
+bool g_guest_japanese = false;              // (host) the guest's language is Japanese
 sock_t g_sock = kNoSock;
 std::thread g_thread;
 std::atomic<bool> g_run{false};
@@ -200,6 +202,9 @@ bool same_addr(const sockaddr_in& a, const sockaddr_in& b) {
 uint64_t now_us() { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()); }
 
 void send_lobby_locked() {  // (host)
+    // The game's version: Japan only when both players chose Japanese (its own Japanese subtitles and pictures), else
+    // export -- both games must be the same; each player's language pack still applies on their own screen.
+    g_st.lobby.region = i18n::language() == i18n::Lang::kJa && g_guest_japanese ? 0 : 1;
     Buf b = packet(kLobby);
     put_lobby(b, g_st.lobby);
     send_peer(b);
@@ -238,6 +243,8 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
             const std::string name = clean(r.str(), kNameMax), build = clean(r.str(), 64);
             if (!r.ok) return;
             const uint16_t aspect = r.u16();
+            const bool aspect_ok = r.ok;
+            const bool japanese = r.ok && r.u8() == 1;  // (the guest's language: Japanese?)
             if (g_st.state == State::Connected && !from_peer) {
                 Buf b = packet(kDeny);
                 b.str("The host already has a player");
@@ -256,7 +263,8 @@ void handle(const uint8_t* p, size_t n, const sockaddr_in& from) {
             if (g_st.state != State::Connected) {
                 g_peer = from;
                 g_st.state = State::Connected;
-                g_guest_aspect = r.ok ? aspect_value(aspect) : kAspectUnknown;
+                g_guest_aspect = aspect_ok ? aspect_value(aspect) : kAspectUnknown;
+                g_guest_japanese = japanese;
                 g_st.peer_name = name.empty() ? "Player" : name;
                 g_st.peer_address = addr_text(from);
                 g_st.message = g_st.peer_name + " joined";
@@ -410,6 +418,7 @@ void loop() {
             b.str(g_st.my_name);
             b.str(build_id());
             b.u16(g_my_aspect);
+            b.u8(i18n::language() == i18n::Lang::kJa ? 1 : 0);
             send_peer(b);
         } else if (g_st.state == State::Connected) {
             Buf ping = packet(kPing);
@@ -502,7 +511,7 @@ void load_saved(Lobby& l) {
     l.life = game_value(uint8_t(std::atoi(normal[1])), 1, 9);
     l.collision = game_value(uint8_t(std::atoi(normal[2])), 1, 5);
     l.looseness = game_value(uint8_t(std::atoi(normal[3])), 0, 9);
-    // The game's version: export (both PCs must play the same one; each player's language pack still applies). No cheats.
+    // The game's version: export until a player joins (then send_lobby_locked: Japan if both chose Japanese). No cheats.
     l.region = 1;
     l.cheats = 0;
     l.weapon = 0;
