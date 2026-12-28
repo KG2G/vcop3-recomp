@@ -278,7 +278,6 @@
     {"Port (UDP)", "Porta (UDP)"},
     {"Host", "Ospita"},
     {"Couldn't host: ", "Impossibile ospitare: "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Questo PC nella tua rete: %s (per un giocatore sulla stessa rete). Via internet, l'altro giocatore ha bisogno del tuo indirizzo IP pubblico, e la porta UDP %d deve essere inoltrata a questo PC sul tuo router."},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Via internet, l'altro giocatore ha bisogno del tuo indirizzo IP pubblico, e la porta UDP %d deve essere inoltrata a questo PC sul tuo router."},
     {"Join a game", "Unisciti a una partita"},
     {"Host's address", "Indirizzo dell'host"},

@@ -278,7 +278,6 @@
     {"Port (UDP)", "Puerto (UDP)"},
     {"Host", "Crear"},
     {"Couldn't host: ", "No se pudo crear: "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Este PC en tu red: %s (para un jugador en la misma red). Por internet, el otro jugador necesita tu dirección IP pública, y el puerto UDP %d redirigido a este PC en tu router."},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Por internet, el otro jugador necesita tu dirección IP pública, y el puerto UDP %d redirigido a este PC en tu router."},
     {"Join a game", "Unirse a partida"},
     {"Host's address", "Dirección del anfitrión"},

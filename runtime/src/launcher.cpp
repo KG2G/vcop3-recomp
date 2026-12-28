@@ -1343,18 +1343,10 @@ void netplay_page(float label_w) {
         if (!np::host(name, uint16_t(port), err)) err = tr("Couldn't host: ") + tr_msg(err);
     }
     ImGui::EndDisabled();
-    {
-        static const std::string mine = np::local_addresses();
-        ImGui::PushTextWrapPos(0.0f);
-        if (!mine.empty())
-            ImGui::TextColored(kNpMuted, tr("This PC on your network: %s (for a player on the same network). Over the internet, the "
-                                         "other player needs your public IP address, and UDP port %d forwarded to this PC on your router."),
-                               mine.c_str(), port);
-        else
-            ImGui::TextColored(kNpMuted, tr("Over the internet, the other player needs your public IP address, and UDP port %d forwarded "
-                                         "to this PC on your router."), port);
-        ImGui::PopTextWrapPos();
-    }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(kNpMuted, tr("Over the internet, the other player needs your public IP address, and UDP port %d forwarded "
+                                 "to this PC on your router."), port);
+    ImGui::PopTextWrapPos();
 
     ImGui::SeparatorText(tr("Join a game"));
     ImGui::BeginDisabled(busy);

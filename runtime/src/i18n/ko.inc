@@ -310,7 +310,6 @@
     {"Port (UDP)", "포트 (UDP)"},
     {"Host", "호스트"},
     {"Couldn't host: ", "호스팅할 수 없음: "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "네트워크상의 이 PC: %s (같은 네트워크의 플레이어용). 인터넷을 통할 경우 상대 플레이어에게 공인 IP 주소가 필요하며, 라우터에서 UDP 포트 %d을(를) 이 PC로 포워딩해야 합니다."},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "인터넷을 통할 경우 상대 플레이어에게 공인 IP 주소가 필요하며, 라우터에서 UDP 포트 %d을(를) 이 PC로 포워딩해야 합니다."},
     {"Join a game", "게임 참가"},
     {"Host's address", "호스트 주소"},

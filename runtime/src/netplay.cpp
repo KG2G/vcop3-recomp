@@ -1246,27 +1246,5 @@ void clear_game_env() {
     platform::set_env("VC3_NETPLAY_PAGE", "1");  // (the launcher opens on its Netplay page)
 }
 
-std::string local_addresses() {
-    std::string err;
-    if (!net_init(err)) return "";
-    std::string out;
-    const sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s != kNoSock) {
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(53);
-        inet_pton(AF_INET, "192.0.2.1", &a.sin_addr);  // (a documentation address: never reached)
-        if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
-            sockaddr_in me{};
-            socklen_t ml = sizeof me;
-            if (getsockname(s, reinterpret_cast<sockaddr*>(&me), &ml) == 0 && me.sin_addr.s_addr != 0) {
-                char ip[64];
-                if (inet_ntop(AF_INET, &me.sin_addr, ip, sizeof ip)) out = ip;
-            }
-        }
-        close_sock(s);
-    }
-    return out;
-}
 
 }  // namespace vc3::netplay

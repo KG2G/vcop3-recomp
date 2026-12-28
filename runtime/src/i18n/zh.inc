@@ -310,7 +310,6 @@
     {"Port (UDP)", "端口（UDP）"},
     {"Host", "主持"},
     {"Couldn't host: ", "无法主持："},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "此电脑在你网络中的地址：%s（供同一网络的玩家使用）。通过互联网时，另一位玩家需要你的公网 IP 地址，并且需要在路由器上将 UDP 端口 %d 转发到此电脑。"},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "通过互联网时，另一位玩家需要你的公网 IP 地址，并且需要在路由器上将 UDP 端口 %d 转发到此电脑。"},
     {"Join a game", "加入游戏"},
     {"Host's address", "主机地址"},

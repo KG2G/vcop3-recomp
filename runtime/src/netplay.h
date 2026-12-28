@@ -113,7 +113,5 @@ void back_to_lobby(bool tell_other, const std::string& message = {});
 // The launcher: the netplay game's set-up removed from the environment.
 void clear_game_env();
 
-// This PC's local network address (for the host to tell the other player).
-std::string local_addresses();
 
 }  // namespace vc3::netplay

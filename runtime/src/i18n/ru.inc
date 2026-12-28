@@ -310,7 +310,6 @@
     {"Port (UDP)", "Порт (UDP)"},
     {"Host", "Создать"},
     {"Couldn't host: ", "Не удалось создать: "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Этот ПК в вашей сети: %s (для игрока в той же сети). Через интернет другому игроку нужен ваш публичный IP-адрес и проброшенный на этот ПК UDP-порт %d на роутере."},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Через интернет другому игроку нужен ваш публичный IP-адрес и проброшенный на этот ПК UDP-порт %d на роутере."},
     {"Join a game", "Подключиться к игре"},
     {"Host's address", "Адрес хоста"},

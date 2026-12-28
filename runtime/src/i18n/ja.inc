@@ -278,7 +278,6 @@
     {"Port (UDP)", "ポート (UDP)"},
     {"Host", "ホスト"},
     {"Couldn't host: ", "ホストできませんでした: "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "ネットワーク上のこの PC: %s (同じネットワークのプレイヤー用)。インターネット経由の場合、相手にはあなたのグローバル IP アドレスが必要で、ルーターで UDP ポート %d をこの PC に転送する必要があります。"},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "インターネット経由の場合、相手にはあなたのグローバル IP アドレスが必要で、ルーターで UDP ポート %d をこの PC に転送する必要があります。"},
     {"Join a game", "ゲームに参加"},
     {"Host's address", "ホストのアドレス"},

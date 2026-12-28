@@ -278,7 +278,6 @@
     {"Port (UDP)", "Port (UDP)"},
     {"Host", "Héberger"},
     {"Couldn't host: ", "Impossible d'héberger : "},
-    {"This PC on your network: %s (for a player on the same network). Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Ce PC sur votre réseau : %s (pour un joueur sur le même réseau). Par Internet, l'autre joueur a besoin de votre adresse IP publique, et le port UDP %d doit être redirigé vers ce PC sur votre routeur."},
     {"Over the internet, the other player needs your public IP address, and UDP port %d forwarded to this PC on your router.", "Par Internet, l'autre joueur a besoin de votre adresse IP publique, et le port UDP %d doit être redirigé vers ce PC sur votre routeur."},
     {"Join a game", "Rejoindre une partie"},
     {"Host's address", "Adresse de l'hôte"},
