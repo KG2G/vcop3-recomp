@@ -11,6 +11,15 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace vc3::settings {
 namespace {
@@ -377,6 +386,23 @@ std::string g_file;  // the settings file in use (set by load())
 // ANSI code page and lose a folder name's other letters (the settings then not found or not saved).
 std::string u8s(const fs::path& p) { const std::u8string s = p.u8string(); return std::string(s.begin(), s.end()); }
 fs::path u8p(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+// A line older versions wrote on Windows in the ANSI code page (a folder name's accented letters): to UTF-8. Text that is
+// valid UTF-8 (ASCII, anything this version wrote) stays as it is; elsewhere nothing to do.
+std::string from_old_text(const std::string& s) {
+#ifdef _WIN32
+    if (s.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0) > 0) return s;
+    const int n = MultiByteToWideChar(CP_ACP, 0, s.data(), int(s.size()), nullptr, 0);
+    if (n <= 0) return s;
+    std::wstring w(size_t(n), L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.data(), int(s.size()), w.data(), n);
+    const int m = WideCharToMultiByte(CP_UTF8, 0, w.data(), n, nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(std::max(m, 0)), '\0');
+    if (m > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), n, out.data(), m, nullptr, nullptr);
+    return out;
+#else
+    return s;
+#endif
+}
 fs::path pointer_file() { return platform::user_data_dir() / "location.txt"; }
 fs::path default_file() { return platform::user_data_dir() / "settings.ini"; }
 bool same_dir(const fs::path& a, const fs::path& b) {
@@ -390,6 +416,7 @@ std::string locate() {
     if (std::ifstream pf{pointer_file()}) {
         std::string dir;
         std::getline(pf, dir);
+        dir = from_old_text(dir);
         dir = trim(dir);
         if (!dir.empty() && fs::exists(u8p(dir) / "settings.ini", ec)) return u8s(u8p(dir) / "settings.ini");
     }
@@ -432,6 +459,7 @@ void load() {
     std::set<std::string> seen;  // keys the file sets
     std::map<std::string, std::string> old_shared;
     while (std::getline(f, line)) {
+        line = from_old_text(line);
         line = trim(line);
         if (line.empty() || line[0] == '#' || line[0] == '[') continue;
         const size_t eq = line.find('=');
