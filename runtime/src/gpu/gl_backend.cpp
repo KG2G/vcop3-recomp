@@ -643,6 +643,11 @@ dev::Tex texture_for(const Texture& t, float* wide_k = nullptr, u64* content = n
     const u32 levels = gl_levels(t);
     // A picture with a word to translate (RELOAD, ...) is decoded and repainted (subtitles.cpp), not sent compressed.
     const bool repaint = !t.cube && subtitles::patches(h);
+    if (static const bool tr = std::getenv("VC3_TRACE_TEXHASH") != nullptr; tr) {  // (testing) each texture's hash, once
+        static std::set<u64> seen;
+        if (seen.insert(h).second)
+            std::fprintf(stderr, "[texhash] %016llx %ux%u fmt %02x frame %llu\n", (unsigned long long)h, t.w, t.h, t.fmt, (unsigned long long)g_epoch);
+    }
     const dev::Fmt bc = g_dev->supports_bc() && !repaint ? bc_format(t.fmt) : dev::Fmt::BGRA8;
     if (c.tex && c.compressed != (bc != dev::Fmt::BGRA8)) {
         g_dev->destroy_texture(c.tex);

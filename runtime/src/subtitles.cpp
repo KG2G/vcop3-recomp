@@ -27,7 +27,8 @@
 namespace vc3::subtitles {
 namespace {
 
-#include "font_sub.inc"  // (kSubtitleFont: third_party/fonts/NotoSans-subtitles.ttf, embedded by CMake)
+#include "font_sub.inc"   // (kSubtitleFont: third_party/fonts/NotoSans-subtitles.ttf, embedded by CMake)
+#include "font_subr.inc"  // (kSubtitleFontRegular: NotoSans-subtitles-regular.ttf)
 
 // Line ID as the game keeps it: 'N' << 24 | 10 << 16 | 0 for N010_000.
 std::unordered_map<uint32_t, std::string> g_lines;  // (read-only once loaded)
@@ -163,11 +164,11 @@ void frame(SDL_Window* win) {
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
         io.BackendRendererName = "vc3";
-        if (sizeof kSubtitleFont > 16) {  // (first: the font everything uses; the menus' Japanese merged into it)
+        if (sizeof kSubtitleFontRegular > 16) {  // (first: the font everything uses; the menus' Japanese merged into it)
             ImFontConfig cfg;
             cfg.FontDataOwnedByAtlas = false;  // (ours: static)
-            std::snprintf(cfg.Name, sizeof cfg.Name, "Noto Sans Bold (subset)");
-            io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kSubtitleFont), int(sizeof kSubtitleFont), 0.0f, &cfg);
+            std::snprintf(cfg.Name, sizeof cfg.Name, "Noto Sans Regular (subset)");
+            io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kSubtitleFontRegular), int(sizeof kSubtitleFontRegular), 0.0f, &cfg);
         }
     }
     ImGui::SetCurrentContext(g_ctx);
@@ -181,36 +182,69 @@ void frame(SDL_Window* win) {
     float gx, gy, gw, gh;
     gpu::game_rect_px(gx, gy, gw, gh);
     const float s = gh / 480.0f;
-    const float size = 26.0f * s, wrap = 600.0f * s, outline = std::max(1.0f, 1.6f * s);
+    // The game's look (its pictures, measured on screen at 640x480): a regular sans, light grey (204), a thin black
+    // outline, wide and a little heavy (Noto Sans stretched 1.22 times, 1.3 pixels more between letters, strokes
+    // thickened by drawing twice 0.35 pixels apart), 22.5 pixels to the em, lines 32 apart.
+    const float size = 30.6f * s, stretch = 1.22f, track = 1.3f * s, outline = std::max(1.0f, 1.1f * s), bold = 0.35f * s;
+    const float wrap = 600.0f * s, line_h = 32.0f * s;
     ImFont* font = ImGui::GetFont();
+    ImFontBaked* baked = font->GetFontBaked(size);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
+    auto chars = [](const std::string& r) {
+        std::vector<std::pair<unsigned, std::string>> out;  // (code point, its UTF-8)
+        for (size_t i = 0; i < r.size();) {
+            const uint8_t b = uint8_t(r[i]);
+            const size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+            unsigned c = n == 1 ? b : n == 2 ? b & 0x1Fu : n == 3 ? b & 0x0Fu : b & 0x07u;
+            for (size_t k = 1; k < n && i + k < r.size(); ++k) c = c << 6 | (uint8_t(r[i + k]) & 0x3Fu);
+            out.emplace_back(c, r.substr(i, n));
+            i += n;
+        }
+        return out;
+    };
+    auto width = [&](const std::string& r) {  // on screen
+        float w = 0;
+        const auto cs = chars(r);
+        for (const auto& [c, u] : cs) w += baked->GetCharAdvance(ImWchar(c)) * stretch;
+        return w + track * float(cs.size() > 0 ? cs.size() - 1 : 0);
+    };
     std::vector<std::string> rows;  // (each paragraph word-wrapped to the width)
     const std::string& text = it->second;
     for (size_t p = 0; p <= text.size();) {
         size_t e = text.find('\n', p);
         if (e == std::string::npos) e = text.size();
-        const char* b = text.data() + p;
-        const char* end = text.data() + e;
-        if (b == end) rows.emplace_back();
-        while (b < end) {
-            const char* w = font->CalcWordWrapPosition(size, b, end, wrap);
-            if (w == b) w = b + 1;
-            rows.emplace_back(b, w);
-            b = w;
-            while (b < end && *b == ' ') ++b;
-        }
+        std::string row, word;
+        auto put = [&] {
+            if (word.empty()) return;
+            const std::string t = row.empty() ? word : row + " " + word;
+            if (!row.empty() && width(t) > wrap) rows.push_back(row), row = word;
+            else row = t;
+            word.clear();
+        };
+        for (size_t i = p; i < e; ++i)
+            if (text[i] == ' ') put();
+            else word += text[i];
+        put();
+        rows.push_back(row);
         p = e + 1;
     }
-    const float line_h = size * 1.15f;
-    float y = gy + 384.0f * s - line_h * float(rows.size()) / 2;
+    float y = gy + 384.0f * s - line_h * float(rows.size()) / 2 + (line_h - size) / 2;
     for (const std::string& r : rows) {
-        const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, r.c_str());
-        const float x = gx + gw / 2 - ts.x / 2;
-        for (int k = 0; k < 8; ++k) {  // the dark outline, as the game's own pictures have
-            static const float dx[8] = {-1, 0, 1, -1, 1, -1, 0, 1}, dy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
-            dl->AddText(font, size, ImVec2(x + dx[k] * outline, y + dy[k] * outline), IM_COL32(0, 0, 0, 230), r.c_str());
-        }
-        dl->AddText(font, size, ImVec2(x, y), IM_COL32(255, 255, 255, 255), r.c_str());
+        const auto cs = chars(r);
+        const float x0 = gx + gw / 2 - width(r) / 2;
+        auto layer = [&](float dx, float dy, ImU32 col) {  // the row drawn once, stretched sideways about its start
+            const int v0 = dl->VtxBuffer.Size;
+            float pen = x0 + dx;
+            for (const auto& [c, u] : cs) {
+                dl->AddText(font, size, ImVec2(pen, y + dy), col, u.c_str());
+                pen += baked->GetCharAdvance(ImWchar(c)) + track / stretch;
+            }
+            for (int v = v0; v < dl->VtxBuffer.Size; ++v) dl->VtxBuffer[v].pos.x = x0 + dx + (dl->VtxBuffer[v].pos.x - x0 - dx) * stretch;
+        };
+        static const float ox[8] = {-1, 0, 1, -1, 1, -1, 0, 1}, oy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+        for (int k = 0; k < 8; ++k) layer(ox[k] * outline + (ox[k] > 0 ? bold : 0), oy[k] * outline, IM_COL32(0, 0, 0, 255));
+        layer(0, 0, IM_COL32(204, 204, 204, 255));
+        layer(bold, 0, IM_COL32(204, 204, 204, 255));
         y += line_h;
     }
     ImGui::Render();
@@ -407,13 +441,182 @@ void patch_reload(uint32_t* px, uint32_t tw, uint32_t th, const std::string& wor
         }
 }
 
+// Red panels with yellow text (the tutorial's, the reload hint): the text (yellow, its dark outline and shadow: on the
+// panel everything else is full red) is painted over with the panel's own pattern from the same row (the grid repeats
+// every 8 pixels), then the translation is written there, wrapped and as large as fits, yellow with a dark outline.
+struct Panel {
+    uint64_t hash;
+    const char* key;
+    int x0, y0, x1, y1;  // the panel's inside (texture rows as in memory)
+    int max_px;          // the text's largest size
+};
+const Panel kPanels[] = {
+    {0xfc3f0382ec427d0aull, "TUTORIAL_FIRE", 44, 6, 468, 58, 22},    // spr_tutorial_e: There's a dangerous threat...
+    {0xccdf399ac44f10cbull, "TUTORIAL_FIRE", 44, 6, 468, 58, 22},    // spr_tutorial (Japanese)
+    {0x5f779664e3c1b298ull, "TUTORIAL_PEDAL", 85, 12, 427, 52, 32},  // spr_tutorial_e: Step on the pedal!
+    {0xfae4e3399d189caeull, "TUTORIAL_PEDAL", 85, 12, 427, 52, 32},  // spr_tutorial (Japanese)
+    {0xc36861451039660dull, "RELOAD_HINT", 8, 5, 236, 35, 16},       // spr_common: Point the gun away from the screen!
+    {0xc36861451039660dull, "RELOAD_HINT", 8, 48, 236, 79, 18},      // ... (Japanese, same texture)
+};
+
+void erase_text(uint32_t* px, uint32_t tw, const Panel& p) {
+    const int w = p.x1 - p.x0, h = p.y1 - p.y0;
+    std::vector<uint8_t> text(size_t(w) * size_t(h), 0), grown(text.size(), 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const uint32_t c = px[size_t(p.y0 + y) * tw + size_t(p.x0 + x)];
+            const uint32_t a = c >> 24, r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+            // (the panel: full red at alpha ~128, its grid lines g ~16 at alpha ~198, borders pink but nearly opaque)
+            text[size_t(y) * size_t(w) + size_t(x)] = a > 100 && (r < 240 || (g > 100 && b < 100) || (g >= 30 && a < 235));
+        }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx >= 0 && yy >= 0 && xx < w && yy < h && text[size_t(yy) * size_t(w) + size_t(xx)]) grown[size_t(y) * size_t(w) + size_t(x)] = 1;
+                }
+    for (int y = 0; y < h; ++y) {
+        uint32_t* row = px + size_t(p.y0 + y) * tw + size_t(p.x0);
+        const uint8_t* bad = &grown[size_t(y) * size_t(w)];
+        const std::vector<uint32_t> orig(row, row + w);
+        for (int x = 0; x < w; ++x) {
+            if (!bad[x]) continue;
+            int from = -1;
+            for (int n = 1; n < 64 && from < 0; ++n)  // (the same place in the grid: 8 pixels apart)
+                for (const int xx : {x - 8 * n, x + 8 * n})
+                    if (xx >= 0 && xx < w && !bad[xx]) { from = xx; break; }
+            for (int d = 1; d < w && from < 0; ++d)
+                for (const int xx : {x - d, x + d})
+                    if (xx >= 0 && xx < w && !bad[xx]) { from = xx; break; }
+            if (from >= 0) row[x] = orig[size_t(from)];
+        }
+    }
+}
+
+// Text laid out in a w x h box (upright rows): word-wrapped, centred, at the largest size up to max_px that fits
+// (squeezed sideways at the smallest if still too wide). Empty if the font lacks a letter.
+std::vector<uint8_t> text_block(const std::string& text, int w, int h, int max_px) {
+    static stbtt_fontinfo font;
+    static const bool ok = sizeof kSubtitleFont > 16 && stbtt_InitFont(&font, kSubtitleFont, 0);
+    if (!ok || w <= 0 || h <= 0) return {};
+    const std::vector<uint32_t> cps = codepoints(text);
+    for (const uint32_t c : cps)
+        if (c != ' ' && c != '\n' && !stbtt_FindGlyphIndex(&font, int(c))) return {};
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
+    auto width = [&](const std::vector<uint32_t>& l, float sc) {
+        float v = 0;
+        for (size_t i = 0; i < l.size(); ++i) {
+            int adv, lsb;
+            const int g = stbtt_FindGlyphIndex(&font, int(l[i]));
+            stbtt_GetGlyphHMetrics(&font, g, &adv, &lsb);
+            v += float(adv);
+            if (i + 1 < l.size()) v += float(stbtt_GetGlyphKernAdvance(&font, g, stbtt_FindGlyphIndex(&font, int(l[i + 1]))));
+        }
+        return v * sc;
+    };
+    auto wrap = [&](float sc, float limit) {  // words onto lines of at most `limit` pixels (a long word stays whole)
+        std::vector<std::vector<uint32_t>> lines(1);
+        std::vector<uint32_t> word;
+        auto put = [&] {
+            if (word.empty()) return;
+            std::vector<uint32_t> t = lines.back();
+            if (!t.empty()) t.push_back(' ');
+            t.insert(t.end(), word.begin(), word.end());
+            if (!lines.back().empty() && width(t, sc) > limit) lines.push_back(word);
+            else lines.back() = t;
+            word.clear();
+        };
+        for (const uint32_t c : cps) {
+            if (c == ' ') put();
+            else if (c == '\n') put(), lines.emplace_back();
+            else word.push_back(c);
+        }
+        put();
+        return lines;
+    };
+    float sc = 0, sx = 0;
+    std::vector<std::vector<uint32_t>> lines;
+    for (int px = max_px; px >= 8; --px) {
+        sc = stbtt_ScaleForPixelHeight(&font, float(px));
+        lines = wrap(sc, float(w));
+        float widest = 0;
+        for (const auto& l : lines) widest = std::max(widest, width(l, sc));
+        const float lh = float(asc - desc) * sc;
+        sx = sc;
+        if (lh * float(lines.size()) <= float(h) && widest <= float(w)) break;
+        if (px == 8) sx = sc * std::min(1.0f, float(w) / std::max(widest, 1.0f));
+    }
+    const float lh = float(asc - desc) * sc;
+    std::vector<uint8_t> out(size_t(w) * size_t(h), 0), tmp;
+    float top = (float(h) - lh * float(lines.size())) / 2;
+    for (const auto& l : lines) {
+        float pen = (float(w) - width(l, sx)) / 2;
+        const float base = top + float(asc) * sc;
+        for (size_t i = 0; i < l.size(); ++i) {
+            const int g = stbtt_FindGlyphIndex(&font, int(l[i]));
+            const float shift = pen - std::floor(pen);
+            int bx0, by0, bx1, by1;
+            stbtt_GetGlyphBitmapBoxSubpixel(&font, g, sx, sc, shift, 0, &bx0, &by0, &bx1, &by1);
+            const int gw = bx1 - bx0, gh = by1 - by0;
+            if (gw > 0 && gh > 0) {
+                tmp.assign(size_t(gw) * size_t(gh), 0);
+                stbtt_MakeGlyphBitmapSubpixel(&font, tmp.data(), gw, gh, gw, sx, sc, shift, 0, g);
+                for (int y = 0; y < gh; ++y)
+                    for (int x = 0; x < gw; ++x) {
+                        const int X = int(std::floor(pen)) + bx0 + x, Y = int(std::lround(base)) + by0 + y;
+                        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+                        uint8_t& d = out[size_t(Y) * size_t(w) + size_t(X)];
+                        d = std::max(d, tmp[size_t(y) * size_t(gw) + size_t(x)]);
+                    }
+            }
+            int adv, lsb;
+            stbtt_GetGlyphHMetrics(&font, g, &adv, &lsb);
+            pen += float(adv) * sx;
+            if (i + 1 < l.size()) pen += float(stbtt_GetGlyphKernAdvance(&font, g, stbtt_FindGlyphIndex(&font, int(l[i + 1])))) * sx;
+        }
+        top += lh;
+    }
+    return out;
+}
+
+void patch_panel(uint32_t* px, uint32_t tw, uint32_t th, const Panel& p, const std::string& text) {
+    if (p.x1 > int(tw) || p.y1 > int(th)) return;
+    const int w = p.x1 - p.x0, h = p.y1 - p.y0, edge = p.max_px >= 24 ? 2 : 1;
+    const std::vector<uint8_t> m = text_block(text, w - 2 * edge - 4, h - 2 * edge, p.max_px);
+    if (m.empty()) return;
+    erase_text(px, tw, p);
+    const int mw = w - 2 * edge - 4, mh = h - 2 * edge;
+    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= mw || y >= mh ? 0 : int(m[size_t(y) * size_t(mw) + size_t(x)]); };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int mx = x - edge - 2, my = y - edge;
+            int o = 0;
+            for (int dy = -edge; dy <= edge; ++dy)
+                for (int dx = -edge; dx <= edge; ++dx) o = std::max(o, at(mx + dx, my + dy));
+            if (!o) continue;
+            uint32_t& d = px[size_t(p.y1 - 1 - y) * tw + size_t(p.x0 + x)];  // (upside down, as stored)
+            d = over(d, 0x180400, float(o) / 255.0f);
+            d = over(d, 0xFFFA00, float(at(mx, my)) / 255.0f);
+        }
+}
+
 }  // namespace
 
-bool patches(uint64_t hash) { return hash == kReloadAtlas && g_words.count("RELOAD"); }
+bool patches(uint64_t hash) {
+    if (hash == kReloadAtlas && g_words.count("RELOAD")) return true;
+    for (const Panel& p : kPanels)
+        if (p.hash == hash && g_words.count(p.key)) return true;
+    return false;
+}
 
 void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px) {
     if (hash == kReloadAtlas)
         if (const auto it = g_words.find("RELOAD"); it != g_words.end()) patch_reload(px, w, h, it->second);
+    for (const Panel& p : kPanels)
+        if (p.hash == hash)
+            if (const auto it = g_words.find(p.key); it != g_words.end()) patch_panel(px, w, h, p, it->second);
     if (std::getenv("VC3_TRACE_SUBTITLES")) {  // (testing) the repainted picture, the right way up, on grey
         char name[96];
         std::snprintf(name, sizeof name, "work/captures/word_%016llx.ppm", (unsigned long long)hash);
