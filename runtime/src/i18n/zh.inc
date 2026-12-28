@@ -396,5 +396,5 @@
     {"The game's texts: subtitles and instructional images. Without a pack the game is in English; Japanese is the game's own Japanese version. Translations made for this program (%s, CC BY-NC 4.0).", "游戏文字：字幕和说明图片。没有翻译包时游戏为英文；日语为游戏自带的日本版。为此程序制作的翻译（%s，CC BY-NC 4.0）。"},
     {"Install the %s translation pack too (subtitles and instructional images)", "同时安装 %s 翻译包（字幕和说明图片）"},
     {"Language", "语言"},
-    {"The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those need the language's translation pack, see Game files; without it they stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "启动器、暂停菜单以及游戏文字（字幕和说明图片：需要该语言的翻译包，见“游戏文件”；没有翻译包时保持英文）的语言。日语：无论“地区”如何设置，都使用游戏自带的日本版。系统：你的系统所设置的语言。"},
+    {"The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those need the language's translation pack, shown below; without it they stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "启动器、暂停菜单以及游戏文字（字幕和说明图片：需要该语言的翻译包，见下方；没有翻译包时保持英文）的语言。日语：无论“地区”如何设置，都使用游戏自带的日本版。系统：你的系统所设置的语言。"},
     {"%s translation pack: update available", "%s 翻译包：有可用更新"},

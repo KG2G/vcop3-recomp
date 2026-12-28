@@ -740,10 +740,14 @@ void pack_section(bool game_ok, float label_w) {
             if (cur == ch.value) shown = tr(ch.label);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("Language"));
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            tooltip(tr("The game's texts: subtitles and instructional images. Without a pack the game is in English; Japanese is "
-                       "the game's own Japanese version. Translations made for this program (%s, CC BY-NC 4.0)."),
-                    "github.com/KG2G/vcop3-recomp-translations");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {  // (the setting's help, and where the packs come from)
+            char about[512];
+            std::snprintf(about, sizeof about,
+                          tr("The game's texts: subtitles and instructional images. Without a pack the game is in English; Japanese is "
+                             "the game's own Japanese version. Translations made for this program (%s, CC BY-NC 4.0)."),
+                          "github.com/KG2G/vcop3-recomp-translations");
+            tooltip("%s\n\n%s", tr(opt->help), about);
+        }
         ImGui::SameLine(label_w);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
         if (ImGui::BeginCombo("##lang", shown.c_str())) {
@@ -1725,6 +1729,7 @@ bool run() {
             if (o.choices.empty() || std::strcmp(o.section, sec) || !on_page(o.section)) continue;
             if (settings::crosshair_row_hidden(o.key)) continue;  // (crosshair off; colors only for Standard)
             if (settings::preset_row_hidden(o.key)) continue;  // (the difficulty's four: only for Custom)
+            if (!std::strcmp(o.key, "menu_language")) continue;  // (on the Game files page, with its translation pack)
             if (std::strcmp(section, o.section)) {
                 section = o.section;
                 ImGui::Spacing();

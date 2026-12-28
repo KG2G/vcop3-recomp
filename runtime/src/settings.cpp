@@ -346,7 +346,7 @@ const std::vector<Option> kOptions = {
      "with --launcher.", {{"0", "Show"}, {"1", "Skip it"}}, "0"},
     {"menu_language", nullptr, "Launcher", "Language",
      "The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those "
-     "need the language's translation pack, see Game files; without it they stay English). Japanese: the game's own "
+     "need the language's translation pack, shown below; without it they stay English). Japanese: the game's own "
      "Japanese version, whatever Region says. System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
       {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
