@@ -31,6 +31,12 @@ const Entry kJa[] = {
 const Entry kKo[] = {
 #include "i18n/ko.inc"
     {nullptr, nullptr}};
+const Entry kRu[] = {
+#include "i18n/ru.inc"
+    {nullptr, nullptr}};
+const Entry kZh[] = {
+#include "i18n/zh.inc"
+    {nullptr, nullptr}};
 
 Lang g_lang = Lang::kEn;
 std::unordered_map<std::string_view, const char*> g_table;  // English -> this language
@@ -56,6 +62,8 @@ Lang system_language() {
             if (!std::strcmp(c, "it")) { l = Lang::kIt; break; }
             if (!std::strcmp(c, "ja")) { l = Lang::kJa; break; }
             if (!std::strcmp(c, "ko")) { l = Lang::kKo; break; }
+            if (!std::strcmp(c, "ru")) { l = Lang::kRu; break; }
+            if (!std::strcmp(c, "zh")) { l = Lang::kZh; break; }
         }
         SDL_free(locs);
     }
@@ -74,6 +82,8 @@ void set_language(const std::string& c) {
     else if (c == "it") l = Lang::kIt;
     else if (c == "ja") l = Lang::kJa;
     else if (c == "ko") l = Lang::kKo;
+    else if (c == "ru") l = Lang::kRu;
+    else if (c == "zh") l = Lang::kZh;
     else if (c != "en") l = system_language();  // ("auto" or anything else)
     g_lang = l;
     g_table.clear();
@@ -85,6 +95,8 @@ void set_language(const std::string& c) {
         case Lang::kIt: load(kIt); break;
         case Lang::kJa: load(kJa); break;
         case Lang::kKo: load(kKo); break;
+        case Lang::kRu: load(kRu); break;
+        case Lang::kZh: load(kZh); break;
         case Lang::kEn: break;
     }
 }
@@ -99,6 +111,8 @@ const char* code() {
         case Lang::kIt: return "it";
         case Lang::kJa: return "ja";
         case Lang::kKo: return "ko";
+        case Lang::kRu: return "ru";
+        case Lang::kZh: return "zh";
         case Lang::kEn: break;
     }
     return "en";
@@ -121,18 +135,38 @@ const char* tr(const char* en) {
 
 namespace {
 #include "font_jp.inc"  // (kJapaneseFont: third_party/fonts/NotoSansJP-subset.ttf, embedded by CMake)
+#include "font_sc.inc"  // (kChineseFont: NotoSansSC-subset.ttf, the Chinese menus)
 }
 
 void prepare_font() {
     if (!ImGui::GetCurrentContext()) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     if (atlas->Fonts.empty()) atlas->AddFontDefault();
-    if (atlas->Fonts[0]->Sources.Size > 1 || sizeof kJapaneseFont < 16) return;  // (merged already / built without it)
-    ImFontConfig cfg;
-    cfg.MergeMode = true;
-    cfg.FontDataOwnedByAtlas = false;  // (ours: static)
-    std::snprintf(cfg.Name, sizeof cfg.Name, "Noto Sans CJK JP (subset)");
-    atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(kJapaneseFont), int(sizeof kJapaneseFont), 0.0f, &cfg);
+    ImFont* font = atlas->Fonts[0];
+    auto add = [&](const unsigned char* data, int size, const char* name) {
+        if (size < 16) return;
+        ImFontConfig cfg;
+        cfg.MergeMode = true;
+        cfg.FontDataOwnedByAtlas = false;  // (ours: static)
+        std::snprintf(cfg.Name, sizeof cfg.Name, "%s", name);
+        atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), size, 0.0f, &cfg);
+    };
+    if (font->Sources.Size == 1) {  // (first call: the two merged in, Japanese then Chinese)
+        add(kJapaneseFont, int(sizeof kJapaneseFont), "Noto Sans CJK JP (subset)");
+        add(kChineseFont, int(sizeof kChineseFont), "Noto Sans CJK SC (subset)");
+    }
+    // A character both have is drawn by the first that has it: Chinese menus put the Chinese one first.
+    auto named = [&](const char* n) {
+        for (int i = 1; i < font->Sources.Size; ++i)
+            if (std::strstr(font->Sources[i]->Name, n)) return i;
+        return -1;
+    };
+    const int jp = named("CJK JP"), sc = named("CJK SC");
+    if (jp < 0 || sc < 0) return;
+    if ((g_lang == Lang::kZh) != (sc < jp)) {
+        std::swap(font->Sources[jp], font->Sources[sc]);
+        font->ClearOutputData();  // (glyphs baked again, from the new order)
+    }
 }
 
 }  // namespace vc3::i18n

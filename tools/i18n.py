@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "runtime" / "src"
-LANGS = ["de", "fr", "es", "it", "ja", "ko"]
+LANGS = ["de", "fr", "es", "it", "ja", "ko", "ru", "zh"]
 
 TOKEN = re.compile(r'''
     (?P<str>(?:u8)?"(?:\\.|[^"\\])*")
@@ -159,7 +159,7 @@ def display_lists():
 
 
 # Shown as they are in every language: numbers / units, language and product names.
-KEEP = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano", "\u65e5\u672c\u8a9e", "\ud55c\uad6d\uc5b4", "OpenGL", "Vulkan", "XInput",
+KEEP = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano", "\u65e5\u672c\u8a9e", "\ud55c\uad6d\uc5b4", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "\u7b80\u4f53\u4e2d\u6587", "OpenGL", "Vulkan", "XInput",
         "Raw Input", "SMAA", "FXAA", "DualSense", "Wiimote", "RS3 Reaper"}
 
 
@@ -239,15 +239,17 @@ def main(argv):
     # The Japanese characters must be in the embedded font subset (else they show as ?): tools/jp_font_gen.py.
     try:
         from fontTools.ttLib import TTFont
-        font = ROOT / "third_party" / "fonts" / "NotoSansJP-subset.ttf"
-        have = set(TTFont(str(font))["cmap"].getBestCmap())
-        texts = en + [v for lang in LANGS for v in table(lang).values()]
-        lacking = sorted({c for t in texts for c in t if ord(c) > 0xFF and ord(c) not in have})
-        if lacking:
-            print(f"font: {len(lacking)} characters missing from {font.name}: {''.join(lacking)} -> run tools/jp_font_gen.py")
-            bad = True
-        else:
-            print(f"font: {font.name} has every character")
+        sc = ["zh"]  # (their own subset: NotoSansSC-subset.ttf)
+        for name, langs, base in (("NotoSansJP-subset.ttf", [l for l in LANGS if l not in sc], en), ("NotoSansSC-subset.ttf", sc, [])):
+            font = ROOT / "third_party" / "fonts" / name
+            have = set(TTFont(str(font))["cmap"].getBestCmap()) if font.exists() else set()
+            texts = base + [v for lang in langs for v in table(lang).values()]
+            lacking = sorted({c for t in texts for c in t if ord(c) > 0xFF and ord(c) not in have})
+            if lacking:
+                print(f"font: {len(lacking)} characters missing from {font.name}: {''.join(lacking[:40])} -> run tools/jp_font_gen.py")
+                bad = True
+            else:
+                print(f"font: {font.name} has every character")
     except ImportError:
         print("font: not checked (needs fontTools: pip install fonttools)")
     return 1 if bad else 0

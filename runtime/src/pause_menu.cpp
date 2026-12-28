@@ -387,6 +387,14 @@ void frame(SDL_Window* win) {
         title = tr(kCategories[g_cat].title);
         if (i18n::language() != i18n::Lang::kJa && i18n::language() != i18n::Lang::kKo)  // (ASCII upper case; other letters stay)
             for (char& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        if (i18n::language() == i18n::Lang::kRu)  // (Cyrillic upper case: U+0430-044F -> U+0410-042F, U+0451 -> U+0401)
+            for (size_t k = 0; k + 1 < title.size(); ++k) {
+                unsigned char& a = reinterpret_cast<unsigned char&>(title[k]);
+                unsigned char& b = reinterpret_cast<unsigned char&>(title[k + 1]);
+                if (a == 0xD0 && b >= 0xB0 && b <= 0xBF) b -= 0x20, ++k;
+                else if (a == 0xD1 && b >= 0x80 && b <= 0x8F) a = 0xD0, b += 0x20, ++k;
+                else if (a == 0xD1 && b == 0x91) a = 0xD0, b = 0x81, ++k;
+            }
     }
     ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "%s", title.c_str());
     if (netplay::in_game() && netplay::synced_pause()) {  // (netplay) who paused: both PCs agree once the games are frozen

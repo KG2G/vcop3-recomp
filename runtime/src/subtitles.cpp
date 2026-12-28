@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <string_view>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -54,6 +55,39 @@ std::string trim(std::string s) {
     size_t i = 0;
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
     return s.substr(i);
+}
+
+// Chinese (and Japanese) text has no spaces: the places a line may break there get a zero-width space (U+200B), which
+// the layouts below break at without putting a space in. Not before closing punctuation, not after opening.
+constexpr uint32_t kBreak = 0x200B;
+constexpr const char* kBreakUtf8 = "\xE2\x80\x8B";
+bool ideograph(uint32_t c) { return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF); }
+bool closing(uint32_t c) {
+    for (const char32_t k : std::u32string_view(U"\uFF0C\u3002\uFF01\uFF1F\u3001\uFF1A\uFF1B\uFF09\u300D\u300F\u201D\u2019\u2026\uFF05\u00B7,.!?:;)%"))
+        if (c == uint32_t(k)) return true;
+    return false;
+}
+bool opening(uint32_t c) {
+    for (const char32_t k : std::u32string_view(U"\uFF08\u300C\u300E\u201C\u2018("))
+        if (c == uint32_t(k)) return true;
+    return false;
+}
+std::string with_breaks(const std::string& s) {
+    std::string out;
+    uint32_t prev = 0;
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        const size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+        uint32_t cp = n == 1 ? c : n == 2 ? c & 0x1F : n == 3 ? c & 0x0F : c & 0x07;
+        for (size_t k = 1; k < n && i + k < s.size(); ++k) cp = cp << 6 | (uint8_t(s[i + k]) & 0x3F);
+        if (prev && (ideograph(prev) || closing(prev)) && (ideograph(cp) || opening(cp)) && !closing(cp) && !opening(prev) &&
+            (ideograph(prev) || ideograph(cp)))
+            out += kBreakUtf8;
+        out.append(s, i, n);
+        prev = cp;
+        i += n;
+    }
+    return out;
 }
 
 // What the game shows now (game thread -> renderer and window loop).
@@ -105,6 +139,7 @@ void load() {
             else out += text[i];
         }
         if (out.empty()) continue;
+        out = with_breaks(out);
         if (named) g_words[key] = std::move(out);
         else g_lines[id] = std::move(out);
     }
@@ -246,15 +281,17 @@ void frame(SDL_Window* win) {
         size_t e = text.find('\n', p);
         if (e == std::string::npos) e = text.size();
         std::string row, word;
+        bool sep = true;  // (a space before the word: false after a kBreak)
         auto put = [&] {
             if (word.empty()) return;
-            const std::string t = row.empty() ? word : row + " " + word;
+            const std::string t = row.empty() ? word : row + (sep ? " " : "") + word;
             if (!row.empty() && width(t) > wrap) rows.push_back(row), row = word;
             else row = t;
             word.clear();
         };
         for (size_t i = p; i < e; ++i)
-            if (text[i] == ' ') put();
+            if (text[i] == ' ') put(), sep = true;
+            else if (!text.compare(i, 3, kBreakUtf8)) put(), sep = false, i += 2;
             else word += text[i];
         put();
         rows.push_back(row);
@@ -558,7 +595,7 @@ std::vector<uint8_t> text_block(const std::string& text, int w, int h, int max_p
     if (!ok || w <= 0 || h <= 0) return {};
     const std::vector<uint32_t> cps = codepoints(text);
     for (const uint32_t c : cps)
-        if (c != ' ' && c != '\n' && !stbtt_FindGlyphIndex(&font, int(c))) return {};
+        if (c != ' ' && c != '\n' && c != kBreak && !stbtt_FindGlyphIndex(&font, int(c))) return {};
     int asc, desc, gap;
     stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
     auto width = [&](const std::vector<uint32_t>& l, float sc) {
@@ -575,18 +612,20 @@ std::vector<uint8_t> text_block(const std::string& text, int w, int h, int max_p
     auto wrap = [&](float sc, float limit) {  // words onto lines of at most `limit` pixels (a long word stays whole)
         std::vector<std::vector<uint32_t>> lines(1);
         std::vector<uint32_t> word;
+        bool sep = true;
         auto put = [&] {
             if (word.empty()) return;
             std::vector<uint32_t> t = lines.back();
-            if (!t.empty()) t.push_back(' ');
+            if (!t.empty() && sep) t.push_back(' ');
             t.insert(t.end(), word.begin(), word.end());
             if (!lines.back().empty() && width(t, sc) > limit) lines.push_back(word);
             else lines.back() = t;
             word.clear();
         };
         for (const uint32_t c : cps) {
-            if (c == ' ') put();
-            else if (c == '\n') put(), lines.emplace_back();
+            if (c == ' ') put(), sep = true;
+            else if (c == kBreak) put(), sep = false;
+            else if (c == '\n') put(), sep = true, lines.emplace_back();
             else word.push_back(c);
         }
         put();
@@ -751,7 +790,7 @@ Ink lay_out(const std::string& text, int w, int h, const TextLook& L) {
         else if (c == '}') hi = false;
         else if (c == '\n') paras.emplace_back();
         else {
-            if (c != ' ' && !stbtt_FindGlyphIndex(&font, int(c))) return {};
+            if (c != ' ' && c != kBreak && !stbtt_FindGlyphIndex(&font, int(c))) return {};
             paras.back().push_back({c, hi});
         }
     }
@@ -770,22 +809,31 @@ Ink lay_out(const std::string& text, int w, int h, const TextLook& L) {
         return l.empty() ? 0.0f : v - L.track + L.embolden;
     };
     auto wrap = [&](float sc, float sx, bool breaks) {
-        if (!breaks) return paras;
         std::vector<std::vector<Ch>> lines;
+        if (!breaks) {  // (as written: without the break marks)
+            for (const auto& para : paras) {
+                lines.emplace_back();
+                for (const Ch& c : para)
+                    if (c.cp != kBreak) lines.back().push_back(c);
+            }
+            return lines;
+        }
         for (const auto& para : paras) {
             lines.emplace_back();
             std::vector<Ch> word;
+            bool sep = true;
             auto put = [&] {
                 if (word.empty()) return;
                 std::vector<Ch> t = lines.back();
-                if (!t.empty()) t.push_back({' ', false});
+                if (!t.empty() && sep) t.push_back({' ', false});
                 t.insert(t.end(), word.begin(), word.end());
                 if (!lines.back().empty() && width(t, sc, sx) > float(w)) lines.push_back(word);
                 else lines.back() = t;
                 word.clear();
             };
             for (const Ch& c : para) {
-                if (c.cp == ' ') put();
+                if (c.cp == ' ') put(), sep = true;
+                else if (c.cp == kBreak) put(), sep = false;
                 else word.push_back(c);
             }
             put();

@@ -350,7 +350,8 @@ const std::vector<Option> kOptions = {
      "Japanese version, whatever Region says. System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
       {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
-      {"ko", "\ud55c\uad6d\uc5b4"}}, "auto"},
+      {"ko", "\ud55c\uad6d\uc5b4"}, {"ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},
+      {"zh", "\u7b80\u4f53\u4e2d\u6587"}}, "auto"},
 };
 
 std::string trim(const std::string& s) {
