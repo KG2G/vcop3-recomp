@@ -705,7 +705,6 @@ bool g_tab_focused = false, g_tab_focus_now = false, g_tab_arrived = false;  // 
 int g_tab_cur = 0, g_tab_want = -1;  // the open tab; one to open (LB / RB)
 bool g_focus_play = false;          // Start: focus on the PLAY button
 bool g_location_failed = false;  // the chosen install folder couldn't be written
-bool g_want_pack = true;          // install the language's language pack with the game
 
 // The game's language: English unless a translation pack for the menu language is installed (Japanese: the game's own).
 const char* language_name(const std::string& c) {
@@ -722,11 +721,7 @@ bool want_files() {  // VC3_LAUNCHER_TAB=files (testing): the game files page
 }
 // The translation pack the game uses: the language setting's (the game's texts follow the menus).
 std::string chosen_pack() { return i18n::code(); }
-void start_pack_if_wanted() {
-    const std::string c = chosen_pack();
-    if (g_want_pack && subtitles::pack_exists(c) && !subtitles::pack_installed(c)) subtitles::start_pack_download(c);
-}
-void pack_section(bool game_ok, float label_w) {
+void pack_section(float label_w) {
     ImGui::Spacing();
     // The language setting itself (the launcher's Launcher page has it too): every language, its pack below.
     const settings::Option* opt = nullptr;
@@ -781,14 +776,6 @@ void pack_section(bool game_ok, float label_w) {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
-    } else if (!game_ok) {
-        char text[200];
-        std::snprintf(text, sizeof text, tr("Install the %s language pack (translated subtitles and on-screen instructions). Without it, the game runs in English."), name);
-        ImGui::Checkbox("##pack", &g_want_pack);  // (the text beside it, wrapped: it can be long; a click on it ticks too)
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextWrapped("%s", text);
-        if (ImGui::IsItemClicked()) g_want_pack = !g_want_pack;
     } else {
         if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);  // (first: the text after it may wrap)
         ImGui::SameLine();
@@ -844,7 +831,7 @@ void game_files_page(SDL_Window* win, float label_w) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Pick them below:"));
     ImGui::SameLine();
-    if (ImGui::SmallButton(tr("Look again"))) {  // (files next to the program are filled in)
+    if (ImGui::SmallButton(tr("Refresh"))) {  // (files next to the program are filled in)
         const install::Files f = install::find();
         if (!f.pic.empty()) g_files.pic = f.pic;
         if (!f.chd.empty()) g_files.chd = f.chd;
@@ -907,7 +894,7 @@ void game_files_page(SDL_Window* win, float label_w) {
         if (g_location_failed)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Can't write to that folder: pick one you can write to."));
     }
-    pack_section(ok, label_w);
+    pack_section(label_w);
     ImGui::Spacing();
     // Installing starts from the INSTALL button below; here only a reinstall.
     const bool busy = pr.state == 1;
@@ -916,7 +903,6 @@ void game_files_page(SDL_Window* win, float label_w) {
         if (ImGui::Button(tr("Reinstall"), ImVec2(ImGui::CalcTextSize(tr("Reinstall")).x * 2, 0))) {
             settings::save();  // keep the chosen install folder even if the launcher is closed afterwards
             install::start(g_files);
-            start_pack_if_wanted();
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
@@ -1942,8 +1928,7 @@ bool run() {
             } else {
                 settings::save();  // keep the chosen install folder
                 install::start(g_files);
-                start_pack_if_wanted();
-                install_pressed = true;
+                    install_pressed = true;
             }
         }
         ImGui::EndDisabled();
