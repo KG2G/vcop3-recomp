@@ -641,7 +641,9 @@ dev::Tex texture_for(const Texture& t, float* wide_k = nullptr, u64* content = n
     c.hash = h;
     ProfScope prof_up(g_prof_tex_upload);
     const u32 levels = gl_levels(t);
-    const dev::Fmt bc = g_dev->supports_bc() ? bc_format(t.fmt) : dev::Fmt::BGRA8;
+    // A picture with a word to translate (RELOAD, ...) is decoded and repainted (subtitles.cpp), not sent compressed.
+    const bool repaint = !t.cube && subtitles::patches(h);
+    const dev::Fmt bc = g_dev->supports_bc() && !repaint ? bc_format(t.fmt) : dev::Fmt::BGRA8;
     if (c.tex && c.compressed != (bc != dev::Fmt::BGRA8)) {
         g_dev->destroy_texture(c.tex);
         c.tex = {};
@@ -679,6 +681,7 @@ dev::Tex texture_for(const Texture& t, float* wide_k = nullptr, u64* content = n
             g_dev->upload(c.tex, int(l), face, 0, 0, int(m.w), int(m.h), px.data(), size_t(m.w) * m.h * 4);
         }
         decode_texture(ft, px.data());
+        if (repaint) subtitles::patch(h, t.w, t.h, px.data());
         if (!strip.empty())
             for (u32 y = 0; y < t.h; ++y)
                 std::memcpy(&strip[size_t(y) * t.w * 6 + size_t(face) * t.w], &px[size_t(y) * t.w], t.w * 4);

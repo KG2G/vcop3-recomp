@@ -25,6 +25,10 @@ void load();
 void guest_draw(Cpu& c);
 // (renderer) True if a texture at this RAM address is the subtitle picture to leave out.
 bool hide_texture(uint32_t base);
+// (renderer) Words in the game's pictures (RELOAD, ...): true if this texture (content hash) gets repainted...
+bool patches(uint64_t hash);
+// ...by this, as it's loaded: px = its level 0 as 0xAARRGGBB, rows as in memory.
+void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px);
 // (window loop) Lays out the current translated line.
 void frame(SDL_Window* win);
 // The line to draw over the game (nullptr when none): triangles in window pixels.
