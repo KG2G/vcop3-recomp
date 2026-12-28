@@ -728,7 +728,6 @@ void start_pack_if_wanted() {
 }
 void pack_section(bool game_ok, float label_w) {
     ImGui::Spacing();
-    ImGui::TextUnformatted(tr("English is the default language."));
     // The language setting itself (the launcher's Launcher page has it too): every language, its pack below.
     const settings::Option* opt = nullptr;
     for (const auto& o : settings::options())
@@ -783,11 +782,15 @@ void pack_section(bool game_ok, float label_w) {
         if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
     } else if (!game_ok) {
         char text[200];
-        std::snprintf(text, sizeof text, tr("Install the %s translation pack too (subtitles and instructional images)"), name);
-        ImGui::Checkbox(text, &g_want_pack);
+        std::snprintf(text, sizeof text, tr("Install the %s translation pack too (subtitles and instructional images; English is the default)"), name);
+        ImGui::Checkbox("##pack", &g_want_pack);  // (the text beside it, wrapped: it can be long; a click on it ticks too)
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextWrapped("%s", text);
+        if (ImGui::IsItemClicked()) g_want_pack = !g_want_pack;
     } else {
         ImGui::AlignTextToFramePadding();
-        ImGui::Text(tr("%s translation pack: not installed"), name);
+        ImGui::Text(tr("%s translation pack: not installed (English is the default)"), name);
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);
     }
