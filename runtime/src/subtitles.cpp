@@ -1123,14 +1123,14 @@ void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string
 // one fixed cell further on, so a translation prints as font cells the game never uses (lowercase but x, a few
 // symbols), painted in: Latin letters as the font's own (accented ones: the letter with its mark painted on), other
 // scripts as the phrase drawn in the font's grey with its outline and cut into cell-wide strips.
-struct PrintText { const char* english; const char* key; bool prefix; };
-const PrintText kPrintTexts[] = {{"HOLD YOUR FIRE", "HOLD_YOUR_FIRE", false},
-                                 {"PRESS START TO SKIP", "PRESS_START_TO_SKIP", false},
-                                 {"PRESS START BUTTON", "PRESS_START_BUTTON", false},
-                                 {"CONTINUE?", "CONTINUE", true}};  // (followed by the countdown)
+struct PrintText { const char* english; const char* key; bool prefix; int font; };  // (font: kFontTexs' it's printed in)
+const PrintText kPrintTexts[] = {{"HOLD YOUR FIRE", "HOLD_YOUR_FIRE", false, 1},
+                                 {"PRESS START TO SKIP", "PRESS_START_TO_SKIP", false, 1},
+                                 {"PRESS START BUTTON", "PRESS_START_BUTTON", false, 0},
+                                 {"CONTINUE?", "CONTINUE", true, 0}};  // (followed by the countdown)
 // (in runs side by side in the font picture: a phrase's cells in one run join without a seam when the picture is
 // filtered; the single ones for accented letters)
-const char* const kFreeRuns[] = {"`abcdefghijklmno", "pqrstuvw", "yz{|}~", "\\", "^"};
+const char* const kFreeRuns[] = {"`abcdefghijklmno", "pqrstuvw", "yz{|}~", "#$%&", ";<=>", "\\", "^"};
 const int kFontIndex[2] = {1, 3};           // (kFontTexs' textures in spr_font.xts)
 const float kFontSlant[2] = {0.15f, 0.0f};
 std::map<std::string, std::string> g_print;                         // key -> the bytes printed instead
@@ -1159,8 +1159,11 @@ void prepare_prints() {
         for (int y = 0; y < f.ch; ++y)
             for (int x = 0; x < f.cw; ++x) c[size_t(y * f.cw + x)] = cellpx(i, chr, x, y);
     };
-    std::vector<std::string> runs(std::begin(kFreeRuns), std::end(kFreeRuns));
+    // Each font its own cells (its own picture): a phrase takes them in the font it's printed in.
+    std::vector<std::string> pools[2] = {{std::begin(kFreeRuns), std::end(kFreeRuns)}, {std::begin(kFreeRuns), std::end(kFreeRuns)}};
+    std::vector<std::string>* cur = nullptr;
     auto take = [&](size_t n) {  // (the smallest run it fits in; else across runs, the longest first)
+        std::vector<std::string>& runs = *cur;
         std::string* best = nullptr;
         for (std::string& r : runs)
             if (r.size() >= n && (!best || r.size() < best->size())) best = &r;
@@ -1182,10 +1185,11 @@ void prepare_prints() {
         }
         return out;
     };
-    std::map<uint32_t, char> accent_cell;
+    std::map<uint32_t, char> accent_cell[2];
     for (const PrintText& t : kPrintTexts) {
         const auto it = g_words.find(t.key);
         if (it == g_words.end()) continue;
+        cur = &pools[t.font];
         std::vector<uint32_t> cps = codepoints(it->second);
         cps.erase(std::remove(cps.begin(), cps.end(), kBreak), cps.end());
         bool latin = true;
@@ -1199,15 +1203,13 @@ void prepare_prints() {
                 if (cp < 0x7F) { bytes += char(cp); continue; }
                 if (cp == 0xDF) { bytes += "SS"; continue; }
                 const Accent* a = accent(cp);
-                auto c = accent_cell.find(a->cp);
-                if (c == accent_cell.end()) {
+                auto c = accent_cell[t.font].find(a->cp);
+                if (c == accent_cell[t.font].end()) {
                     const std::string cell = take(1);
                     if (cell.empty()) { bytes.clear(); break; }
-                    for (int i = 0; i < 2; ++i) {
-                        paint_slot(atlas[i].data(), aw[i], ah[i], kFontTexs[i], cell[0], *a);
-                        keep_cell(i, cell[0]);
-                    }
-                    c = accent_cell.emplace(a->cp, cell[0]).first;
+                    paint_slot(atlas[t.font].data(), aw[t.font], ah[t.font], kFontTexs[t.font], cell[0], *a);
+                    keep_cell(t.font, cell[0]);
+                    c = accent_cell[t.font].emplace(a->cp, cell[0]).first;
                 }
                 bytes += c->second;
             }
@@ -1221,15 +1223,17 @@ void prepare_prints() {
             }
             const float r = ink_ratio(text, true);
             if (r <= 0) continue;
-            size_t n = 0;
-            for (int i = 0; i < 2; ++i) {
-                const FontTex& f = kFontTexs[i];
-                const float w = r * float(f.ch - 2) + kFontSlant[i] * float(f.ch - 2) + 3;
-                n = std::max(n, size_t(std::ceil(w / float(f.cw))));
+            const FontTex& tf = kFontTexs[t.font];
+            const float need = r * float(tf.ch - 2) + kFontSlant[t.font] * float(tf.ch - 2) + 3;
+            size_t n = size_t(std::ceil(need / float(tf.cw)));
+            {  // (no run that long: the longest one if the phrase squeezed by at most 15 % fits it -- no seam)
+                size_t longest = 0;
+                for (const std::string& r2 : *cur) longest = std::max(longest, r2.size());
+                if (longest < n && float(longest) * float(tf.cw) >= need * 0.85f) n = longest;
             }
             const std::string cells = take(n);
             if (cells.empty()) continue;
-            for (int i = 0; i < 2; ++i) {
+            for (int i = t.font; i == t.font; ++i) {
                 const FontTex& f = kFontTexs[i];
                 // The font's own colours: its letters' fill (the brightest) and outline (the darkest), from its A.
                 uint32_t fill = 0xFFFFFFFF, outline = 0xFF000000;
@@ -1266,6 +1270,8 @@ void prepare_prints() {
             g_print_strip[t.key] = true;
         }
         if (!bytes.empty()) g_print[t.key] = bytes;
+        if (std::getenv("VC3_TRACE_PRINT"))
+            std::fprintf(stderr, "[print] %s: %s\n", t.key, bytes.empty() ? "stays English (no room or no letters)" : (std::to_string(bytes.size()) + " cells").c_str());
     }
 }
 

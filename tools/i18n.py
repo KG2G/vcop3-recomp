@@ -250,6 +250,16 @@ def main(argv):
                 bad = True
             else:
                 print(f"font: {font.name} has every character")
+        # The translation packs (translations/*.txt, the game's texts) in the subtitle fonts (else that text stays English).
+        packs = sorted((ROOT / "translations").glob("*.txt"))
+        for name in ("NotoSans-subtitles.ttf", "NotoSans-subtitles-regular.ttf"):
+            have = set(TTFont(str(ROOT / "third_party" / "fonts" / name))["cmap"].getBestCmap())
+            lacking = sorted({c for f in packs for c in f.read_text("utf-8") if ord(c) > 0x7F and c not in "\n\u200b" and ord(c) not in have})
+            if lacking:
+                print(f"font: {len(lacking)} characters of the translation packs missing from {name}: {''.join(lacking[:40])} -> run tools/subtitle_font_gen.py")
+                bad = True
+            elif packs:
+                print(f"font: {name} has every character of the translation packs")
     except ImportError:
         print("font: not checked (needs fontTools: pip install fonttools)")
     return 1 if bad else 0
