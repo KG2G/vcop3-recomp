@@ -1,6 +1,5 @@
 // Netplay (see netplay.h). Adapted from hotd3-recomp's netplay (lockstep, lobby).
 #include "netplay.h"
-#include "i18n.h"
 
 #include "det.h"
 #include "io/jvs.h"
@@ -503,8 +502,8 @@ void load_saved(Lobby& l) {
     l.life = game_value(uint8_t(std::atoi(normal[1])), 1, 9);
     l.collision = game_value(uint8_t(std::atoi(normal[2])), 1, 5);
     l.looseness = game_value(uint8_t(std::atoi(normal[3])), 0, 9);
-    // The game's version: the host's language's (Japan for Japanese, else export; both PCs play the host's). No cheats.
-    l.region = i18n::language() == i18n::Lang::kJa ? 0 : 1;
+    // The game's version: export (both PCs must play the same one; each player's language pack still applies). No cheats.
+    l.region = 1;
     l.cheats = 0;
     l.weapon = 0;
     // The lobby's own: "slot,auto,frames" and, once the host changed them in a lobby, its game settings

@@ -1233,8 +1233,6 @@ void netplay_page(float label_w) {
                                  "host's address. Both need the same version of this program."));
     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Experimental. Netplay needs more from your PC than playing alone: both "
                        "PCs run the whole game in step, so the slower one sets the pace for both."));
-    ImGui::TextColored(kNpMuted, tr("Language: the host's language determines whether the original Japanese version is played, as "
-                                 "both games must be identical. Each player still sees their own language pack."));
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 4));
     const bool busy = st.state != np::State::Idle;
