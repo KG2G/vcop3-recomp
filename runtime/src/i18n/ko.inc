@@ -384,7 +384,7 @@
     {"Aim left", "조준 왼쪽"},
     {"Aim right", "조준 오른쪽"},
     {"Recenter (gyro)", "중앙 재설정 (자이로)"},
-    {"The game is in English by default.", "게임은 기본적으로 영어입니다."},
+    {"English is the default language.", "기본 언어는 영어입니다."},
     {"The game's own Japanese version is used: no translation pack needed.", "게임 본래의 일본판이 사용됩니다: 번역 팩이 필요 없습니다."},
     {"Downloading the translation pack...", "번역 팩 다운로드 중..."},
     {"%s translation pack: installed", "%s 번역 팩: 설치됨"},

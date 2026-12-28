@@ -728,7 +728,7 @@ void start_pack_if_wanted() {
 }
 void pack_section(bool game_ok, float label_w) {
     ImGui::Spacing();
-    ImGui::TextUnformatted(tr("The game is in English by default."));
+    ImGui::TextUnformatted(tr("English is the default language."));
     // The language setting itself (the launcher's Launcher page has it too): every language, its pack below.
     const settings::Option* opt = nullptr;
     for (const auto& o : settings::options())

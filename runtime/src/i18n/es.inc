@@ -384,7 +384,7 @@
     {"Synced pause", "Pausa sincronizada"},
     {"Fair Input Delay: both players' shots take effect a few frames later, the same for both.\nHost Input Authority: the host plays with no delay; the other player's shots take effect after the whole round trip. For when one player should have no delay, or the input delay feels too long.", "Retraso de entrada justo: los disparos de ambos jugadores surten efecto unos fotogramas después, igual para los dos.\nPrioridad de entrada del anfitrión: el anfitrión juega sin retraso; los disparos del otro jugador surten efecto tras el viaje de ida y vuelta completo. Para cuando un jugador no deba tener retraso o el retraso de entrada se sienta demasiado largo."},
     {"On: either player's pause menu freezes both games until both resume.\nOff: the pause menu opens over the game, which goes on for both players.", "Activada: el menú de pausa de cualquier jugador congela ambas partidas hasta que los dos continúen.\nDesactivada: el menú de pausa se abre sobre la partida, que sigue para ambos jugadores."},
-    {"The game is in English by default.", "El juego está en inglés por defecto."},
+    {"English is the default language.", "El inglés es el idioma predeterminado."},
     {"The game's own Japanese version is used: no translation pack needed.", "Se usa la versión japonesa del propio juego: no hace falta paquete de traducción."},
     {"Downloading the translation pack...", "Descargando el paquete de traducción..."},
     {"%s translation pack: installed", "Paquete de traducción %s: instalado"},
