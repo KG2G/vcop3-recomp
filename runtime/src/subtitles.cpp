@@ -3,6 +3,7 @@
 
 #include <imgui.h>
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -466,31 +467,49 @@ void erase_text(uint32_t* px, uint32_t tw, const Panel& p) {
         for (int x = 0; x < w; ++x) {
             const uint32_t c = px[size_t(p.y0 + y) * tw + size_t(p.x0 + x)];
             const uint32_t a = c >> 24, r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-            // (the panel: full red at alpha ~128, its grid lines g ~16 at alpha ~198, borders pink but nearly opaque)
-            text[size_t(y) * size_t(w) + size_t(x)] = a > 100 && (r < 240 || (g > 100 && b < 100) || (g >= 30 && a < 235));
+            // (the panel: full red, partly see-through, with lighter grid lines; borders pink but nearly opaque. Its faint
+            // pinkish compression noise is no text: the letters' soft edge is caught by growing the text 2 pixels below)
+            text[size_t(y) * size_t(w) + size_t(x)] = a > 100 && (r < 240 || (g > 100 && b < 100));
         }
     for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
+        for (int x = 0; x < w; ++x) {
+            const uint32_t c = px[size_t(p.y0 + y) * tw + size_t(p.x0 + x)];
+            if (!text[size_t(y) * size_t(w) + size_t(x)] && ((c >> 8) & 0xFF) > 150 && (c & 0xFF) > 150) continue;  // (the pink border line stays)
             for (int dy = -2; dy <= 2; ++dy)
                 for (int dx = -2; dx <= 2; ++dx) {
                     const int xx = x + dx, yy = y + dy;
                     if (xx >= 0 && yy >= 0 && xx < w && yy < h && text[size_t(yy) * size_t(w) + size_t(xx)]) grown[size_t(y) * size_t(w) + size_t(x)] = 1;
                 }
+        }
+    // The panel's background repeats every 8 pixels both ways (its grid): one 8x8 tile, each place the median of the
+    // panel's clean pixels there (only plain panel red: no letter edges, no compression noise), fills the text.
+    std::array<uint32_t, 64> tile{};
+    std::array<bool, 64> have{};
+    for (int t = 0; t < 64; ++t) {
+        std::vector<uint32_t> ch[4];
+        for (int y = t / 8; y < h; y += 8) {
+            const uint32_t* row = px + size_t(p.y0 + y) * tw + size_t(p.x0);
+            for (int x = t % 8; x < w; x += 8)
+                if (!grown[size_t(y) * size_t(w) + size_t(x)] && ((row[x] >> 8) & 0xFF) < 90 && ((row[x] >> 16) & 0xFF) > 150)
+                    for (int k = 0; k < 4; ++k) ch[k].push_back((row[x] >> (8 * k)) & 0xFF);
+        }
+        if (ch[0].empty()) continue;
+        uint32_t v = 0;
+        for (int k = 0; k < 4; ++k) {
+            std::nth_element(ch[k].begin(), ch[k].begin() + long(ch[k].size() / 2), ch[k].end());
+            v |= ch[k][ch[k].size() / 2] << (8 * k);
+        }
+        tile[size_t(t)] = v;
+        have[size_t(t)] = true;
+    }
     for (int y = 0; y < h; ++y) {
         uint32_t* row = px + size_t(p.y0 + y) * tw + size_t(p.x0);
-        const uint8_t* bad = &grown[size_t(y) * size_t(w)];
-        const std::vector<uint32_t> orig(row, row + w);
-        for (int x = 0; x < w; ++x) {
-            if (!bad[x]) continue;
-            int from = -1;
-            for (int n = 1; n < 64 && from < 0; ++n)  // (the same place in the grid: 8 pixels apart)
-                for (const int xx : {x - 8 * n, x + 8 * n})
-                    if (xx >= 0 && xx < w && !bad[xx]) { from = xx; break; }
-            for (int d = 1; d < w && from < 0; ++d)
-                for (const int xx : {x - d, x + d})
-                    if (xx >= 0 && xx < w && !bad[xx]) { from = xx; break; }
-            if (from >= 0) row[x] = orig[size_t(from)];
-        }
+        for (int x = 0; x < w; ++x)
+            if (grown[size_t(y) * size_t(w) + size_t(x)]) {
+                int t = (y % 8) * 8 + x % 8;
+                if (!have[size_t(t)]) t = (y % 8) * 8 + (x + 1) % 8;  // (a place never seen clean: its neighbour)
+                if (have[size_t(t)]) row[x] = tile[size_t(t)];
+            }
     }
 }
 
