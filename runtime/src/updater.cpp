@@ -592,4 +592,6 @@ void cleanup() {
     fs::remove(fs::path(t.string() + ".download"), ec);
 }
 
+bool download(const std::string& url, const std::string& to) { return fetch(url, fs::path(to), nullptr, false); }
+
 }  // namespace vc3::updater

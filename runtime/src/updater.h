@@ -26,6 +26,8 @@ void start_install();           // download, verify, swap in (background)
 // Start the new program and quit this one (after kInstalled). Returns only if starting it failed.
 void restart();
 std::string releases_page();
+// Downloads an https URL into the file `to` (blocking; the system's tools on Linux, WinHTTP on Windows).
+bool download(const std::string& url, const std::string& to);
 // At startup: removes what an earlier update left behind (Windows: the replaced .exe).
 void cleanup();
 

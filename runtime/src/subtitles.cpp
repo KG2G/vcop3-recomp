@@ -12,6 +12,7 @@
 #include <fstream>
 #include <map>
 #include <string_view>
+#include <thread>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -19,6 +20,8 @@
 
 #include "gpu/nv2a.h"
 #include "i18n.h"
+#include "install.h"
+#include "updater.h"
 #include "log.h"
 #include "vc3/recomp.h"
 
@@ -109,6 +112,58 @@ void publish(std::shared_ptr<const gpu::dev::UiDraw> d) {
 }
 
 }  // namespace
+
+// ---- Translation packs: downloaded from the translations repository's subtitles/<code>.txt (VC3_TRANSLATIONS_URL: another
+// https folder, testing) into <install folder>/translations/, checked (a translation file: enough "ID = text" lines) first.
+namespace {
+constexpr const char* kPackUrl = "https://raw.githubusercontent.com/KG2G/vcop3-recomp-translations/main/subtitles/";
+std::atomic<int> g_pack_state{0};
+std::filesystem::path pack_path(const std::string& code) {
+    return std::filesystem::path(install::location()) / "translations" / (code + ".txt");
+}
+}  // namespace
+
+bool pack_exists(const std::string& code) {
+    for (const char* c : {"de", "fr", "es", "it", "ko", "ru", "zh"})
+        if (code == c) return true;
+    return false;
+}
+bool pack_installed(const std::string& code) {
+    std::error_code ec;
+    return pack_exists(code) && std::filesystem::is_regular_file(pack_path(code), ec);
+}
+int pack_state() { return g_pack_state.load(); }
+void remove_pack(const std::string& code) {
+    std::error_code ec;
+    if (pack_exists(code)) std::filesystem::remove(pack_path(code), ec);
+    g_pack_state = 0;
+}
+void start_pack_download(const std::string& code) {
+    if (!pack_exists(code) || g_pack_state == 1) return;
+    g_pack_state = 1;
+    std::thread([code] {
+        const char* base = std::getenv("VC3_TRANSLATIONS_URL");
+        const std::string url = std::string(base && *base ? base : kPackUrl) + code + ".txt";
+        const std::filesystem::path to = pack_path(code), part = to.string() + ".part";
+        std::error_code ec;
+        std::filesystem::create_directories(to.parent_path(), ec);
+        bool ok = updater::download(url, part.string());
+        if (ok) {  // (a translation file, not an error page)
+            std::ifstream f(part, std::ios::binary);
+            std::string line;
+            int texts = 0;
+            while (std::getline(f, line)) {
+                const size_t eq = line.find(" = ");
+                if (eq != std::string::npos && line[0] != '#' && line.size() > eq + 3) ++texts;
+            }
+            ok = texts >= 100;
+        }
+        if (ok) std::filesystem::rename(part, to, ec), ok = !ec;
+        if (!ok) std::filesystem::remove(part, ec);
+        std::fprintf(stderr, "[subtitles] translation pack %s: %s\n", code.c_str(), ok ? "installed" : "download failed");
+        g_pack_state = ok ? 2 : 3;
+    }).detach();
+}
 
 void load() {
     g_lines.clear();

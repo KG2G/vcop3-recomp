@@ -28,6 +28,7 @@
 #include "io/input.h"
 #include "settings.h"
 #include "i18n.h"
+#include "subtitles.h"
 
 namespace vc3::launcher {
 namespace {
@@ -704,6 +705,68 @@ bool g_tab_focused = false, g_tab_focus_now = false, g_tab_arrived = false;  // 
 int g_tab_cur = 0, g_tab_want = -1;  // the open tab; one to open (LB / RB)
 bool g_focus_play = false;          // Start: focus on the PLAY button
 bool g_location_failed = false;  // the chosen install folder couldn't be written
+bool g_want_pack = true;          // install the menu language's translation pack with the game
+
+// The game's language: English unless a translation pack for the menu language is installed (Japanese: the game's own).
+const char* language_name(const std::string& c) {
+    static const char* const kNames[][2] = {{"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
+                                            {"it", "Italiano"}, {"ko", "\ud55c\uad6d\uc5b4"}, {"ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},
+                                            {"zh", "\u7b80\u4f53\u4e2d\u6587"}};
+    for (const auto& n : kNames)
+        if (c == n[0]) return n[1];
+    return c.c_str();
+}
+bool want_files() {  // VC3_LAUNCHER_TAB=files (testing): the game files page
+    static const char* t = std::getenv("VC3_LAUNCHER_TAB");
+    return t && !std::strcmp(t, "files") && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6;
+}
+void start_pack_if_wanted() {
+    const std::string c = i18n::code();
+    if (g_want_pack && subtitles::pack_exists(c) && !subtitles::pack_installed(c)) subtitles::start_pack_download(c);
+}
+void pack_section(bool game_ok) {
+    const std::string c = i18n::code();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(tr("The game is in English by default."));
+    if (c == "ja") {
+        ImGui::TextDisabled(tr("The game's own Japanese version is used: no translation pack needed."));
+        return;
+    }
+    if (!subtitles::pack_exists(c)) return;
+    const int st = subtitles::pack_state();
+    const char* name = language_name(c);
+    auto about = [] {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            tooltip(tr("Translations made for this program (%s, CC BY-NC 4.0); the menu language picks which one."),
+                    "github.com/KG2G/vcop3-recomp-translations");
+    };
+    if (st == 1) {
+        ImGui::TextUnformatted(tr("Downloading the translation pack..."));
+        return;
+    }
+    if (subtitles::pack_installed(c)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s translation pack: installed"), name);
+        about();
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Update"))) subtitles::start_pack_download(c);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
+    } else if (!game_ok) {
+        char label[160];
+        std::snprintf(label, sizeof label, tr("Install the %s translation pack too (subtitles and pictures with words in them)"), name);
+        ImGui::Checkbox(label, &g_want_pack);
+        about();
+    } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text(tr("%s translation pack: not installed"), name);
+        about();
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);
+    }
+    if (st == 3)
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), tr("Couldn't download the translation pack. Check the internet connection and try again."));
+}
 
 // Make `dir` the data folder ("" = default): settings.ini, the game folder and the log go there.
 void apply_location(const std::string& dir) {
@@ -812,6 +875,7 @@ void game_files_page(SDL_Window* win, float label_w) {
         if (g_location_failed)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Can't write to that folder: pick one you can write to."));
     }
+    pack_section(ok);
     ImGui::Spacing();
     // Installing starts from the INSTALL button below; here only a reinstall.
     const bool busy = pr.state == 1;
@@ -820,6 +884,7 @@ void game_files_page(SDL_Window* win, float label_w) {
         if (ImGui::Button(tr("Reinstall"), ImVec2(ImGui::CalcTextSize(tr("Reinstall")).x * 2, 0))) {
             settings::save();  // keep the chosen install folder even if the launcher is closed afterwards
             install::start(g_files);
+            start_pack_if_wanted();
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
@@ -1590,7 +1655,7 @@ bool run() {
         };
         ImGui::BeginTabBar("tabs");
         // The settings pages: tab title, the settings.cpp sections it shows (a heading per section
-        // when there are several). VC3_LAUNCHER_TAB=graphics|display|sound|game (testing, also
+        // when there are several). VC3_LAUNCHER_TAB=graphics|display|sound|game|files (testing, also
         // without game files -- for screenshots; "settings" = graphics).
         struct Page { const char* title; const char* id; std::vector<const char*> sections; };
         static const Page kPages[] = {{"Graphics", "graphics", {"Graphics"}},
@@ -1771,7 +1836,8 @@ bool run() {
             const bool show_failure = failed && !failed_shown;
             failed_shown = failed;
             const bool files_open =
-                ImGui::BeginTabItem((std::string(tr("Game files")) + "###files").c_str(), nullptr, (missing || show_failure ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
+                ImGui::BeginTabItem((std::string(tr("Game files")) + "###files").c_str(), nullptr,
+                                    (missing || show_failure || want_files() ? ImGuiTabItemFlags_SetSelected : 0) | tab_flags(6));
             if (ImGui::IsItemFocused()) g_tab_focus_now = true;
             if (files_open) {
                 g_tab_cur = 6;
@@ -1838,6 +1904,7 @@ bool run() {
             } else {
                 settings::save();  // keep the chosen install folder
                 install::start(g_files);
+                start_pack_if_wanted();
                 install_pressed = true;
             }
         }

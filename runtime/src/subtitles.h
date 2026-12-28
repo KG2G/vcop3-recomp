@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "gpu/device.h"
 
@@ -18,6 +19,13 @@ namespace vc3 { struct Cpu; }
 
 namespace vc3::subtitles {
 
+// Translation packs (the launcher): translations/<code>.txt downloaded from the translations repository into the
+// install folder. Languages with one: de fr es it ko ru zh (Japanese plays the game's own Japanese version).
+bool pack_exists(const std::string& code);
+bool pack_installed(const std::string& code);
+void start_pack_download(const std::string& code);  // (background)
+int pack_state();  // 0 idle, 1 downloading, 2 done, 3 failed
+void remove_pack(const std::string& code);
 // At start (after the settings and the launcher): reads the translation file for the game-text language
 // (VC3_GAME_TEXT=<code> or "off"; otherwise the menu language).
 void load();
