@@ -129,8 +129,19 @@ constexpr const char* kPackUrl = "https://raw.githubusercontent.com/KG2G/vcop3-r
 std::atomic<int> g_pack_state{0};
 std::mutex g_check_m;
 std::map<std::string, int> g_check;  // per language: pack_check_state()
-std::filesystem::path pack_path(const std::string& code) {
-    return std::filesystem::path(install::location()) / "translations" / (code + ".txt");
+std::filesystem::path pack_path(const std::string& code) {  // (the folder's name is UTF-8: on Windows not the ANSI page)
+    const std::string loc = install::location();
+    return std::filesystem::path(std::u8string(loc.begin(), loc.end())) / "translations" / (code + ".txt");
+}
+std::filesystem::path suffixed(std::filesystem::path p, const char* ext) { return p += ext; }  // (no narrow round trip)
+// A finished download in place of the old file (Windows: a rename onto an existing file can fail, so that goes first).
+bool replace_file(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code ec;
+    std::filesystem::rename(from, to, ec);
+    if (!ec) return true;
+    std::filesystem::remove(to, ec);
+    std::filesystem::rename(from, to, ec);
+    return !ec;
 }
 }  // namespace
 
@@ -148,7 +159,7 @@ void remove_pack(const std::string& code) {
     std::error_code ec;
     if (pack_exists(code)) {
         std::filesystem::remove(pack_path(code), ec);
-        std::filesystem::remove(pack_path(code).string() + ".new", ec);
+        std::filesystem::remove(suffixed(pack_path(code), ".new"), ec);
     }
     g_pack_state = 0;
     std::lock_guard lk(g_check_m);
@@ -161,7 +172,7 @@ bool fetch_pack(const std::string& code, const std::filesystem::path& to) {
     const std::string url = std::string(base && *base ? base : kPackUrl) + code + ".txt";
     std::error_code ec;
     std::filesystem::create_directories(to.parent_path(), ec);
-    if (!updater::download(url, to.string())) return false;
+    if (!updater::download(url, to)) return false;
     std::ifstream f(to, std::ios::binary);
     std::string line;
     int texts = 0;
@@ -185,7 +196,7 @@ void start_pack_check(const std::string& code) {
         g_check[code] = 1;
     }
     std::thread([code] {
-        const std::filesystem::path to = pack_path(code), fresh = to.string() + ".new";
+        const std::filesystem::path to = pack_path(code), fresh = suffixed(to, ".new");
         int st = 4;
         if (fetch_pack(code, fresh)) st = file_text(fresh) == file_text(to) ? 2 : 3;
         std::error_code ec;
@@ -202,10 +213,8 @@ int pack_check_state(const std::string& code) {
     return it == g_check.end() ? 0 : it->second;
 }
 void apply_pack_update(const std::string& code) {
-    const std::filesystem::path to = pack_path(code), fresh = to.string() + ".new";
-    std::error_code ec;
-    std::filesystem::rename(fresh, to, ec);
-    if (ec) return start_pack_download(code);
+    const std::filesystem::path to = pack_path(code), fresh = suffixed(to, ".new");
+    if (!replace_file(fresh, to)) return start_pack_download(code);
     std::lock_guard lk(g_check_m);
     g_check[code] = 2;
 }
@@ -214,10 +223,10 @@ void start_pack_download(const std::string& code) {
     if (!pack_exists(code) || g_pack_state == 1) return;
     g_pack_state = 1;
     std::thread([code] {
-        const std::filesystem::path to = pack_path(code), part = to.string() + ".part";
+        const std::filesystem::path to = pack_path(code), part = suffixed(to, ".part");
         std::error_code ec;
         bool ok = fetch_pack(code, part);
-        if (ok) std::filesystem::rename(part, to, ec), ok = !ec;
+        if (ok) ok = replace_file(part, to);
         if (ok) {
             std::lock_guard lk(g_check_m);
             g_check[code] = 2;  // (just downloaded: the newest)

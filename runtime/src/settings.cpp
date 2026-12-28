@@ -373,6 +373,10 @@ const std::vector<Option>& options() { return kOptions; }
 namespace {
 namespace fs = std::filesystem;
 std::string g_file;  // the settings file in use (set by load())
+// Paths in the settings (and g_file) are UTF-8, as everywhere else: on Windows a narrow fs::path / .string() would use the
+// ANSI code page and lose a folder name's other letters (the settings then not found or not saved).
+std::string u8s(const fs::path& p) { const std::u8string s = p.u8string(); return std::string(s.begin(), s.end()); }
+fs::path u8p(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 fs::path pointer_file() { return platform::user_data_dir() / "location.txt"; }
 fs::path default_file() { return platform::user_data_dir() / "settings.ini"; }
 bool same_dir(const fs::path& a, const fs::path& b) {
@@ -382,14 +386,14 @@ bool same_dir(const fs::path& a, const fs::path& b) {
 std::string locate() {
     std::error_code ec;
     const fs::path beside = platform::program_dir() / "settings.ini";
-    if (fs::exists(beside, ec)) return beside.string();
+    if (fs::exists(beside, ec)) return u8s(beside);
     if (std::ifstream pf{pointer_file()}) {
         std::string dir;
         std::getline(pf, dir);
         dir = trim(dir);
-        if (!dir.empty() && fs::exists(fs::path(dir) / "settings.ini", ec)) return (fs::path(dir) / "settings.ini").string();
+        if (!dir.empty() && fs::exists(u8p(dir) / "settings.ini", ec)) return u8s(u8p(dir) / "settings.ini");
     }
-    return default_file().string();
+    return u8s(default_file());
 }
 }  // namespace
 
@@ -423,7 +427,7 @@ const char* const* preset_values(const std::string& preset) {
 void load() {
     for (const auto& o : kOptions) g_values[o.key] = o.def;
     g_file = locate();
-    std::ifstream f(g_file);
+    std::ifstream f(u8p(g_file));
     std::string line;
     std::set<std::string> seen;  // keys the file sets
     std::map<std::string, std::string> old_shared;
@@ -483,9 +487,9 @@ void load() {
     if (seen.count("pad_sensitivity"))
         for (const char* k : {"p1_pad_sensitivity", "p2_pad_sensitivity"})
             if (!seen.count(k)) g_values[k] = g_values["pad_sensitivity"];
-    if (!same_dir(fs::path(g_file).parent_path(), platform::user_data_dir())) {
+    if (!same_dir(u8p(g_file).parent_path(), platform::user_data_dir())) {
         // A folder of the player's own: it is where settings.ini is (also after the folder was moved).
-        g_values["install_dir"] = fs::path(g_file).parent_path().string();
+        g_values["install_dir"] = u8s(u8p(g_file).parent_path());
     } else if (!g_values["install_dir"].empty()) {
         // Settings from before (v0.1.6 and older) with an install folder chosen: everything moves there.
         relocate(g_values["install_dir"]);
@@ -502,11 +506,11 @@ bool relocate(const std::string& dir_in) {
     std::error_code ec;
     const std::string old_file = file_path();
     const std::string old_dir_setting = g_values["install_dir"];
-    fs::path dir = dir_in.empty() ? platform::user_data_dir() : fs::absolute(fs::path(dir_in), ec);
+    fs::path dir = dir_in.empty() ? platform::user_data_dir() : fs::absolute(u8p(dir_in), ec);
     const bool custom = !dir_in.empty() && !same_dir(dir, platform::user_data_dir());
     fs::create_directories(dir, ec);
-    g_file = (dir / "settings.ini").string();
-    g_values["install_dir"] = custom ? dir.string() : "";
+    g_file = u8s(dir / "settings.ini");
+    g_values["install_dir"] = custom ? u8s(dir) : "";
     if (!save()) {  // (a folder that can't be written: stay where we were)
         g_file = old_file;
         g_values["install_dir"] = old_dir_setting;
@@ -516,17 +520,17 @@ bool relocate(const std::string& dir_in) {
     // program's folder (that one is found by itself).
     if (custom && !same_dir(dir, platform::program_dir())) {
         fs::create_directories(platform::user_data_dir(), ec);
-        std::ofstream(pointer_file()) << dir.string() << "\n";
+        std::ofstream(pointer_file()) << u8s(dir) << "\n";
     } else {
         fs::remove(pointer_file(), ec);
     }
-    if (old_file != g_file) fs::remove(old_file, ec);  // the old settings file (game files stay where they are)
+    if (old_file != g_file) fs::remove(u8p(old_file), ec);  // the old settings file (game files stay where they are)
     return true;
 }
 
 bool save() {
     const std::string p = file_path();
-    std::ofstream f(p);
+    std::ofstream f(u8p(p));
     if (!f) return false;
     f << "# Virtua Cop 3 (recomp) settings - edited by the launcher\n";
     for (const auto& o : kOptions) f << o.key << " = " << g_values[o.key] << "\n";

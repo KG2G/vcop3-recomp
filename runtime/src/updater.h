@@ -5,6 +5,7 @@
 // saves and shader caches are left as they are: nothing is reinstalled or rebuilt.
 // Setting "check_updates" (VC3_CHECK_UPDATES): check when the program starts (default on).
 #pragma once
+#include <filesystem>
 #include <string>
 
 namespace vc3::updater {
@@ -27,7 +28,7 @@ void start_install();           // download, verify, swap in (background)
 void restart();
 std::string releases_page();
 // Downloads an https URL into the file `to` (blocking; the system's tools on Linux, WinHTTP on Windows).
-bool download(const std::string& url, const std::string& to);
+bool download(const std::string& url, const std::filesystem::path& to);
 // At startup: removes what an earlier update left behind (Windows: the replaced .exe).
 void cleanup();
 
