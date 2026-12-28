@@ -171,11 +171,6 @@ const std::vector<Option> kOptions = {
     {"advertise_sound", "VC3_ADVERTISE_SOUND", "Game", "Attract mode sound",
      "Sound during the attract demo.\nTest menu: ADVERTISE SOUND.\nTest menu selection: whatever is set in the game's test menu.",
      {{"menu", "Test menu selection"}, {"1", "On (factory)"}, {"0", "Off"}}, "menu"},
-    {"region", "VC3_REGION", "Game", "Region",
-     "Which version of the game: Japan or export."
-     "\nTest menu: LANGUAGE.\nTest menu selection: whatever is set in the game's test menu.",
-     {{"menu", "Test menu selection"}, {"1", "Export (English subtitles and screens)"},
-      {"0", "Japan (Japanese subtitles and screens)"}}, "1"},
     {"cheat_ammo", "VC3_CHEAT_AMMO", "Cheats", "Infinite ammo",
      "The magazine never runs out (no reloading needed); special weapons keep their ammo.",
      {{"0", "Off"}, {"1", "On"}}, "0"},
@@ -347,7 +342,7 @@ const std::vector<Option> kOptions = {
     {"menu_language", nullptr, "Launcher", "Language",
      "The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those "
      "need the language's translation pack, shown below; without it they stay English). Japanese: the game's own "
-     "Japanese version, whatever Region says. System: the language your system is set to.",
+     "Japanese version. System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
       {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
       {"ko", "\ud55c\uad6d\uc5b4"}, {"ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},
@@ -605,12 +600,13 @@ void apply() {
     g_applied = true;
     for (const auto& o : kOptions)
         if (o.env && !overridden(o.key)) platform::set_env(o.env, get(o.key).c_str());
-    // Japanese game texts (the language setting, or VC3_GAME_TEXT=ja for testing): the game's own Japanese
-    // version, with its Japanese subtitles and pictures (Region: Japan), unless VC3_REGION is set in the environment.
-    // (A netplay game: the lobby's Region, set after this.)
+    // The game's version (the test menu's LANGUAGE): Japan for Japanese (its own Japanese subtitles and pictures),
+    // export otherwise -- from the language setting (or VC3_GAME_TEXT, testing), unless VC3_REGION was set in the
+    // environment before the program started. (A netplay game: the host's, set after this.)
+    static const bool region_external = std::getenv("VC3_REGION") != nullptr;
     const char* gt = std::getenv("VC3_GAME_TEXT");
     const bool ja = gt && *gt && std::strcmp(gt, "auto") ? !std::strcmp(gt, "ja") : i18n::language() == i18n::Lang::kJa;
-    if (ja && !overridden("region")) platform::set_env("VC3_REGION", "0");
+    if (!region_external) platform::set_env("VC3_REGION", ja ? "0" : "1");
     // Shader cache off: ask the drivers not to keep one either (read when the GPU device is
     // created). Values the user set themselves are left alone.
     if (const char* sc = std::getenv("VC3_SHADER_CACHE"); sc && !std::strcmp(sc, "0"))

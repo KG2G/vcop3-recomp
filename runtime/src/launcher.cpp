@@ -1120,7 +1120,6 @@ void np_lobby(float label_w) {
         changed |= np_option_row("collision", l.collision, label_w, can);
         changed |= np_option_row("gun_looseness", l.looseness, label_w, can);
     }
-    changed |= np_option_row("region", l.region, label_w, can);
     ImGui::SeparatorText(tr("Cheats"));
     struct Bit { const char* key; uint8_t bit; };
     for (const Bit& b : {Bit{"cheat_ammo", np::kCheatAmmo}, Bit{"cheat_lives", np::kCheatLives}, Bit{"cheat_slowmo", np::kCheatSlowmo},

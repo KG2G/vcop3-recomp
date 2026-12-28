@@ -61,7 +61,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 - **Sound**: sound on / off, master volume, music volume and sound effects volume (effects include the
   voices).
 - **Game**: free play, a difficulty preset (Very easy to Impossible, or Custom), the test menu's game settings (enemy reaction time = DIFFICULTY, lives, enemy size = COLLISION, aim forgiveness = GUN LOOSENESS, attract
-  mode sound, region; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
+  mode sound; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
   fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
   launcher at start (show or skip; also in the pause menu), language (English, Deutsch, Français, Español,
   Italiano, 日本語, 한국어, Русский, 简体中文, or System: the language your system is set to; for the launcher, the pause menu and,
@@ -94,8 +94,8 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   play together. In the lobby the host picks who is player 1, the input mode (Fair Input Delay: both players' shots a
   few frames late alike, the input delay automatic from the connection or 1-10 frames; Host Input Authority: no delay
   for the host, the other player's shots a round trip late), Synced pause (on: either player's pause menu freezes
-  both games; off: it opens over the running game) and the game settings for both (difficulty, region, cheats; the
-  lobby keeps its own, apart from playing alone). Both PCs run the whole game in step, so the slower one sets the pace: netplay needs more from a
+  both games; off: it opens over the running game) and the game settings for both (difficulty, cheats; the
+  lobby keeps its own, apart from playing alone; the game's version, Japanese or export, follows the host's language). Both PCs run the whole game in step, so the slower one sets the pace: netplay needs more from a
   PC than playing alone. On-screen keyboards for the name, address and port work with a controller (Steam Deck).
 - **Game files**: install as above.
 - **Updates**: when the launcher starts it checks GitHub for a newer version (Game > Updates >
