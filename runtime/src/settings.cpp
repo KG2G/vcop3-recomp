@@ -342,7 +342,8 @@ const std::vector<Option> kOptions = {
     {"menu_language", nullptr, "Launcher", "Language",
      "The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those "
      "need the language's translation pack, shown below; without it they stay English). Japanese: the game's own "
-     "Japanese version. System: the language your system is set to.",
+     "Japanese version. Netplay: the host's language decides whether the Japanese version is played (both games must be "
+     "the same); translation packs still show each player's own language. System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
       {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
       {"ko", "\ud55c\uad6d\uc5b4"}, {"ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},
