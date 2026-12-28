@@ -28,6 +28,9 @@ const Entry kIt[] = {
 const Entry kJa[] = {
 #include "i18n/ja.inc"
     {nullptr, nullptr}};
+const Entry kKo[] = {
+#include "i18n/ko.inc"
+    {nullptr, nullptr}};
 
 Lang g_lang = Lang::kEn;
 std::unordered_map<std::string_view, const char*> g_table;  // English -> this language
@@ -52,6 +55,7 @@ Lang system_language() {
             if (!std::strcmp(c, "es")) { l = Lang::kEs; break; }
             if (!std::strcmp(c, "it")) { l = Lang::kIt; break; }
             if (!std::strcmp(c, "ja")) { l = Lang::kJa; break; }
+            if (!std::strcmp(c, "ko")) { l = Lang::kKo; break; }
         }
         SDL_free(locs);
     }
@@ -69,6 +73,7 @@ void set_language(const std::string& c) {
     else if (c == "es") l = Lang::kEs;
     else if (c == "it") l = Lang::kIt;
     else if (c == "ja") l = Lang::kJa;
+    else if (c == "ko") l = Lang::kKo;
     else if (c != "en") l = system_language();  // ("auto" or anything else)
     g_lang = l;
     g_table.clear();
@@ -79,6 +84,7 @@ void set_language(const std::string& c) {
         case Lang::kEs: load(kEs); break;
         case Lang::kIt: load(kIt); break;
         case Lang::kJa: load(kJa); break;
+        case Lang::kKo: load(kKo); break;
         case Lang::kEn: break;
     }
 }
@@ -92,6 +98,7 @@ const char* code() {
         case Lang::kEs: return "es";
         case Lang::kIt: return "it";
         case Lang::kJa: return "ja";
+        case Lang::kKo: return "ko";
         case Lang::kEn: break;
     }
     return "en";

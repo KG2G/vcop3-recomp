@@ -385,7 +385,7 @@ void frame(SDL_Window* win) {
     std::string title = tr(g_page == Page::kMain ? "PAUSED" : "OPTIONS");
     if (g_page == Page::kCategory) {
         title = tr(kCategories[g_cat].title);
-        if (i18n::language() != i18n::Lang::kJa)  // (ASCII upper case; other letters stay)
+        if (i18n::language() != i18n::Lang::kJa && i18n::language() != i18n::Lang::kKo)  // (ASCII upper case; other letters stay)
             for (char& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
     }
     ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "%s", title.c_str());

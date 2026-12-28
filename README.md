@@ -64,7 +64,7 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
   mode sound, region; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
   fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
   launcher at start (show or skip; also in the pause menu), menu language (English, Deutsch, Français, Español,
-  Italiano, 日本語, or System: the language your system is set to; for the launcher and the pause menu, the game's own texts
+  Italiano, 日本語, 한국어, or System: the language your system is set to; for the launcher and the pause menu, the game's own texts
   follow Region).
 - **Weapon cheat**: with one weapon chosen, every player starts each mission with it (the handgun is the
   second weapon; Change weapon switches) and gets it back whenever only the handgun is left. If you pick up
@@ -155,7 +155,7 @@ OpenGL 4.5, and needs Windows 10 version 1803 or newer.
 * **Players who report issues and test builds**: thank you
 * **Sega**: the original game. Please support official releases.
 * **Libraries**: SDL3, libepoxy, shaderc, Zydis, Dear ImGui, miniz, libchdr, volk, stb_image and SMAA
-* **Font**: Noto Sans CJK JP (Google / Adobe; SIL Open Font License 1.1, [third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)), cut down to the Japanese menus' characters
+* **Fonts**: Noto Sans CJK JP (Google / Adobe; SIL Open Font License 1.1, [third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)), cut down to the Japanese and Korean menus' characters; Noto Sans (same licence) with the Korean translation's Hangul from Noto Sans CJK KR, for translated game texts
 
 ## License
 
@@ -174,7 +174,9 @@ Fetched at build time: Zydis, Dear ImGui, miniz, libchdr, volk (MIT: Vulkan load
 stb_image (Sean Barrett, public domain: custom crosshair images), and SMAA (Jorge Jimenez et al., MIT licence: the reference shader and its
 lookup tables).
 In the repository: `third_party/fonts/NotoSansJP-subset.ttf`, a subset of Noto Sans CJK JP (SIL Open Font License 1.1,
-`third_party/fonts/OFL.txt`) for the Japanese menus, made by `tools/jp_font_gen.py`.
+`third_party/fonts/OFL.txt`) for the Japanese and Korean menus, made by `tools/jp_font_gen.py`;
+`third_party/fonts/NotoSans-subtitles*.ttf`, subsets of Noto Sans Bold / Regular with the Hangul a Korean translation
+uses from Noto Sans CJK KR (same licence) merged in, for translated game texts, made by `tools/subtitle_font_gen.py`.
 
 Virtua Cop 3 is a trademark of Sega. This project contains no Sega code or data; it only works
 with a dump you supply.

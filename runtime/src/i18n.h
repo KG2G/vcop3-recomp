@@ -7,9 +7,9 @@
 
 namespace vc3::i18n {
 
-enum class Lang { kEn, kDe, kFr, kEs, kIt, kJa };
+enum class Lang { kEn, kDe, kFr, kEs, kIt, kJa, kKo };
 
-// From the setting's value ("auto", "en", "de", "fr", "es", "it", "ja").
+// From the setting's value ("auto", "en", "de", "fr", "es", "it", "ja", "ko").
 void set_language(const std::string& code);
 Lang language();
 // The language's code after resolving "auto" ("en" when the system's language isn't one of ours).

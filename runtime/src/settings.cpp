@@ -347,7 +347,8 @@ const std::vector<Option> kOptions = {
      "The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). "
      "System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
-      {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"}}, "auto"},
+      {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
+      {"ko", "\ud55c\uad6d\uc5b4"}}, "auto"},
 };
 
 std::string trim(const std::string& s) {

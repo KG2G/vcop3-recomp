@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "runtime" / "src"
-LANGS = ["de", "fr", "es", "it", "ja"]
+LANGS = ["de", "fr", "es", "it", "ja", "ko"]
 
 TOKEN = re.compile(r'''
     (?P<str>(?:u8)?"(?:\\.|[^"\\])*")
@@ -159,7 +159,7 @@ def display_lists():
 
 
 # Shown as they are in every language: numbers / units, language and product names.
-KEEP = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano", "\u65e5\u672c\u8a9e", "OpenGL", "Vulkan", "XInput",
+KEEP = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano", "\u65e5\u672c\u8a9e", "\ud55c\uad6d\uc5b4", "OpenGL", "Vulkan", "XInput",
         "Raw Input", "SMAA", "FXAA", "DualSense", "Wiimote", "RS3 Reaper"}
 
 
