@@ -720,14 +720,45 @@ bool want_files() {  // VC3_LAUNCHER_TAB=files (testing): the game files page
     static const char* t = std::getenv("VC3_LAUNCHER_TAB");
     return t && !std::strcmp(t, "files") && ImGui::GetFrameCount() >= 3 && ImGui::GetFrameCount() < 6;
 }
+// The translation pack the game uses: the language setting's (the game's texts follow the menus).
+std::string chosen_pack() { return i18n::code(); }
 void start_pack_if_wanted() {
-    const std::string c = i18n::code();
+    const std::string c = chosen_pack();
     if (g_want_pack && subtitles::pack_exists(c) && !subtitles::pack_installed(c)) subtitles::start_pack_download(c);
 }
-void pack_section(bool game_ok) {
-    const std::string c = i18n::code();
+void pack_section(bool game_ok, float label_w) {
     ImGui::Spacing();
     ImGui::TextUnformatted(tr("The game is in English by default."));
+    // The language setting itself (the launcher's Launcher page has it too): every language, its pack below.
+    const settings::Option* opt = nullptr;
+    for (const auto& o : settings::options())
+        if (!std::strcmp(o.key, "menu_language")) opt = &o;
+    if (opt) {
+        const std::string cur = settings::get("menu_language");
+        std::string shown = cur;
+        for (const auto& ch : opt->choices)
+            if (cur == ch.value) shown = tr(ch.label);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Language"));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            tooltip(tr("The game's texts: subtitles and instructional images. Without a pack the game is in English; Japanese is "
+                       "the game's own Japanese version. Translations made for this program (%s, CC BY-NC 4.0)."),
+                    "github.com/KG2G/vcop3-recomp-translations");
+        ImGui::SameLine(label_w);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+        if (ImGui::BeginCombo("##lang", shown.c_str())) {
+            for (const auto& ch : opt->choices) {
+                const bool sel = cur == ch.value;
+                if (ImGui::Selectable(tr(ch.label), sel) && !sel) {
+                    settings::set("menu_language", ch.value);
+                    settings::save();
+                }
+                if (sel) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    const std::string c = chosen_pack();
     if (c == "ja") {
         ImGui::TextDisabled(tr("The game's own Japanese version is used: no translation pack needed."));
         return;
@@ -735,11 +766,6 @@ void pack_section(bool game_ok) {
     if (!subtitles::pack_exists(c)) return;
     const int st = subtitles::pack_state();
     const char* name = language_name(c);
-    auto about = [] {
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
-            tooltip(tr("Translations made for this program (%s, CC BY-NC 4.0); the menu language picks which one."),
-                    "github.com/KG2G/vcop3-recomp-translations");
-    };
     if (st == 1) {
         ImGui::TextUnformatted(tr("Downloading the translation pack..."));
         return;
@@ -747,20 +773,17 @@ void pack_section(bool game_ok) {
     if (subtitles::pack_installed(c)) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s translation pack: installed"), name);
-        about();
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Update"))) subtitles::start_pack_download(c);
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
     } else if (!game_ok) {
-        char label[160];
-        std::snprintf(label, sizeof label, tr("Install the %s translation pack too (subtitles and pictures with words in them)"), name);
-        ImGui::Checkbox(label, &g_want_pack);
-        about();
+        char text[200];
+        std::snprintf(text, sizeof text, tr("Install the %s translation pack too (subtitles and instructional images)"), name);
+        ImGui::Checkbox(text, &g_want_pack);
     } else {
         ImGui::AlignTextToFramePadding();
         ImGui::Text(tr("%s translation pack: not installed"), name);
-        about();
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);
     }
@@ -875,7 +898,7 @@ void game_files_page(SDL_Window* win, float label_w) {
         if (g_location_failed)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Can't write to that folder: pick one you can write to."));
     }
-    pack_section(ok);
+    pack_section(ok, label_w);
     ImGui::Spacing();
     // Installing starts from the INSTALL button below; here only a reinstall.
     const bool busy = pr.state == 1;

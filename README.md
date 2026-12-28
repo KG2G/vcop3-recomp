@@ -63,9 +63,10 @@ Command-line options and environment variables: [docs/OPTIONS.md](docs/OPTIONS.m
 - **Game**: free play, a difficulty preset (Very easy to Impossible, or Custom), the test menu's game settings (enemy reaction time = DIFFICULTY, lives, enemy size = COLLISION, aim forgiveness = GUN LOOSENESS, attract
   mode sound, region; they apply while playing and leave the test menu's own settings alone), cheats (infinite ammo / lives / E.S. slow motion, start at the final stage, turbo
   fire, fast-forward while a key is held (Tab by default), a starting weapon or all of them), update check,
-  launcher at start (show or skip; also in the pause menu), menu language (English, Deutsch, Français, Español,
-  Italiano, 日本語, 한국어, Русский, 简体中文, or System: the language your system is set to; for the launcher, the pause menu and the game's
-  subtitles and pictures with words, where translated; Japanese plays the game's own Japanese version).
+  launcher at start (show or skip; also in the pause menu), language (English, Deutsch, Français, Español,
+  Italiano, 日本語, 한국어, Русский, 简体中文, or System: the language your system is set to; for the launcher, the pause menu and,
+  with the language's translation pack from Game files, the game's subtitles and instructional images; Japanese plays the
+  game's own Japanese version).
 - **Weapon cheat**: with one weapon chosen, every player starts each mission with it (the handgun is the
   second weapon; Change weapon switches) and gets it back whenever only the handgun is left. If you pick up
   a different weapon in the game, Change weapon replaces it with your cheat weapon, full. With *All

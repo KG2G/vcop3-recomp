@@ -169,7 +169,7 @@ void load() {
     g_lines.clear();
     g_words.clear();
     const char* env = std::getenv("VC3_GAME_TEXT");
-    g_lang = env && *env ? env : i18n::code();
+    g_lang = env && *env && std::strcmp(env, "auto") ? env : i18n::code();
     if (g_lang == "off" || g_lang == "en") return;
     const std::string path = "translations/" + g_lang + ".txt";
     std::ifstream f(path, std::ios::binary);
