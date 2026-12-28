@@ -942,11 +942,11 @@ const Pic kPics[] = {
     {0x9358559ebc31eee7ull, "HOWTO_33", 44, 6, 468, 58, Look::HowTo},
     {0x9394485f4c7e4861ull, "HOWTO_34", 30, 16, 226, 50, Look::HowToTab},
     // spr_calibration: the gun calibration screen's panel (title and, below it, CALIB_HINT)
-    {0xa8b19fccd7d39e8eull, "CALIB_TITLE", 14, 34, 498, 94, Look::Calibration},
+    {0x409ebfb5164c0fcdull, "CALIB_TITLE", 14, 34, 498, 94, Look::Calibration},
     // spr_advertise (attract mode): how to get to the calibration
     {0x20bee3467022dd25ull, "CALIB_ATTRACT", 0, 0, 1024, 32, Look::Strip},
     // spr_ranking (name entry): how to pick the letters (two lines)
-    {0x20cdd50be984c96bull, "NAME_ENTRY", 0, 0, 512, 28, Look::SmallLines},
+    {0xae55f1ca1e23a962ull, "NAME_ENTRY", 0, 0, 512, 28, Look::SmallLines},
     // spr_common: the QTE panel's two red bars (only ever Japanese in the game)
     {0x34723d74c38f4f47ull, "QTE_1", 8, 93, 504, 134, Look::QtePanel},
     {0x34723d74c38f4f47ull, "QTE_2", 8, 145, 504, 185, Look::QtePanel},
