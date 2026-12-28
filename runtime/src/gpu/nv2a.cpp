@@ -38,6 +38,7 @@
 namespace vc3::gpu::pgraph::glb { uint64_t draw_count(); }
 #include "gpu/timed_device.h"
 #include "pause_menu.h"
+#include "subtitles.h"
 #include "scheduler.h"
 #include "gpu/crosshair_image.h"
 #include "io/jvs.h"
@@ -1845,6 +1846,11 @@ void picture_rect(float w, float h, float& x, float& y, float& pw, float& ph) {
     x = (w - pw) / 2;
     y = (h - ph) / 2;
 }
+// What to draw over the game: the pause menu while it's open, otherwise a translated subtitle (if one is up).
+std::shared_ptr<const dev::UiDraw> overlay_ui() {
+    if (auto ui = pause_menu::ui()) return ui;
+    return subtitles::ui();
+}
 }  // namespace
 
 void to_screen_coords(SDL_Event& e) {
@@ -1875,6 +1881,17 @@ void window_to_game(float nx, float ny, float& gx, float& gy) {
     const float gw = std::min(pw, ph * 4.0f / 3.0f), gx0 = x0 + (pw - gw) / 2;
     gx = (nx * float(w) - gx0) * 640.0f / gw;
     gy = (ny * float(h) - y0) * 480.0f / ph;
+}
+
+void game_rect_px(float& x, float& y, float& w, float& h) {
+    int ww = 640, wh = 480;
+    if (g_window) SDL_GetWindowSizeInPixels(g_window, &ww, &wh);
+    float x0, y0, pw, ph;
+    picture_rect(float(ww), float(wh), x0, y0, pw, ph);
+    w = std::min(pw, ph * 4.0f / 3.0f);
+    x = x0 + (pw - w) / 2;
+    y = y0;
+    h = ph;
 }
 
 Clock::time_point g_surface_reset_at{};  // Vulkan: recreate the surface then (after a fullscreen switch)
@@ -2504,7 +2521,7 @@ void draw_picture() {
             }
         }
     }
-    if (const auto ui = pause_menu::ui()) draw_ui_gl(*ui, w, h);  // the pause menu, over everything
+    if (const auto ui = overlay_ui()) draw_ui_gl(*ui, w, h);  // the pause menu (or a translated subtitle), over everything
 }
 }  // namespace
 
@@ -3066,7 +3083,7 @@ bool present() {
             vkp::note_screen_meta(g_tick_ns.load(std::memory_order_relaxed), vb, cnt);
         }
         if (due_tick_ns) vkp::set_present_not_before(due_tick_ns + s64(due_ms * 1e6));
-        vkp::present(x, y, pw, ph, rects, images, pause_menu::ui().get());
+        vkp::present(x, y, pw, ph, rects, images, overlay_ui().get());
         if (due_tick_ns) learn(double(vkp::present_ready_ns() - due_tick_ns) / 1e6);
     } else
 #endif

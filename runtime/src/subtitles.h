@@ -1,0 +1,33 @@
+// Translated subtitles: the game's subtitles are pictures (media/capdat_e.bin, capdat_j.bin; one per line ID such
+// as N010_000). With a translation file for the chosen language, the renderer leaves the subtitle picture out and
+// the translated line is drawn in its place with the menus' font, over the game (the pause menu's way: ImGui
+// triangles in window pixels). The game itself runs unchanged (its memory too: netplay games stay alike).
+//
+// Translation files: translations/<language code>.txt in the data folder (next to work/), lines "ID = text"
+// (\n: a new line; # comments; an empty text keeps the game's picture). The fan translations are kept in their own
+// repository (vcop3-recomp-translations); nothing of the game's text is in this one.
+#pragma once
+#include <SDL3/SDL.h>
+
+#include <cstdint>
+#include <memory>
+
+#include "gpu/device.h"
+
+namespace vc3 { struct Cpu; }
+
+namespace vc3::subtitles {
+
+// At start (after the settings and the launcher): reads the translation file for the game-text language
+// (VC3_GAME_TEXT=<code> or "off"; otherwise the menu language).
+void load();
+// (game thread) The game's subtitle draw (fn_000261a0, hooks.cpp), each frame a subtitle is up.
+void guest_draw(Cpu& c);
+// (renderer) True if a texture at this RAM address is the subtitle picture to leave out.
+bool hide_texture(uint32_t base);
+// (window loop) Lays out the current translated line.
+void frame(SDL_Window* win);
+// The line to draw over the game (nullptr when none): triangles in window pixels.
+std::shared_ptr<const gpu::dev::UiDraw> ui();
+
+}  // namespace vc3::subtitles

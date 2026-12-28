@@ -15,6 +15,7 @@ namespace vc3::gpu { extern std::atomic<bool> g_fast_stop; }
 #endif
 #include "io/jvs.h"
 #include "io/ohci.h"
+#include "subtitles.h"
 
 #include <atomic>
 #include <chrono>
@@ -1745,6 +1746,7 @@ void setup_draw(const DrawState& d, dev::Program prog) {
         const Texture& t = d.tex[i];
         bool alpha_one = false;
         dev::Tex tex = texture_for(t, &tex_wide[i], i == 0 ? &g_draw_tex0_hash : nullptr, &alpha_one);
+        if (i == 0 && t.w == 512 && subtitles::hide_texture(t.base)) g_skip_draw = true;  // (a translated subtitle's picture)
         // Sampling the target being drawn into (water distortion re-reads the picture): GPUs
         // leave that undefined (tile-shaped garbage on NVIDIA). Sample a copy of it instead,
         // as the hardware reads what was there before the draw.

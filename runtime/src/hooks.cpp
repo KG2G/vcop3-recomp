@@ -29,6 +29,7 @@
 #include "audio/apu.h"
 #include "det.h"
 #include "game_state.h"
+#include "subtitles.h"
 
 #include "gpu/gl_backend.h"
 
@@ -1129,6 +1130,7 @@ void guest_hook(Cpu& c, uint32_t entry) {
                 std::fprintf(stderr, "[collision] %.2f s: object %08x scale %.2f\n", log::uptime(), rd<uint32_t>(c.esp + 4),
                              rd_f32(c.esp + 8));
             break;
+        case 0x000261a0: subtitles::guest_draw(c); break;  // the game draws the current subtitle picture
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
             intro_at_arcade_pace();

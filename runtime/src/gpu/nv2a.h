@@ -38,6 +38,8 @@ void to_screen_coords(SDL_Event& e);
 // A point given as a fraction of the window (0..1 each way: where a lightgun points) ->
 // the game's 640x480 screen coordinates (outside 0..640 in widescreen side areas).
 void window_to_game(float nx, float ny, float& gx, float& gy);
+// Where the game's 640x480 screen is in the window, in pixels (the middle 4:3 part of a widescreen picture).
+void game_rect_px(float& x, float& y, float& w, float& h);
 // Toggle fullscreen; prefers a display mode whose refresh is a multiple of 60 Hz.
 void toggle_fullscreen();
 // Settings changed while playing (the pause menu): fullscreen (including the borderless kind),

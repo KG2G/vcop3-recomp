@@ -45,6 +45,7 @@
 #include "pause.h"
 #include "netplay.h"
 #include "pause_menu.h"
+#include "subtitles.h"
 #include "log.h"
 #include "privacy.h"
 #include "launcher.h"
@@ -196,6 +197,7 @@ int main(int argc, char** argv) {
                              "  vc3 --install <vcop3.zip> <gdx-0003b.chd>\n", why.c_str());
         return 1;
     }
+    subtitles::load();  // (the game-text language's translation file, if there is one)
     auto xbe = Xbe::load(xbe_path, err);
     if (!xbe) { std::fprintf(stderr, "error: %s: %s\n", privacy::short_path(xbe_path).c_str(), err.c_str()); return 1; }
     if (xbe->entry != vc3_entry_point) {
@@ -459,6 +461,7 @@ int main(int argc, char** argv) {
         lap("input update");
         pause_menu::netplay_tick();
         pause_menu::frame(win);
+        subtitles::frame(win);
         lap("pause menu");
         if (pause_menu::exit_requested()) running = false, std::fprintf(stderr, "[main] quitting: Exit to desktop\n");  // "Exit to desktop"
         if (pause_menu::launcher_requested() && running)
