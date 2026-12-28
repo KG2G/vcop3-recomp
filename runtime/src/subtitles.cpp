@@ -129,8 +129,21 @@ void guest_draw(Cpu& c) {
     if (trace && id != last)
         std::fprintf(stderr, "[subtitles] %.2f s: %s (picture at %08x)%s\n", log::uptime(), id_name(id).c_str(), data,
                      g_lines.count(id) ? " translated" : "");
+    static double since = 0;
+    if (id != last) since = log::uptime();
     last = id;
-    if (!g_lines.count(id)) return;
+    if (!g_lines.count(id)) {
+        // VC3_TRACE_SUBTITLES=shot (testing): an untranslated line's window picture too, 0.3 s in
+        // (work/captures/subtitle_<ID>_original.ppm: to compare the game's look with ours).
+        static std::map<uint32_t, bool> shot;
+        if (static const char* t = std::getenv("VC3_TRACE_SUBTITLES"); t && !std::strcmp(t, "shot") && !shot[id] &&
+            log::uptime() - since > 0.3) {
+            shot[id] = true;
+            std::filesystem::create_directories("work/captures");
+            gpu::request_window_shot("work/captures/subtitle_" + id_name(id) + "_original.ppm");
+        }
+        return;
+    }
     g_cur_id.store(id, std::memory_order_relaxed);
     g_cur_tex.store(data, std::memory_order_relaxed);
     g_cur_ns.store(SDL_GetTicksNS(), std::memory_order_release);
@@ -182,7 +195,9 @@ void frame(SDL_Window* win) {
     // Where the game's 640x480 screen is in the window; the game centres its subtitle pictures at (320, 384).
     float gx, gy, gw, gh;
     gpu::game_rect_px(gx, gy, gw, gh);
-    const float s = gh / 480.0f;
+    // Laid out and rasterized in the game's own 640x480 pixels, then stretched to the window like the game's pictures
+    // (filtered: as soft as they look), not drawn sharp at the window's size.
+    const float s = 1.0f, scale = gh / 480.0f;
     // The game's look (its pictures, measured on screen at 640x480): a regular sans, light grey (204), a thin black
     // outline, wide and a little heavy (Noto Sans stretched 1.22 times, 1.3 pixels more between letters, strokes
     // thickened by drawing twice 0.35 pixels apart), 22.5 pixels to the em, lines 32 apart.
@@ -191,6 +206,7 @@ void frame(SDL_Window* win) {
     ImFont* font = ImGui::GetFont();
     ImFontBaked* baked = font->GetFontBaked(size);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const int v_first = dl->VtxBuffer.Size;
     auto chars = [](const std::string& r) {
         std::vector<std::pair<unsigned, std::string>> out;  // (code point, its UTF-8)
         for (size_t i = 0; i < r.size();) {
@@ -229,10 +245,10 @@ void frame(SDL_Window* win) {
         rows.push_back(row);
         p = e + 1;
     }
-    float y = gy + 384.0f * s - line_h * float(rows.size()) / 2 + (line_h - size) / 2;
+    float y = 384.0f - line_h * float(rows.size()) / 2 + (line_h - size) / 2;
     for (const std::string& r : rows) {
         const auto cs = chars(r);
-        const float x0 = gx + gw / 2 - width(r) / 2;
+        const float x0 = 320.0f - width(r) / 2;
         auto layer = [&](float dx, float dy, ImU32 col) {  // the row drawn once, stretched sideways about its start
             const int v0 = dl->VtxBuffer.Size;
             float pen = x0 + dx;
@@ -247,6 +263,10 @@ void frame(SDL_Window* win) {
         layer(0, 0, IM_COL32(204, 204, 204, 255));
         layer(bold, 0, IM_COL32(204, 204, 204, 255));
         y += line_h;
+    }
+    for (int v = v_first; v < dl->VtxBuffer.Size; ++v) {  // (game pixels -> window)
+        ImVec2& q = dl->VtxBuffer[v].pos;
+        q = ImVec2(gx + q.x * scale, gy + q.y * scale);
     }
     ImGui::Render();
 
