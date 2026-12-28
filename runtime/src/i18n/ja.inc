@@ -397,3 +397,4 @@
     {"Install the %s translation pack too (subtitles and instructional images)", "%s 翻訳パックもインストールする (字幕と説明画像)"},
     {"Language", "言語"},
     {"The language of the launcher, the pause menu and the game's texts (its subtitles and instructional images: those need the language's translation pack, see Game files; without it they stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "ランチャー、ポーズメニュー、およびゲームのテキスト (字幕と説明画像。これにはその言語の翻訳パックが必要です。「ゲームファイル」を参照。ない場合は英語のまま) の言語です。日本語: 「地域」の設定にかかわらず、ゲーム本来の日本版になります。システム: システムで設定されている言語。"},
+    {"%s translation pack: update available", "%s 翻訳パック: 更新があります"},

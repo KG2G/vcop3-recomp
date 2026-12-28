@@ -772,9 +772,13 @@ void pack_section(bool game_ok, float label_w) {
     }
     if (subtitles::pack_installed(c)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s translation pack: installed"), name);
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("Update"))) subtitles::start_pack_download(c);
+        if (subtitles::pack_check_state(c) == 3) {  // (found by the check when the launcher opened)
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("%s translation pack: update available"), name);
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Update"))) subtitles::apply_pack_update(c);
+        } else {
+            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s translation pack: installed"), name);
+        }
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
     } else if (!game_ok) {
@@ -1630,6 +1634,12 @@ bool run() {
         }
         i18n::set_language(settings::get("menu_language"));  // (changes at once)
         i18n::prepare_font();
+        // A newer version of the language's translation pack? Only with one installed (not English / Japanese) and
+        // update checks on; once per language per run.
+        if (static std::string checked; checked != i18n::code() && settings::get("check_updates") != "0") {
+            checked = i18n::code();
+            if (subtitles::pack_installed(checked)) subtitles::start_pack_check(checked);
+        }
         ImGui::NewFrame();
         if (static const bool nl = std::getenv("VC3_LAUNCHER_NAVLOG") != nullptr; nl) {  // (testing) the cursor per frame
             static ImGuiID last_nav = 0, last_active = 0;

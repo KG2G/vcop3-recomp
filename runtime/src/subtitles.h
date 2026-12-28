@@ -26,6 +26,11 @@ bool pack_installed(const std::string& code);
 void start_pack_download(const std::string& code);  // (background)
 int pack_state();  // 0 idle, 1 downloading, 2 done, 3 failed
 void remove_pack(const std::string& code);
+// Is a newer version of an installed pack in the repository? (background: downloads it to compare; Update then puts it
+// in place). 0 not checked, 1 checking, 2 up to date, 3 update available, 4 check failed.
+void start_pack_check(const std::string& code);
+int pack_check_state(const std::string& code);
+void apply_pack_update(const std::string& code);  // (after 3: the downloaded version in place of the installed one)
 // At start (after the settings and the launcher): reads the translation file for the game-text language
 // (VC3_GAME_TEXT=<code> or "off"; otherwise the menu language).
 void load();
