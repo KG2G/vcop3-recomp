@@ -21,6 +21,8 @@ namespace vc3::subtitles {
 // At start (after the settings and the launcher): reads the translation file for the game-text language
 // (VC3_GAME_TEXT=<code> or "off"; otherwise the menu language).
 void load();
+// (testing) VC3_PATCH_TEST=<folder>: repaints the decoded pictures saved there and exits (see subtitles.cpp).
+void self_test();
 // (game thread) The game's subtitle draw (fn_000261a0, hooks.cpp), each frame a subtitle is up.
 void guest_draw(Cpu& c);
 // (renderer) True if a texture at this RAM address is the subtitle picture to leave out.

@@ -198,6 +198,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     subtitles::load();  // (the game-text language's translation file, if there is one)
+    subtitles::self_test();
     auto xbe = Xbe::load(xbe_path, err);
     if (!xbe) { std::fprintf(stderr, "error: %s: %s\n", privacy::short_path(xbe_path).c_str(), err.c_str()); return 1; }
     if (xbe->entry != vc3_entry_point) {
