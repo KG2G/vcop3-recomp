@@ -381,7 +381,6 @@
     {"Aim right", "瞄准右"},
     {"Recenter (gyro)", "重新居中（体感）"},
     {"English is the default language.", "默认语言为英文。"},
-    {"The game's own Japanese version is used: no translation pack needed.", "使用游戏自带的日本版：无需翻译包。"},
     {"Downloading the translation pack...", "正在下载翻译包..."},
     {"%s translation pack: installed", "%s 翻译包：已安装"},
     {"Update", "更新"},

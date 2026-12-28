@@ -36,6 +36,7 @@ namespace {
 
 #include "font_sub.inc"   // (kSubtitleFont: third_party/fonts/NotoSans-subtitles.ttf, embedded by CMake)
 #include "font_subr.inc"  // (kSubtitleFontRegular: NotoSans-subtitles-regular.ttf)
+#include "font_disp.inc"  // (kDisplayFont: RussoOne-Regular.ttf, OFL: the display words, Latin and Cyrillic)
 
 // Line ID as the game keeps it: 'N' << 24 | 10 << 16 | 0 for N010_000.
 std::unordered_map<uint32_t, std::string> g_lines;  // (read-only once loaded)
@@ -128,7 +129,7 @@ std::filesystem::path pack_path(const std::string& code) {
 }  // namespace
 
 bool pack_exists(const std::string& code) {
-    for (const char* c : {"de", "fr", "es", "it", "ko", "ru", "zh"})
+    for (const char* c : {"de", "fr", "es", "it", "ja", "ko", "ru", "zh"})
         if (code == c) return true;
     return false;
 }
@@ -523,11 +524,22 @@ std::vector<uint32_t> codepoints(const std::string& s) {
 
 // The word's coverage (0..255), w x h, upright rows (top first): its ink fitted to the box (squeezed sideways when
 // long), slanted by `slant` (pixels sideways per row, like the game's italic words). Empty if the font lacks a letter.
-std::vector<uint8_t> word_mask(const std::string& text, int w, int h, float slant) {
-    static stbtt_fontinfo font;
-    static const bool ok = sizeof kSubtitleFont > 16 && stbtt_InitFont(&font, kSubtitleFont, 0);
+// display: in the display font (the game's wide, squared words) when it has every letter, else in Noto Sans Bold.
+// heavier: in Noto (no display letters for this script) the strokes thickened, to the display letters' weight.
+// top_room: in the display letters, rows above the capitals left for accents (the capitals fill the rest; else the
+// whole ink fits the box).
+std::vector<uint8_t> word_mask(const std::string& text, int w, int h, float slant, float max_widen = 1.0f, bool display = false,
+                               bool heavier = false, int top_room = 0) {
+    static stbtt_fontinfo bold, disp;
+    static const bool ok = sizeof kSubtitleFont > 16 && stbtt_InitFont(&bold, kSubtitleFont, 0);
+    static const bool ok_disp = sizeof kDisplayFont > 16 && stbtt_InitFont(&disp, kDisplayFont, 0);
     if (!ok || w <= 0 || h <= 0) return {};
-    const std::vector<uint32_t> cps = codepoints(text);
+    std::vector<uint32_t> cps = codepoints(text);
+    cps.erase(std::remove(cps.begin(), cps.end(), kBreak), cps.end());  // (line-break marks: not letters)
+    bool use_disp = display && ok_disp;
+    for (const uint32_t c : cps)
+        if (use_disp && c != ' ' && !stbtt_FindGlyphIndex(&disp, int(c))) use_disp = false;
+    stbtt_fontinfo& font = use_disp ? disp : bold;
     std::vector<int> glyphs;
     float pen = 0;
     int ix0 = 1 << 30, iy0 = 1 << 30, ix1 = -(1 << 30), iy1 = -(1 << 30);  // the ink's box (font units, y up)
@@ -548,8 +560,18 @@ std::vector<uint8_t> word_mask(const std::string& text, int w, int h, float slan
     }
     if (ix1 <= ix0 || iy1 <= iy0) return {};
     const float avail = float(w) - slant * float(h - 1);  // (the slant takes some of the width)
-    const float sy = float(h) / float(iy1 - iy0), sx = std::min(sy, avail / float(ix1 - ix0));
-    const float ox = (avail - float(ix1 - ix0) * sx) / 2 - float(ix0) * sx, base = float(iy1) * sy;
+    float sy = float(h) / float(iy1 - iy0), base = float(iy1) * sy;
+    if (top_room > 0 && use_disp) {  // (capitals to the box's top less top_room: accents above them)
+        int cx0, cy0, cx1, cy1;
+        if (stbtt_GetCodepointBox(&font, 'H', &cx0, &cy0, &cx1, &cy1) && cy1 > iy0) {
+            const int top = std::max(cy1, 1);
+            sy = float(h - top_room) / float(top - iy0);
+            base = float(top) * sy + float(top_room);
+            if (float(iy1) * sy > base) sy = std::min(sy, base / float(iy1)), base = std::max(base, float(iy1) * sy);  // (no clipping)
+        }
+    }
+    const float sx = std::min(sy * max_widen, avail / float(ix1 - ix0));
+    const float ox = (avail - float(ix1 - ix0) * sx) / 2 - float(ix0) * sx;
     std::vector<uint8_t> up(size_t(w) * size_t(h), 0), tmp;
     for (size_t i = 0; i < glyphs.size(); ++i) {
         const float gx = ox + at[i] * sx;
@@ -568,6 +590,23 @@ std::vector<uint8_t> word_mask(const std::string& text, int w, int h, float slan
                 d = std::max(d, tmp[size_t(y) * size_t(gw) + size_t(x)]);
             }
     }
+    if (heavier && !use_disp) {  // (each pixel: the most of its neighbours within about a pixel)
+        std::vector<uint8_t> t(up);
+        const float r = std::max(1.0f, float(h) / 40.0f);
+        const int ri = int(std::ceil(r));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float v = 0;
+                for (int dy = -ri; dy <= ri; ++dy)
+                    for (int dx = -ri; dx <= ri; ++dx) {
+                        const int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                        const float k = std::clamp(r + 0.5f - std::sqrt(float(dx * dx + dy * dy)), 0.0f, 1.0f);
+                        v = std::max(v, k * float(t[size_t(yy) * size_t(w) + size_t(xx)]));
+                    }
+                up[size_t(y) * size_t(w) + size_t(x)] = uint8_t(v + 0.5f);
+            }
+    }
     if (slant <= 0) return up;
     std::vector<uint8_t> out(up.size(), 0);  // (each row moved right by its height above the bottom: linear between pixels)
     for (int y = 0; y < h; ++y) {
@@ -582,6 +621,33 @@ std::vector<uint8_t> word_mask(const std::string& text, int w, int h, float slan
         }
     }
     return out;
+}
+
+// A text's ink width over its height (as word_mask draws it, unstretched): 0 if the font lacks a letter.
+float ink_ratio(const std::string& text, bool display) {
+    static stbtt_fontinfo bold, disp;
+    static const bool ok = sizeof kSubtitleFont > 16 && stbtt_InitFont(&bold, kSubtitleFont, 0);
+    static const bool ok_disp = sizeof kDisplayFont > 16 && stbtt_InitFont(&disp, kDisplayFont, 0);
+    if (!ok) return 0;
+    std::vector<uint32_t> cps = codepoints(text);
+    cps.erase(std::remove(cps.begin(), cps.end(), kBreak), cps.end());  // (line-break marks: not letters)
+    bool use_disp = display && ok_disp;
+    for (const uint32_t c : cps)
+        if (use_disp && c != ' ' && !stbtt_FindGlyphIndex(&disp, int(c))) use_disp = false;
+    stbtt_fontinfo& font = use_disp ? disp : bold;
+    float pen = 0;
+    int ix0 = 1 << 30, iy0 = 1 << 30, ix1 = -(1 << 30), iy1 = -(1 << 30);
+    for (size_t i = 0; i < cps.size(); ++i) {
+        const int g = stbtt_FindGlyphIndex(&font, int(cps[i]));
+        if (!g && cps[i] != ' ') return 0;
+        int adv, lsb, x0, y0, x1, y1;
+        stbtt_GetGlyphHMetrics(&font, g, &adv, &lsb);
+        if (stbtt_GetGlyphBox(&font, g, &x0, &y0, &x1, &y1))
+            ix0 = std::min(ix0, int(pen) + x0), ix1 = std::max(ix1, int(pen) + x1), iy0 = std::min(iy0, y0), iy1 = std::max(iy1, y1);
+        pen += float(adv);
+        if (i + 1 < cps.size()) pen += float(stbtt_GetGlyphKernAdvance(&font, g, stbtt_FindGlyphIndex(&font, int(cps[i + 1]))));
+    }
+    return ix1 > ix0 && iy1 > iy0 ? float(ix1 - ix0) / float(iy1 - iy0) : 0;
 }
 
 // Straight-alpha "over" for 0xAARRGGBB.
@@ -600,7 +666,7 @@ uint32_t over(uint32_t dst, uint32_t rgb, float a) {
 void patch_reload(uint32_t* px, uint32_t tw, uint32_t th, const std::string& word) {
     constexpr int kX = 268, kW = 241, kH = 24, kSolidBottom = 30, kHollowBottom = 70;
     if (tw != 512 || th != 512) return;
-    const std::vector<uint8_t> m = word_mask(word, kW, kH, 0.28f);
+    const std::vector<uint8_t> m = word_mask(word, kW, kH, 0.28f, 1.0f, true, true);
     if (m.empty()) return;
     for (int y = 2; y <= 75; ++y)  // (the two words' places, cleared)
         for (int x = 258; x < 512; ++x) px[size_t(y) * tw + size_t(x)] = 0;
@@ -625,6 +691,422 @@ void patch_reload(uint32_t* px, uint32_t tw, uint32_t th, const std::string& wor
             c = over(c, 0x505058, 0.75f * float(at(x, y)) / 255.0f);
             px[size_t(kHollowBottom - y) * tw + size_t(kX - 2 + x)] = c;
         }
+}
+
+// The red "neon" words of the same atlas (OPERATION, GAME OVER, CONTINUE?): red letters (each row its own shade: their
+// stripes and texture) inside a white rim, a red glow round them, sometimes red speed lines through. The old word's place
+// is cleared, the speed lines carried on through it from the margin, and the new word drawn the same way, its fill
+// each row's colour as the old letters had it there. Boxes in upright rows (top first).
+struct Neon {
+    uint64_t hash;               // the picture
+    const char* key;
+    const char* english;         // the word drawn there (its letters' proportions are kept for the new word)
+    int y0, y1, x0, x1;          // the word's band (cleared)
+    int ly0, ly1, lx0, lx1;      // its letters
+    float slant;
+    bool lines;                  // speed lines at the left margin, carried through
+    int plate;                   // > 0: the letters are white outlines on one red slab, the word grown by this much
+    bool texture;                // the fill keeps the old letters' texture (specks) where they were
+};
+const Neon kNeons[] = {
+    {0xaeb26f85c618aaefull, "OPERATION", "OPERATION", 2, 63, 0, 512, 12, 58, 57, 457, 0.42f, true, 0, false},
+    {0xaeb26f85c618aaefull, "GAME_OVER", "GAME OVER", 64, 124, 0, 512, 72, 121, 37, 471, 0.42f, true, 2, true},
+    {0xaeb26f85c618aaefull, "CONTINUE", "CONTINUE?", 130, 172, 0, 373, 137, 167, 4, 365, 0.40f, false, 0, false},
+    // spr_common tex5: the mission result's word (red, blue, yellow)
+    {0x6d6b0f9730361773ull, "EXCELLENT", "EXCELLENT", 0, 41, 0, 512, 6, 34, 64, 461, 0.42f, true, 0, false},
+    {0x6d6b0f9730361773ull, "GOOD", "GOOD", 41, 81, 0, 360, 46, 74, 123, 303, 0.42f, true, 0, false},
+    {0x6d6b0f9730361773ull, "FAILED", "FAILED", 81, 122, 0, 340, 87, 115, 58, 292, 0.42f, true, 0, false},
+};
+void patch_neon(uint32_t* px, uint32_t tw, uint32_t th, const Neon& n, const std::string& word) {
+    if (tw != 512 || th != 512) return;
+    auto at = [&](int x, int y) -> uint32_t& { return px[size_t(th - 1 - uint32_t(y)) * tw + size_t(x)]; };
+    auto ch = [](uint32_t c, int sh) { return int((c >> sh) & 0xFF); };
+    auto white = [&](uint32_t c) { return (c >> 24) > 200 && std::min({ch(c, 16), ch(c, 8), ch(c, 0)}) > 190; };
+    auto filled = [&](uint32_t c) {  // (the letters' colour: saturated, any hue; some are see-through)
+        return (c >> 24) > 120 && std::max({ch(c, 16), ch(c, 8), ch(c, 0)}) - std::min({ch(c, 16), ch(c, 8), ch(c, 0)}) > 50 && !white(c);
+    };
+    const int lw = n.lx1 - n.lx0 + 1, lh = n.ly1 - n.ly0 + 1;
+    // The old letters' look, kept for the new ones: the fill as a texture over the letters' box (the letters' own
+    // pixels; between them each row's nearest), the rim's colour, the glow's colour.
+    std::vector<uint32_t> tex(size_t(lw) * size_t(lh), 0);  // (each row: the median of the old letters' fill there)
+    for (int y = 0; y < lh; ++y) {
+        std::vector<int> r, g, b, a;
+        for (int x = 0; x < lw; ++x)
+            if (const uint32_t c = at(n.lx0 + x, n.ly0 + y); filled(c))
+                r.push_back(ch(c, 16)), g.push_back(ch(c, 8)), b.push_back(ch(c, 0)), a.push_back(int(c >> 24));
+        if (r.size() < 3) continue;
+        auto med = [](std::vector<int>& v) { std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end()); return uint32_t(v[v.size() / 2]); };
+        const uint32_t c = med(a) << 24 | med(r) << 16 | med(g) << 8 | med(b);
+        for (int x = 0; x < lw; ++x) {  // (the old fill itself where it was: its texture; elsewhere the row's shade)
+            const uint32_t o = at(n.lx0 + x, n.ly0 + y);
+            tex[size_t(y * lw + x)] = n.texture && filled(o) ? o : c;
+        }
+    }
+    for (int y = 0; y < lh; ++y)  // (rows without any: the nearest row's)
+        if (!tex[size_t(y * lw)])
+            for (int d = 1; d < lh; ++d) {
+                const int src = y - d >= 0 && tex[size_t((y - d) * lw)] ? y - d : y + d < lh && tex[size_t((y + d) * lw)] ? y + d : -1;
+                if (src >= 0) { std::copy_n(&tex[size_t(src * lw)], size_t(lw), &tex[size_t(y * lw)]); break; }
+            }
+    double rs = 0, gs = 0, bs = 0, gr = 0, gg = 0, gb = 0, ga = 0;
+    int rn = 0, gn = 0;
+    for (int y = n.y0; y < n.y1; ++y)
+        for (int x = std::max(n.x0, n.lx0 - 10); x < std::min(n.x1, n.lx1 + 10); ++x) {
+            const uint32_t c = at(x, y);
+            const bool inside = y >= n.ly0 && y <= n.ly1 && x >= n.lx0 && x <= n.lx1;
+            if (white(c)) rs += ch(c, 16), gs += ch(c, 8), bs += ch(c, 0), ++rn;
+            else if (!inside && (c >> 24) > 25 && (c >> 24) < 200 && std::min({ch(c, 16), ch(c, 8), ch(c, 0)}) < 170)  // (not the rim's edge)
+                gr += ch(c, 16), gg += ch(c, 8), gb += ch(c, 0), ga += (c >> 24), ++gn;
+        }
+    const uint32_t rim_c = rn ? uint32_t(rs / rn) << 16 | uint32_t(gs / rn) << 8 | uint32_t(bs / rn) : 0xFFFFFF;
+    const uint32_t glow_c = gn ? uint32_t(gr / gn) << 16 | uint32_t(gg / gn) << 8 | uint32_t(gb / gn) : 0xFF2020;
+    const float glow_a = gn ? float(ga / gn / 255.0) : 0.4f;
+    // How thick the old rim was: its white run across the letters' edges (the median of the runs).
+    std::vector<int> runs;
+    for (int y = n.ly0; y <= n.ly1; y += 2)
+        for (int x = n.lx0, r = 0; x <= n.lx1 + 1; ++x) {
+            if (x <= n.lx1 && white(at(x, y))) ++r;
+            else if (r) runs.push_back(r), r = 0;
+        }
+    std::sort(runs.begin(), runs.end());
+    const float rim_w = runs.empty() ? 2.0f : std::clamp(float(runs[runs.size() / 2]), 1.0f, 3.0f);
+    // The old word's place (letters, rim, glow) cleared; the speed lines carried on through it, each row's line as at
+    // the margin (its dashes repeated).
+    const int cx0 = std::max(n.x0, n.lx0 - 10), cx1 = std::min(n.x1, n.lx1 + 11);
+    const int margin = std::max(8, n.lx0 - 12);
+    std::vector<uint32_t> keep(size_t(n.x1) * size_t(n.y1 - n.y0));
+    for (int y = n.y0; y < n.y1; ++y)
+        for (int x = 0; x < n.x1; ++x) keep[size_t((y - n.y0) * n.x1 + x)] = at(x, y);
+    for (int y = n.y0; y < n.y1; ++y)
+        for (int x = cx0; x < cx1; ++x) {
+            uint32_t v = 0;
+            if (n.lines) {  // (a stretch from just before the old glow, where the lines are running, repeated)
+                const int period = 24, from = std::max(0, margin - period);
+                v = keep[size_t((y - n.y0) * n.x1 + from + (x % period))];
+                if ((v >> 24) < 20 || white(v) || filled(v)) v = 0;
+            }
+            at(x, y) = v;
+        }
+    // The new word: its letters as wide for their height as the old ones (the English word's stretch in this font),
+    // centred where it was; a longer one may take the band's room on both sides, then it's squeezed.
+    const float en = ink_ratio(n.english, true);
+    const float widen = en > 0 ? std::max(1.0f, (float(lw) - n.slant * float(lh - 1)) / (en * float(lh))) : 1.0f;
+    const int centre = (n.lx0 + n.lx1 + 1) / 2;
+    const int ww = std::max(lw, 2 * std::min(centre - n.x0 - 9, n.x1 - 9 - centre));
+    const int tr = std::min(8, n.ly0 - n.y0), mh = lh + tr;  // (rows above the capitals for accents)
+    const std::vector<uint8_t> m = word_mask(word, ww, mh, n.slant, widen, true, true, tr);
+    if (m.empty()) return;
+    const int ox = centre - ww / 2 - n.lx0;  // (the mask's left, from the old letters' left)
+    auto cov = [&](int x, int y) {
+        x -= ox, y += tr;
+        return x < 0 || y < 0 || x >= ww || y >= mh ? 0 : int(m[size_t(y) * size_t(ww) + size_t(x)]);
+    };
+    // The shape the fill and rim go round: the letters, or (a slab) the letters grown by `plate`.
+    const int P = n.plate, R = 7;
+    std::vector<uint8_t> shape(m);  // (over the mask's box: x from ox)
+    if (P > 0)
+        for (int y = -tr; y < lh; ++y)
+            for (int x = 0; x < ww; ++x) {
+                int v = 0;
+                for (int dy = -P; dy <= P && v < 255; ++dy)
+                    for (int dx = -P; dx <= P; ++dx)
+                        if (dx * dx + dy * dy <= P * P) v = std::max(v, cov(ox + x + dx, y + dy));
+                shape[size_t((y + tr) * ww + x)] = uint8_t(v);
+            }
+    auto sh = [&](int x, int y) {
+        x -= ox, y += tr;
+        return x < 0 || y < 0 || x >= ww || y >= mh ? 0 : int(shape[size_t(y) * size_t(ww) + size_t(x)]);
+    };
+    const float rr = rim_w + 1.0f;
+    for (int y = -tr - R; y < lh + R; ++y)
+        for (int x = ox - R; x < ox + ww + R; ++x) {
+            const int ux = n.lx0 + x, uy = n.ly0 + y;
+            if (ux < n.x0 || ux >= n.x1 || uy < n.y0 || uy >= n.y1) continue;
+            float rim = 0, glow = 0, edge = 0;
+            for (int dy = -R; dy <= R; ++dy)
+                for (int dx = -R; dx <= R; ++dx) {
+                    const float d = std::sqrt(float(dx * dx + dy * dy));
+                    if (const int v = sh(x + dx, y + dy)) {
+                        if (d <= rr) rim = std::max(rim, float(v) / 255.0f * std::clamp(rr + 0.5f - d, 0.0f, 1.0f));
+                        glow = std::max(glow, float(v) / 255.0f * std::max(0.0f, 1.0f - d / float(R + 1)));
+                    }
+                    if (P > 0 && d <= rr)
+                        if (const int v = cov(x + dx, y + dy)) edge = std::max(edge, float(v) / 255.0f * std::clamp(rr + 0.5f - d, 0.0f, 1.0f));
+                }
+            if (rim <= 0 && glow <= 0) continue;
+            uint32_t& d = at(ux, uy);
+            const uint32_t t = tex[size_t(std::clamp(y, 0, lh - 1) * lw + std::clamp(x, 0, lw - 1))];
+            const uint32_t f = t & 0xFFFFFF;
+            const float fa = float(t >> 24) / 255.0f;  // (the fill's own opacity)
+            d = over(d, glow_c, std::min(1.0f, glow_a * 1.6f) * glow);
+            d = over(d, rim_c, rim * (1.0f - float(sh(x, y)) / 255.0f));  // (round the letters, not under their see-through fill)
+            d = over(d, f, fa * float(sh(x, y)) / 255.0f);
+            if (P > 0) {  // (the letters: white outlines on the slab, the slab's red inside them)
+                d = over(d, rim_c, edge * (1.0f - float(cov(x, y)) / 255.0f));
+                d = over(d, f, fa * float(cov(x, y)) / 255.0f);
+            }
+        }
+}
+
+
+// --- PRESS START BUTTON: in the game's own font (from its spr_font), accented capitals painted in ---
+constexpr uint64_t kCreditsTex = 0x99d5c96c163bab0cull;  // spr_common: PRESS START BUTTON, INSERT COIN(S), CREDIT(S), FREEPLAY
+struct FontTex { uint64_t hash; int cw, ch; };  // spr_font textures (cells cw x ch from ' ', 16 to a row)
+const FontTex kFontTexs[] = {{0x2d19bb0999480be7ull, 16, 12}, {0x036c40758a50879bull, 14, 14}};
+
+// An accented letter: its base letter and mark (u umlaut, a acute, g grave, c circumflex, t tilde, d cedilla,
+// i: the base turned upside down, for the Spanish opening marks).
+struct Accent { uint32_t cp; char base; char mark; };
+const Accent kAccents[] = {
+    {0xC4, 'A', 'u'}, {0xD6, 'O', 'u'}, {0xDC, 'U', 'u'}, {0xCB, 'E', 'u'}, {0xCF, 'I', 'u'},
+    {0xC1, 'A', 'a'}, {0xC9, 'E', 'a'}, {0xCD, 'I', 'a'}, {0xD3, 'O', 'a'}, {0xDA, 'U', 'a'},
+    {0xC0, 'A', 'g'}, {0xC8, 'E', 'g'}, {0xCC, 'I', 'g'}, {0xD2, 'O', 'g'}, {0xD9, 'U', 'g'},
+    {0xC2, 'A', 'c'}, {0xCA, 'E', 'c'}, {0xCE, 'I', 'c'}, {0xD4, 'O', 'c'}, {0xDB, 'U', 'c'},
+    {0xD1, 'N', 't'}, {0xC3, 'A', 't'}, {0xD5, 'O', 't'}, {0xC7, 'C', 'd'}, {0xA1, '!', 'i'}, {0xBF, '?', 'i'}};
+const Accent* accent(uint32_t cp) {
+    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) cp -= 0x20;  // (the font has capitals only in this style: lower -> upper)
+    for (const Accent& a : kAccents)
+        if (a.cp == cp) return &a;
+    return nullptr;
+}
+
+// One accented letter painted into its slot's cell: the base letter's cell, squeezed to make room for the mark
+// (above it; the cedilla below), the mark in the letter's own fill colour with its outline colour round it.
+void paint_slot(uint32_t* px, uint32_t tw, uint32_t th, const FontTex& f, char slot, const Accent& a) {
+    auto cell = [&](char ch, int x, int y) -> uint32_t& {  // (upright, x y inside the cell)
+        const int i = ch - ' ', cx = (i & 15) * f.cw, cy = (i >> 4) * f.ch;
+        return px[size_t(th - 1 - uint32_t(cy + y)) * tw + size_t(cx + x)];
+    };
+    if ((slot - ' ' >> 4) * f.ch + f.ch > int(th) || 16 * f.cw > int(tw)) return;
+    std::vector<uint32_t> base(size_t(f.cw) * size_t(f.ch));
+    for (int y = 0; y < f.ch; ++y)
+        for (int x = 0; x < f.cw; ++x) base[size_t(y * f.cw + x)] = cell(a.base, x, y);
+    auto at = [&](int x, int y) { return base[size_t(y * f.cw + x)]; };
+    int top = f.ch, bot = -1, left = f.cw, right = -1;
+    uint32_t fill = 0, outline = 0;
+    int fill_l = -1, out_l = 1000;
+    for (int y = 0; y < f.ch; ++y)
+        for (int x = 0; x < f.cw; ++x) {
+            const uint32_t c = at(x, y);
+            if ((c >> 24) < 100) continue;
+            top = std::min(top, y), bot = std::max(bot, y), left = std::min(left, x), right = std::max(right, x);
+            const int l = int((c >> 16) & 0xFF) + int((c >> 8) & 0xFF) + int(c & 0xFF);
+            if (l > fill_l) fill_l = l, fill = c;
+            if (l < out_l) out_l = l, outline = c;
+        }
+    std::vector<uint32_t> out(base.size(), 0);
+    if (bot < 0) return;
+    if (a.mark == 'i') {  // (turned over)
+        for (int y = 0; y < f.ch; ++y)
+            for (int x = 0; x < f.cw; ++x) out[size_t(y * f.cw + x)] = at(f.cw - 1 - x, top + bot - y >= 0 && top + bot - y < f.ch ? top + bot - y : 0);
+    } else {
+        // The mark's rows: in a 14-row font two, with an outline above and below; in a smaller one a single row at the
+        // cell's edge, its outline shared with the letter's (so the letter loses only one row).
+        const bool small = f.ch < 14;
+        const int k = small ? 1 : 4;
+        const bool below = a.mark == 'd';
+        // The letter's rows [top, bot] go to [t2, b2], leaving k rows for the mark.
+        const int t2 = below ? top : std::max(top, k), b2 = below ? std::min(bot, f.ch - 1 - k) : bot;
+        for (int y = t2; y <= b2; ++y) {
+            const int sy = top + (b2 > t2 ? (y - t2) * (bot - top) / (b2 - t2) : 0);
+            for (int x = 0; x < f.cw; ++x) out[size_t(y * f.cw + x)] = at(x, sy);
+        }
+        std::vector<uint8_t> m(size_t(f.cw) * size_t(f.ch), 0);  // the mark's pixels
+        const int band = below ? b2 + 1 : t2 - k, mid = left + right + 1 >> 1, inner = small ? 1 : k - 2;
+        auto set = [&](int x, int r) {  // r: 0 = the mark's top inner row
+            const int y = band + (small ? 0 : 1) + r;
+            if (x >= 0 && x < f.cw && y >= 0 && y < f.ch) m[size_t(y * f.cw + x)] = 1;
+        };
+        const int q = std::max(1, (right - left + 1) / 4);
+        for (int r = 0; r < inner; ++r) {
+            const int lo = inner - 1 - r;  // (rows up from the mark's bottom)
+            switch (a.mark) {
+                case 'u': set(mid - q - 1, r), set(mid - q, r), set(mid + q - 1, r), set(mid + q, r); break;
+                case 'a': set(mid - 1 + r + (inner == 1), r), set(mid + r + (inner == 1), r); break;
+                case 'g': set(mid - r - (inner == 1), r), set(mid - 1 - r - (inner == 1) + 1, r); break;
+                case 'c': if (inner == 1) set(mid - 1, r), set(mid + 1, r); else if (r == 0) set(mid, r); else set(mid - lo - 1, r), set(mid + lo + 1, r); break;
+                case 't': for (int x = mid - 2; x <= mid + 1; ++x) if (inner == 1 || (r == 0) == (x == mid - 1 || x == mid + 1)) set(x, r); break;
+                case 'd': if (r == 0) set(mid, r); else set(mid - 1, r), set(mid, r); break;
+            }
+        }
+        for (int y = 0; y < f.ch; ++y)
+            for (int x = 0; x < f.cw; ++x) {
+                if (m[size_t(y * f.cw + x)]) { out[size_t(y * f.cw + x)] = fill; continue; }
+                bool near = false;
+                for (int dy = -1; dy <= 1 && !near; ++dy)
+                    for (int dx = -1; dx <= 1 && !near; ++dx) {
+                        const int xx = x + dx, yy = y + dy;
+                        near = xx >= 0 && yy >= 0 && xx < f.cw && yy < f.ch && m[size_t(yy * f.cw + xx)];
+                    }
+                if (near && (out[size_t(y * f.cw + x)] >> 24) < 100) out[size_t(y * f.cw + x)] = outline;
+            }
+    }
+    for (int y = 0; y < f.ch; ++y)
+        for (int x = 0; x < f.cw; ++x) cell(slot, x, y) = out[size_t(y * f.cw + x)];
+}
+
+// A texture of the game's own files (media/<name>), level 0 as 0xAARRGGBB, rows as in memory: the texture-th one
+// of an XPR bundle, if it is uncompressed 32-bit (A8R8G8B8, swizzled). Empty otherwise.
+std::vector<uint32_t> game_texture(const char* name, int index, uint32_t& w, uint32_t& h) {
+    const char* root = std::getenv("VC3_GAME_DIR");
+    std::ifstream f(std::filesystem::path(root ? root : "work/fs") / "media" / name, std::ios::binary);
+    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t x = 0;
+    while (x + 4 <= d.size() && std::memcmp(&d[x], "XPR0", 4)) ++x;
+    if (x + 12 > d.size()) return {};
+    auto u32 = [&](size_t o) { uint32_t v = 0; if (o + 4 <= d.size()) std::memcpy(&v, &d[o], 4); return v; };
+    const uint32_t hdr = u32(x + 8);
+    int n = 0;
+    for (uint32_t o = 12; o + 20 <= hdr; o += 20) {
+        const uint32_t common = u32(x + o), data = u32(x + o + 4), fmt = u32(x + o + 12);
+        if (common == 0xFFFFFFFFu) break;
+        if ((common & 0x00070000u) != 0x00040000u) continue;  // (textures only)
+        if (n++ != index) continue;
+        if (((fmt >> 8) & 0xFF) != 0x06) return {};
+        w = 1u << ((fmt >> 20) & 15), h = 1u << ((fmt >> 24) & 15);
+        const size_t base = x + hdr + data;
+        if (base + size_t(w) * h * 4 > d.size()) return {};
+        std::vector<uint32_t> out(size_t(w) * h);
+        for (uint32_t i = 0; i < w * h; ++i) {  // (swizzled: the bits of x and y interleaved, x first)
+            uint32_t xx = 0, yy = 0, j = i, sx = 0, sy = 0, mw = w, mh = h;
+            while (mw > 1 || mh > 1) {
+                if (mw > 1) xx |= (j & 1) << sx++, j >>= 1, mw >>= 1;
+                if (mh > 1) yy |= (j & 1) << sy++, j >>= 1, mh >>= 1;
+            }
+            std::memcpy(&out[size_t(yy) * w + xx], &d[base + size_t(i) * 4], 4);
+        }
+        return out;
+    }
+    return {};
+}
+
+
+// A word in one of the game's bitmap fonts, packed tight as the game's own pictures of its words are (each letter's
+// ink, outlines touching; a space 5), upright rows (top first), w x h: the font's cells are h rows. Accented letters as the slots.
+// narrow: the share of each letter's columns left out (repeated ones, from the middle out: strokes keep their width,
+// the insides get narrower, as the game's own narrower pictures of this font are drawn).
+std::vector<uint32_t> font_word(const std::string& text, const FontTex& f, std::vector<uint32_t> atlas, uint32_t tw,
+                                uint32_t th, int& w, float narrow = 0) {
+    std::vector<std::pair<int, int>> cols;  // per letter: the cell's index and the ink's left..right
+    std::vector<char> chars;
+    char spare = '\\';
+    for (uint32_t cp : codepoints(text)) {
+        char ch = cp >= 0x20 && cp < 0x7F ? char(cp) : '?';
+        if (cp == 0xDF || cp == 0x1E9E) { chars.push_back('S'); ch = 'S'; }
+        else if (const Accent* a = cp >= 0x80 ? accent(cp) : nullptr) {
+            paint_slot(atlas.data(), tw, th, f, spare, *a);
+            ch = spare;
+            spare = spare == '\\' ? '^' : spare == '^' ? '_' : spare == '_' ? '`' : spare == '`' ? '{' : spare == '{' ? '|' : spare == '|' ? '}' : '~';
+        }
+        chars.push_back(ch);
+    }
+    auto cell = [&](char ch, int x, int y) {
+        const int i = ch - ' ', cx = (i & 15) * f.cw, cy = (i >> 4) * f.ch;
+        return atlas[size_t(th - 1 - uint32_t(cy + y)) * tw + size_t(cx + x)];
+    };
+    // Each letter: the columns of its ink kept (upright rows), after leaving out repeated ones.
+    std::vector<std::vector<int>> keep;
+    w = 0;
+    for (char ch : chars) {
+        int l = f.cw, r = -1;
+        if (ch != ' ')
+            for (int y = 0; y < f.ch; ++y)
+                for (int x = 0; x < f.cw; ++x)
+                    if ((cell(ch, x, y) >> 24) > 40) l = std::min(l, x), r = std::max(r, x);
+        std::vector<int> cols;
+        for (int x = l; x <= r; ++x) cols.push_back(x);
+        int drop = int(std::lround(narrow * float(cols.size())));
+        auto same = [&](int a, int b) {
+            for (int y = 0; y < f.ch; ++y) {
+                const uint32_t p = cell(ch, a, y), q = cell(ch, b, y);
+                if (((p >> 24) > 40) != ((q >> 24) > 40) || std::abs(int(p & 0xFF) - int(q & 0xFF)) > 40) return false;
+            }
+            return true;
+        };
+        while (drop > 0 && cols.size() > 3) {
+            const int mid = int(cols.size()) / 2;
+            int best = -1;
+            for (int d = 0; d < int(cols.size()) && best < 0; ++d)
+                for (const int i : {mid - d, mid + d})
+                    if (i >= 2 && i < int(cols.size()) && same(cols[size_t(i)], cols[size_t(i - 1)]) &&
+                        same(cols[size_t(i)], cols[size_t(i - 2)])) { best = i; break; }  // (runs of 3 or more: small details stay)
+            if (best < 0) break;
+            cols.erase(cols.begin() + best);
+            --drop;
+        }
+        w += cols.empty() ? 5 : int(cols.size());
+        keep.push_back(std::move(cols));
+    }
+    if (w <= 0) return {};
+    std::vector<uint32_t> out(size_t(w) * size_t(f.ch), 0);
+    int pen = 0;
+    for (size_t i = 0; i < chars.size(); ++i) {
+        if (keep[i].empty()) { pen += 5; continue; }
+        for (int y = 0; y < f.ch; ++y)
+            for (size_t k = 0; k < keep[i].size(); ++k)
+                if (const uint32_t c = cell(chars[i], keep[i][k], y); (c >> 24) > 0) out[size_t(y) * size_t(w) + size_t(pen) + k] = c;
+        pen += int(keep[i].size());
+    }
+    return out;
+}
+
+// PRESS START BUTTON (rows 53..63, x 0..214): the game's own blocky capitals (its 16x12 font), slanted, light grey
+// with a black outline -- built from that font, so it looks as the game wrote it.
+void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string& word) {
+    constexpr int kY0 = 53, kY1 = 64, kMaxW = 214;
+    if (tw != 256 || th != 64) return;
+    bool latin = true;  // (letters the game's font has, or can have with a mark painted on)
+    for (const uint32_t cp : codepoints(word))
+        if (cp != kBreak && !(cp >= 0x20 && cp < 0x7F) && cp != 0xDF && !(cp >= 0x80 && accent(cp))) latin = false;
+    if (!latin) {  // Other scripts: our display letters in the same light grey, black outline and slant.
+        const int h = kY1 - kY0, ih = h - 2;
+        const float slant = 0.17f;
+        const std::vector<uint8_t> m = word_mask(word, kMaxW - 2, ih, slant, 1.0f, true);
+        if (m.empty()) return;
+        for (int y = kY0 - 1; y < int(th); ++y)
+            for (int x = 0; x < int(tw); ++x) px[size_t(y) * tw + size_t(x)] = 0;
+        const int mw = kMaxW - 2;
+        auto cov = [&](int x, int y) { return x < 0 || y < 0 || x >= mw || y >= ih ? 0 : int(m[size_t(y) * size_t(mw) + size_t(x)]); };
+        for (int y = -1; y <= ih; ++y)
+            for (int x = -1; x <= mw; ++x) {
+                int edge = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) edge = std::max(edge, cov(x + dx, y + dy));
+                if (!edge) continue;
+                uint32_t& d = px[size_t(kY1 - 2 - y) * tw + size_t(1 + x)];
+                d = over(d, 0x000000, float(edge) / 255.0f);
+                d = over(d, 0xE0E0E0, float(cov(x, y)) / 255.0f);
+            }
+        return;
+    }
+    uint32_t fw = 0, fh = 0;
+    const std::vector<uint32_t> atlas = game_texture("spr_font.xts", 1, fw, fh);
+    if (atlas.empty() || fw != 256 || fh != 128) return;
+    const FontTex& f = kFontTexs[0];
+    int w = 0;
+    const std::vector<uint32_t> g = font_word(word, f, atlas, fw, fh, w, 0.22f);
+    if (g.empty()) return;
+    // The credits' letters are the font's, a row shorter (11 rows, outlines included: one row below the middle left
+    // out), brighter (their light grey is 224 where the font's is 192) and slanted.
+    const int h = kY1 - kY0, drop = f.ch / 2;
+    const float slant = 0.17f;  // (as little as theirs: about 2 pixels over the height)
+    const int lean = int(std::lround(slant * float(h - 1)));
+    const float sx = std::min(1.0f, float(kMaxW - lean) / float(w));  // (squeezed only if too long)
+    const int x0 = 1 + (kMaxW - lean - int(float(w) * sx)) / 2;  // (centred where the original was)
+    for (int y = kY0 - 1; y < int(th); ++y)
+        for (int x = 0; x < int(tw); ++x) px[size_t(y) * tw + size_t(x)] = 0;
+    for (int y = 0; y < h; ++y) {
+        const int sy = std::min(f.ch - 1, y < drop ? y : y + 1);
+        const int shift = int(std::lround(slant * float(h - 1 - y)));
+        for (int x = 0; x < int(float(w) * sx); ++x) {
+            const uint32_t c = g[size_t(sy) * size_t(w) + size_t(std::min(w - 1, int(float(x) / sx)))];
+            if (!(c >> 24)) continue;
+            const int l = (int((c >> 16) & 0xFF) + int((c >> 8) & 0xFF) + int(c & 0xFF)) / 3;
+            const int v = l >= 120 ? 224 : l < 60 ? 0 : (l - 60) * 224 / 60;  // (solid, as theirs: the font's soft edges firmed up)
+            const int ox = x0 + x + shift;
+            if (ox < int(tw)) px[size_t(kY1 - 1 - y) * tw + size_t(ox)] = std::min(c >> 24, 240u) << 24 | uint32_t(v) * 0x010101u;
+        }
+    }
 }
 
 // Red panels with yellow text (the tutorial's, the reload hint): the text (yellow, its dark outline and shadow: on the
@@ -1193,6 +1675,9 @@ void self_test() {
 
 bool patches(uint64_t hash) {
     if (hash == kReloadAtlas && g_words.count("RELOAD")) return true;
+    if (hash == kCreditsTex && g_words.count("PRESS_START_BUTTON")) return true;
+    for (const Neon& n : kNeons)
+        if (hash == n.hash && g_words.count(n.key)) return true;
     for (const Panel& p : kPanels)
         if (p.hash == hash && g_words.count(p.key)) return true;
     for (const Pic& p : kPics)
@@ -1203,6 +1688,11 @@ bool patches(uint64_t hash) {
 void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px) {
     if (hash == kReloadAtlas)
         if (const auto it = g_words.find("RELOAD"); it != g_words.end()) patch_reload(px, w, h, it->second);
+    if (hash == kCreditsTex)
+        if (const auto it = g_words.find("PRESS_START_BUTTON"); it != g_words.end()) patch_press_start(px, w, h, it->second);
+    for (const Neon& n : kNeons)
+        if (n.hash == hash)
+            if (const auto it = g_words.find(n.key); it != g_words.end()) patch_neon(px, w, h, n, it->second);
     for (const Panel& p : kPanels)
         if (p.hash == hash)
             if (const auto it = g_words.find(p.key); it != g_words.end()) patch_panel(px, w, h, p, it->second);

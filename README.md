@@ -156,7 +156,7 @@ OpenGL 4.5, and needs Windows 10 version 1803 or newer.
 * **Players who report issues and test builds**: thank you
 * **Sega**: the original game. Please support official releases.
 * **Libraries**: SDL3, libepoxy, shaderc, Zydis, Dear ImGui, miniz, libchdr, volk, stb_image and SMAA
-* **Fonts**: Noto Sans CJK JP (Google / Adobe; SIL Open Font License 1.1, [third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)), cut down to the Japanese, Korean and Russian menus' characters; Noto Sans CJK SC (same licence), cut down to the Chinese menus' characters; Noto Sans (same licence) with the Korean and Chinese translations' characters from Noto Sans CJK KR / SC, for translated game texts
+* **Fonts**: Russo One (Jovanny Lemonad; SIL Open Font License 1.1) for translated display words; Noto Sans CJK JP (Google / Adobe; SIL Open Font License 1.1, [third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)), cut down to the Japanese, Korean and Russian menus' characters; Noto Sans CJK SC (same licence), cut down to the Chinese menus' characters; Noto Sans (same licence) with the Korean and Chinese translations' characters from Noto Sans CJK KR / SC, for translated game texts
 
 ## License
 
@@ -179,6 +179,9 @@ In the repository: `third_party/fonts/NotoSansJP-subset.ttf`, a subset of Noto S
 (Noto Sans CJK SC, same licence) for the Chinese menus, both made by `tools/jp_font_gen.py`;
 `third_party/fonts/NotoSans-subtitles*.ttf`, subsets of Noto Sans Bold / Regular with the Hangul
 and Chinese characters translations use from Noto Sans CJK KR / SC (same licence) merged in, for translated game texts, made by `tools/subtitle_font_gen.py`.
+`third_party/fonts/RussoOne-Regular.ttf`: Russo One by Jovanny Lemonad (SIL Open Font License 1.1,
+`third_party/fonts/OFL-RussoOne.txt`; unmodified, Reserved Font Name "Russo"), for the translated display words
+(OPERATION, GAME OVER, ...) in Latin and Cyrillic letters.
 
 Virtua Cop 3 is a trademark of Sega. This project contains no Sega code or data; it only works
 with a dump you supply.

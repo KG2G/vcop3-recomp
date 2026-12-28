@@ -763,10 +763,6 @@ void pack_section(bool game_ok, float label_w) {
         }
     }
     const std::string c = chosen_pack();
-    if (c == "ja") {
-        ImGui::TextDisabled(tr("The game's own Japanese version is used: no translation pack needed."));
-        return;
-    }
     if (!subtitles::pack_exists(c)) return;
     const int st = subtitles::pack_state();
     const char* name = language_name(c);

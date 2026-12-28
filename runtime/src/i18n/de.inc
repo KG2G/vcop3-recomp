@@ -381,7 +381,6 @@
     {"Fair Input Delay: both players' shots take effect a few frames later, the same for both.\nHost Input Authority: the host plays with no delay; the other player's shots take effect after the whole round trip. For when one player should have no delay, or the input delay feels too long.", "Faire Eingabeverzögerung: Die Schüsse beider Spieler wirken ein paar Frames später, für beide gleich.\nEingabevorrang des Hosts: Der Host spielt ohne Verzögerung; die Schüsse des anderen Spielers wirken erst nach der ganzen Hin- und Rücklaufzeit. Für den Fall, dass ein Spieler keine Verzögerung haben soll oder sich die Eingabeverzögerung zu lang anfühlt."},
     {"On: either player's pause menu freezes both games until both resume.\nOff: the pause menu opens over the game, which goes on for both players.", "An: Das Pausenmenü eines Spielers hält beide Spiele an, bis beide weitermachen.\nAus: Das Pausenmenü öffnet sich über dem Spiel, das für beide Spieler weiterläuft."},
     {"English is the default language.", "Englisch ist die Standardsprache."},
-    {"The game's own Japanese version is used: no translation pack needed.", "Die japanische Version des Spiels selbst wird verwendet: kein Sprachpaket nötig."},
     {"Downloading the translation pack...", "Sprachpaket wird heruntergeladen ..."},
     {"%s translation pack: installed", "Sprachpaket %s: installiert"},
     {"Update", "Aktualisieren"},

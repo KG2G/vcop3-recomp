@@ -381,7 +381,6 @@
     {"Aim right", "Прицел вправо"},
     {"Recenter (gyro)", "Центрировать (гиро)"},
     {"English is the default language.", "Английский — язык по умолчанию."},
-    {"The game's own Japanese version is used: no translation pack needed.", "Используется собственная японская версия игры: пакет перевода не нужен."},
     {"Downloading the translation pack...", "Загрузка пакета перевода..."},
     {"%s translation pack: installed", "Пакет перевода %s: установлен"},
     {"Update", "Обновить"},

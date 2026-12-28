@@ -37,9 +37,15 @@ def is_han(c):  # (Chinese characters, CJK punctuation and full-width forms)
     return 0x3400 <= c <= 0x9FFF or 0xF900 <= c <= 0xFAFF or 0x3000 <= c <= 0x303F or 0xFF00 <= c <= 0xFFEF
 
 
-def used(texts, test):
+def is_kana(c):
+    return 0x3040 <= c <= 0x30FF or 0x31F0 <= c <= 0x31FF or 0xFF66 <= c <= 0xFF9F
+
+
+def used(texts, test, langs=None):
     chars = set()
     for f in glob.glob(os.path.join(texts, '*.txt')):
+        if langs is not None and os.path.basename(f)[:-4] not in langs:
+            continue
         chars.update(ord(c) for c in open(f, encoding='utf-8').read() if test(ord(c)))
     return sorted(chars)
 
@@ -66,7 +72,7 @@ def cjk_part(ttc, chars, face):
     return path
 
 
-def make(src, out, cjk, hangul, han):
+def make(src, out, cjk, hangul, han, jp):
     font = TTFont(src)
     opts = subset.Options()
     opts.layout_features = ['kern', 'liga', 'ccmp', 'locl', 'mark', 'mkmk']
@@ -76,11 +82,12 @@ def make(src, out, cjk, hangul, han):
     sub = subset.Subsetter(opts)
     sub.populate(unicodes=[c for a, b in RANGES for c in range(a, b + 1)])
     sub.subset(font)
-    if hangul or han:
+    if hangul or han or jp:
         latin = os.path.join(tempfile.mkdtemp(), 'latin.ttf')
         font.save(latin)
         keep = TTFont(latin)
-        parts = [latin] + ([cjk_part(cjk, hangul, 'KR')] if hangul else []) + ([cjk_part(cjk, han, 'SC')] if han else [])
+        parts = [latin] + ([cjk_part(cjk, hangul, 'KR')] if hangul else []) + ([cjk_part(cjk, han, 'SC')] if han else []) + \
+                ([cjk_part(cjk, jp, 'JP')] if jp else [])
         font = Merger().merge(parts)
         # The Latin font's vertical metrics (the merge takes the larger ones): the existing text stays where it was.
         for k in ('ascent', 'descent', 'lineGap'):
@@ -89,7 +96,7 @@ def make(src, out, cjk, hangul, han):
             setattr(font['OS/2'], k, getattr(keep['OS/2'], k))
     font.save(out)
     TTFont(out)  # (reads back)
-    print(f'{os.path.relpath(out, ROOT)}: {len(hangul)} Hangul, {len(han)} Chinese, {os.path.getsize(out)} bytes')
+    print(f'{os.path.relpath(out, ROOT)}: {len(hangul)} Hangul, {len(han)} Chinese, {len(jp)} Japanese, {os.path.getsize(out)} bytes')
 
 
 def main():
@@ -100,9 +107,13 @@ def main():
         texts = args[i + 1]
         del args[i:i + 2]
     folder = args[0] if args else DEFAULT_SRC
-    hangul, han = used(texts, is_hangul), used(texts, is_han)
+    # Chinese characters in their Chinese forms (SC); Japanese: its kana, and the kanji only Japanese uses, from JP.
+    hangul = used(texts, is_hangul)
+    others = [os.path.basename(f)[:-4] for f in glob.glob(os.path.join(texts, '*.txt')) if not f.endswith('/ja.txt')]
+    han = used(texts, is_han, others)
+    jp = sorted(set(used(texts, lambda c: is_han(c) or is_kana(c), ['ja'])) - set(han))
     for name, (out, cjk) in OUTS.items():
-        make(os.path.join(folder, name), os.path.join(ROOT, out), os.path.join(DEFAULT_CJK, cjk), hangul, han)
+        make(os.path.join(folder, name), os.path.join(ROOT, out), os.path.join(DEFAULT_CJK, cjk), hangul, han, jp)
 
 
 if __name__ == '__main__':

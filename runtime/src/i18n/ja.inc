@@ -381,7 +381,6 @@
     {"Fair Input Delay: both players' shots take effect a few frames later, the same for both.\nHost Input Authority: the host plays with no delay; the other player's shots take effect after the whole round trip. For when one player should have no delay, or the input delay feels too long.", "公平な入力遅延：両プレイヤーの射撃が数フレーム後に反映されます（両者とも同じ）。\nホスト優先の入力：ホストは遅延なしでプレイし、相手プレイヤーの射撃は往復時間の分だけ遅れて反映されます。片方のプレイヤーを遅延なしにしたいときや、入力遅延が長すぎると感じるときに。"},
     {"On: either player's pause menu freezes both games until both resume.\nOff: the pause menu opens over the game, which goes on for both players.", "オン：どちらかのプレイヤーのポーズメニューで両方のゲームが止まり、両者が再開するまで続きます。\nオフ：ポーズメニューはゲームの上に開き、ゲームは両プレイヤーとも進み続けます。"},
     {"English is the default language.", "既定の言語は英語です。"},
-    {"The game's own Japanese version is used: no translation pack needed.", "ゲーム本来の日本版が使われます。翻訳パックは不要です。"},
     {"Downloading the translation pack...", "翻訳パックをダウンロード中..."},
     {"%s translation pack: installed", "%s 翻訳パック: インストール済み"},
     {"Update", "更新"},
