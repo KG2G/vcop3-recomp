@@ -474,6 +474,7 @@ void frame(SDL_Window* win) {
         ImGui::BeginChild("##options", ImVec2(0, list_h), ImGuiChildFlags_NavFlattened,
                           bar ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar);
         const float row_w = ImGui::GetContentRegionAvail().x;
+        if (std::getenv("VC3_TEST_PAUSE_SCROLL") && g_page_frames > 3) ImGui::SetScrollY(ImGui::GetScrollMaxY());  // (testing: scrolled down)
         // Down on Back: round to the top (the list from its top, so the wrap lands on the first row, not the first
         // one showing). Arriving on Back leaves the list where it is.
         if (g_back_focused && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)))
@@ -586,7 +587,8 @@ void frame(SDL_Window* win) {
             }
         }
         // (all rows, whatever the area shows: the last row's bottom plus the area's padding below, as above them)
-        g_list_h = ImGui::GetCursorPosY() - st.ItemSpacing.y + ImGui::GetCursorStartPos().y;
+        // (GetCursorStartPos is the padding less the scroll: the scroll back in, else the rows "shrank" when scrolled)
+        g_list_h = ImGui::GetCursorPosY() - st.ItemSpacing.y + ImGui::GetCursorStartPos().y + ImGui::GetScrollY();
         g_last_row_key = last_row;
         ImGui::EndChild();
         ImGui::Spacing();
