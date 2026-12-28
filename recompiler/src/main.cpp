@@ -60,7 +60,8 @@ int main(int argc, char** argv) {
             char line[256];
             while (std::fgets(line, sizeof line, hf)) {
                 unsigned long v;
-                if (line[0] != '#' && std::sscanf(line, "%lx", &v) == 1) g_hook_entries.insert(uint32_t(v));
+                if (line[0] != '#' && std::sscanf(line, "%lx", &v) == 1)
+                    (std::strstr(line, "[inside]") ? g_hook_inside : g_hook_entries).insert(uint32_t(v));
             }
             std::fclose(hf);
         }

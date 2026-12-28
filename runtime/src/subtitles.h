@@ -38,6 +38,10 @@ void load();
 void self_test();
 // (game thread) The game's subtitle draw (fn_000261a0, hooks.cpp), each frame a subtitle is up.
 void guest_draw(Cpu& c);
+// (game thread) The game's text print (fn_000b4e30, right after formatting into its buffer: hooks.cpp): phrases with a
+// translation (HOLD YOUR FIRE, PRESS START TO SKIP) are swapped for font cells patch() paints the translation into.
+void guest_print(Cpu& c);
+void guest_print_done();  // (its letters drawn: the letter spacing a translated phrase set aside, back)
 // (renderer) True if a texture at this RAM address is the subtitle picture to leave out.
 bool hide_texture(uint32_t base);
 // (renderer) Words in the game's pictures (RELOAD, ...): true if this texture (content hash) gets repainted...

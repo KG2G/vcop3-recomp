@@ -7,8 +7,10 @@
 
 namespace vc3 {
 
-// Function entries whose generated code first calls vc3::guest_hook(c, entry) (--hooks-file).
+// Addresses whose generated code calls vc3::guest_hook(c, address) (--hooks-file): a function entry first thing;
+// g_hook_inside (lines marked [inside]): an instruction inside a function, right before it.
 extern std::set<uint32_t> g_hook_entries;
+extern std::set<uint32_t> g_hook_inside;
 
 struct LiftStats {
     size_t total = 0, lifted = 0;

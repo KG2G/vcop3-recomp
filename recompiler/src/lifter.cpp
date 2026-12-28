@@ -16,6 +16,7 @@
 namespace vc3 {
 
 std::set<uint32_t> g_hook_entries;  // functions that call vc3::guest_hook(c, entry) first
+std::set<uint32_t> g_hook_inside;   // instructions inside a function that call vc3::guest_hook(c, address) first
 
 std::string fn_name(uint32_t va) {
     char b[32];
@@ -134,6 +135,8 @@ public:
         for (const auto& [va, body] : bodies) {
             if (labels_.count(va)) s += label(va) + ":\n";
             s += "    // " + hex8(va) + "  " + disasm(f_.insns.at(va)) + "\n";
+            if (g_hook_inside.count(va))  // (a hook inside a function: before that instruction)
+                s += "    vc3::guest_hook(c, " + hex(va) + ");\n";
             s += "    { " + body + " }\n";
         }
         s += "}\n";

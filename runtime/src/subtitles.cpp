@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string_view>
 #include <thread>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include "gpu/nv2a.h"
 #include "i18n.h"
 #include "install.h"
+#include "netplay.h"
 #include "updater.h"
 #include "log.h"
 #include "vc3/recomp.h"
@@ -109,6 +111,10 @@ std::shared_ptr<const gpu::dev::UiDraw> g_ui;
 std::map<int, std::shared_ptr<const gpu::dev::UiTexture>> g_textures;
 int g_next_tex = 1 << 20;  // (ids apart from the pause menu's)
 uint64_t g_ui_version = 0;
+void prepare_prints();  // (below: the printed phrases' font cells)
+uint32_t g_saved_spacing = 0;  // (game thread) the letter spacing a strip phrase set aside
+bool g_spacing_saved = false;
+struct PrintText;
 void publish(std::shared_ptr<const gpu::dev::UiDraw> d) {
     std::lock_guard lk(g_ui_m);
     g_ui = std::move(d);
@@ -255,9 +261,11 @@ void load() {
         if (named) g_words[key] = std::move(out);
         else g_lines[id] = std::move(out);
     }
+    prepare_prints();
     std::fprintf(stderr, "[subtitles] %s: %zu translated lines, %zu words%s\n", path.c_str(), g_lines.size(), g_words.size(),
                  bad ? (" (" + std::to_string(bad) + " lines not understood)").c_str() : "");
 }
+
 
 void guest_draw(Cpu& c) {
     // The subtitle object ([esp+4]): +0 flags (1 on, 4 shown), +0x0C delay, +0x14 line ID (or index below the count
@@ -903,7 +911,7 @@ void paint_slot(uint32_t* px, uint32_t tw, uint32_t th, const FontTex& f, char s
         // The mark's rows: in a 14-row font two, with an outline above and below; in a smaller one a single row at the
         // cell's edge, its outline shared with the letter's (so the letter loses only one row).
         const bool small = f.ch < 14;
-        const int k = small ? 1 : 4;
+        const int k = small ? 2 : 4;  // (small: the mark, then a row of outline between it and the letter)
         const bool below = a.mark == 'd';
         // The letter's rows [top, bot] go to [t2, b2], leaving k rows for the mark.
         const int t2 = below ? top : std::max(top, k), b2 = below ? std::min(bot, f.ch - 1 - k) : bot;
@@ -1106,6 +1114,158 @@ void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string
             const int ox = x0 + x + shift;
             if (ox < int(tw)) px[size_t(kY1 - 1 - y) * tw + size_t(ox)] = std::min(c >> 24, 240u) << 24 | uint32_t(v) * 0x010101u;
         }
+    }
+}
+
+
+// --- Phrases the game prints with its bitmap fonts: HOLD YOUR FIRE, PRESS START TO SKIP, the small PRESS START BUTTON and
+// CONTINUE? lines. The fonts (spr_font tex1 slanted 16x12 cells, tex3 14x14) hold ASCII only and print each character
+// one fixed cell further on, so a translation prints as font cells the game never uses (lowercase but x, a few
+// symbols), painted in: Latin letters as the font's own (accented ones: the letter with its mark painted on), other
+// scripts as the phrase drawn in the font's grey with its outline and cut into cell-wide strips.
+struct PrintText { const char* english; const char* key; bool prefix; };
+const PrintText kPrintTexts[] = {{"HOLD YOUR FIRE", "HOLD_YOUR_FIRE", false},
+                                 {"PRESS START TO SKIP", "PRESS_START_TO_SKIP", false},
+                                 {"PRESS START BUTTON", "PRESS_START_BUTTON", false},
+                                 {"CONTINUE?", "CONTINUE", true}};  // (followed by the countdown)
+// (in runs side by side in the font picture: a phrase's cells in one run join without a seam when the picture is
+// filtered; the single ones for accented letters)
+const char* const kFreeRuns[] = {"`abcdefghijklmno", "pqrstuvw", "yz{|}~", "\\", "^"};
+const int kFontIndex[2] = {1, 3};           // (kFontTexs' textures in spr_font.xts)
+const float kFontSlant[2] = {0.15f, 0.0f};
+std::map<std::string, std::string> g_print;                         // key -> the bytes printed instead
+std::map<std::string, bool> g_print_strip;                          // key -> drawn as strips (one picture over its cells)
+std::map<uint64_t, std::map<char, std::vector<uint32_t>>> g_cells;  // font -> cell -> its pixels (upright, cw x ch)
+
+void prepare_prints() {
+    g_print.clear();
+    g_print_strip.clear();
+    g_cells.clear();
+    std::vector<uint32_t> atlas[2];
+    uint32_t aw[2], ah[2];
+    for (int i = 0; i < 2; ++i) {
+        atlas[i] = game_texture("spr_font.xts", kFontIndex[i], aw[i], ah[i]);
+        if (atlas[i].empty()) return;
+    }
+    auto cellpx = [&](int i, char chr, int x, int y) -> uint32_t& {
+        const FontTex& f = kFontTexs[i];
+        const int k = chr - ' ', cx = (k & 15) * f.cw, cy = (k >> 4) * f.ch;
+        return atlas[i][size_t(ah[i] - 1 - uint32_t(cy + y)) * aw[i] + size_t(cx + x)];
+    };
+    auto keep_cell = [&](int i, char chr) {
+        const FontTex& f = kFontTexs[i];
+        std::vector<uint32_t>& c = g_cells[f.hash][chr];
+        c.resize(size_t(f.cw) * size_t(f.ch));
+        for (int y = 0; y < f.ch; ++y)
+            for (int x = 0; x < f.cw; ++x) c[size_t(y * f.cw + x)] = cellpx(i, chr, x, y);
+    };
+    std::vector<std::string> runs(std::begin(kFreeRuns), std::end(kFreeRuns));
+    auto take = [&](size_t n) {  // (the smallest run it fits in; else across runs, the longest first)
+        std::string* best = nullptr;
+        for (std::string& r : runs)
+            if (r.size() >= n && (!best || r.size() < best->size())) best = &r;
+        std::string out;
+        if (best) {
+            out = best->substr(0, n);
+            best->erase(0, n);
+            return out;
+        }
+        size_t left = 0;
+        for (const std::string& r : runs) left += r.size();
+        if (left < n) return out;
+        std::sort(runs.begin(), runs.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+        for (std::string& r : runs) {
+            const size_t k = std::min(r.size(), n - out.size());
+            out += r.substr(0, k);
+            r.erase(0, k);
+            if (out.size() == n) break;
+        }
+        return out;
+    };
+    std::map<uint32_t, char> accent_cell;
+    for (const PrintText& t : kPrintTexts) {
+        const auto it = g_words.find(t.key);
+        if (it == g_words.end()) continue;
+        std::vector<uint32_t> cps = codepoints(it->second);
+        cps.erase(std::remove(cps.begin(), cps.end(), kBreak), cps.end());
+        bool latin = true;
+        for (uint32_t& cp : cps) {
+            if (cp >= 'a' && cp <= 'z') cp -= 32;
+            if (!(cp >= 0x20 && cp < 0x7F) && cp != 0xDF && !(cp >= 0x80 && accent(cp))) latin = false;
+        }
+        std::string bytes;
+        if (latin) {
+            for (const uint32_t cp : cps) {
+                if (cp < 0x7F) { bytes += char(cp); continue; }
+                if (cp == 0xDF) { bytes += "SS"; continue; }
+                const Accent* a = accent(cp);
+                auto c = accent_cell.find(a->cp);
+                if (c == accent_cell.end()) {
+                    const std::string cell = take(1);
+                    if (cell.empty()) { bytes.clear(); break; }
+                    for (int i = 0; i < 2; ++i) {
+                        paint_slot(atlas[i].data(), aw[i], ah[i], kFontTexs[i], cell[0], *a);
+                        keep_cell(i, cell[0]);
+                    }
+                    c = accent_cell.emplace(a->cp, cell[0]).first;
+                }
+                bytes += c->second;
+            }
+        } else {
+            std::string text;
+            for (const uint32_t cp : cps) {  // (back to UTF-8)
+                if (cp < 0x80) text += char(cp);
+                else if (cp < 0x800) text += char(0xC0 | cp >> 6), text += char(0x80 | (cp & 0x3F));
+                else if (cp < 0x10000) text += char(0xE0 | cp >> 12), text += char(0x80 | (cp >> 6 & 0x3F)), text += char(0x80 | (cp & 0x3F));
+                else text += char(0xF0 | cp >> 18), text += char(0x80 | (cp >> 12 & 0x3F)), text += char(0x80 | (cp >> 6 & 0x3F)), text += char(0x80 | (cp & 0x3F));
+            }
+            const float r = ink_ratio(text, true);
+            if (r <= 0) continue;
+            size_t n = 0;
+            for (int i = 0; i < 2; ++i) {
+                const FontTex& f = kFontTexs[i];
+                const float w = r * float(f.ch - 2) + kFontSlant[i] * float(f.ch - 2) + 3;
+                n = std::max(n, size_t(std::ceil(w / float(f.cw))));
+            }
+            const std::string cells = take(n);
+            if (cells.empty()) continue;
+            for (int i = 0; i < 2; ++i) {
+                const FontTex& f = kFontTexs[i];
+                // The font's own colours: its letters' fill (the brightest) and outline (the darkest), from its A.
+                uint32_t fill = 0xFFFFFFFF, outline = 0xFF000000;
+                int hi = -1, lo = 1000;
+                for (int y = 0; y < f.ch; ++y)
+                    for (int x = 0; x < f.cw; ++x) {
+                        const uint32_t c = cellpx(i, 'A', x, y);
+                        if ((c >> 24) < 200) continue;
+                        const int l = int(c >> 16 & 0xFF) + int(c >> 8 & 0xFF) + int(c & 0xFF);
+                        if (l > hi) hi = l, fill = c;
+                        if (l < lo) lo = l, outline = c;
+                    }
+                const int sw = int(n) * f.cw, mw = sw - 2, mh = f.ch - 2;
+                const std::vector<uint8_t> m = word_mask(text, mw, mh, kFontSlant[i], 1.0f, true);
+                if (m.empty()) continue;
+                auto cov = [&](int x, int y) { return x < 0 || y < 0 || x >= mw || y >= mh ? 0 : int(m[size_t(y) * size_t(mw) + size_t(x)]); };
+                for (size_t k = 0; k < n; ++k) {
+                    std::vector<uint32_t>& c = g_cells[f.hash][cells[k]];
+                    c.assign(size_t(f.cw) * size_t(f.ch), 0);
+                    for (int y = 0; y < f.ch; ++y)
+                        for (int x = 0; x < f.cw; ++x) {
+                            const int sx = int(k) * f.cw + x - 1, sy = y - 1;
+                            int e = 0;
+                            for (int dy = -1; dy <= 1; ++dy)
+                                for (int dx = -1; dx <= 1; ++dx) e = std::max(e, cov(sx + dx, sy + dy));
+                            if (!e) continue;
+                            uint32_t d = over(0, outline & 0xFFFFFF, float(e) / 255.0f);
+                            d = over(d, fill & 0xFFFFFF, float(cov(sx, sy)) / 255.0f);
+                            c[size_t(y * f.cw + x)] = d;
+                        }
+                }
+            }
+            bytes = cells;
+            g_print_strip[t.key] = true;
+        }
+        if (!bytes.empty()) g_print[t.key] = bytes;
     }
 }
 
@@ -1676,6 +1836,7 @@ void self_test() {
 bool patches(uint64_t hash) {
     if (hash == kReloadAtlas && g_words.count("RELOAD")) return true;
     if (hash == kCreditsTex && g_words.count("PRESS_START_BUTTON")) return true;
+    if (const auto it = g_cells.find(hash); it != g_cells.end() && !it->second.empty()) return true;
     for (const Neon& n : kNeons)
         if (hash == n.hash && g_words.count(n.key)) return true;
     for (const Panel& p : kPanels)
@@ -1690,6 +1851,15 @@ void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px) {
         if (const auto it = g_words.find("RELOAD"); it != g_words.end()) patch_reload(px, w, h, it->second);
     if (hash == kCreditsTex)
         if (const auto it = g_words.find("PRESS_START_BUTTON"); it != g_words.end()) patch_press_start(px, w, h, it->second);
+    if (const auto it = g_cells.find(hash); it != g_cells.end())  // (a font: the printed phrases' cells)
+        for (const FontTex& f : kFontTexs)
+            if (f.hash == hash)
+                for (const auto& [chr, c] : it->second) {
+                    const int k = chr - ' ', cx = (k & 15) * f.cw, cy = (k >> 4) * f.ch;
+                    if (cx + f.cw > int(w) || cy + f.ch > int(h)) continue;
+                    for (int y = 0; y < f.ch; ++y)
+                        for (int x = 0; x < f.cw; ++x) px[size_t(h - 1 - uint32_t(cy + y)) * w + size_t(cx + x)] = c[size_t(y * f.cw + x)];
+                }
     for (const Neon& n : kNeons)
         if (n.hash == hash)
             if (const auto it = g_words.find(n.key); it != g_words.end()) patch_neon(px, w, h, n, it->second);
@@ -1716,6 +1886,63 @@ void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px) {
             std::fclose(f);
         }
     }
+}
+
+void guest_print(Cpu& c) {
+    // The formatted text: a NUL-ended buffer of 256 bytes at [esp+0x10] (leading bytes below ' ' are colour codes).
+    const uint32_t buf = c.esp + 0x10;
+    char text[256];
+    size_t n = 0;
+    for (; n < 255; ++n)
+        if (!(text[n] = char(rd<uint8_t>(buf + uint32_t(n))))) break;
+    text[n] = 0;
+    // VC3_TRACE_PRINT (testing): every new string once, with the font texture in use ([0x52FE28]).
+    if (static const bool tr = std::getenv("VC3_TRACE_PRINT") != nullptr; tr) {
+        static std::set<std::string> seen;
+        if (seen.insert(text).second) {
+            std::string shown;
+            for (size_t i = 0; i < n; ++i) {
+                const uint8_t b = uint8_t(text[i]);
+                if (b < 0x20 || b >= 0x7F) { char h[8]; std::snprintf(h, sizeof h, "<%02x>", b); shown += h; }
+                else shown += char(b);
+            }
+            std::fprintf(stderr, "[print] font %08x: \"%s\"\n", rd<uint32_t>(0x0052FE28), shown.c_str());
+        }
+    }
+    // A phrase with a translation: its font cells instead (not in netplay: both games' memory must stay alike).
+    if (g_print.empty() || netplay::in_game()) return;
+    size_t p = 0;
+    while (p < n && uint8_t(text[p]) < 0x20) ++p;
+    for (const PrintText& t : kPrintTexts) {
+        const size_t len = std::strlen(t.english);
+        if (t.prefix ? std::strncmp(text + p, t.english, len) : std::strcmp(text + p, t.english)) continue;
+        const auto it = g_print.find(t.key);
+        if (it == g_print.end()) return;
+        const std::string out = std::string(text, p) + it->second + (t.prefix ? std::string(text + p + len) : std::string());
+        const size_t m = std::min<size_t>(out.size(), 255);
+        for (size_t i = 0; i < m; ++i) wr<uint8_t>(buf + uint32_t(i), uint8_t(out[i]));
+        wr<uint8_t>(buf + uint32_t(m), 0);
+        // A strip phrase: no letter spacing between its cells (they're one picture), the start moved right by half the
+        // room that saves (the game centred it with the spacing). Back after the print (guest_print_done).
+        if (g_print_strip.count(t.key)) {
+            constexpr uint32_t kSpacing = 0x0052FE4C, kCursorX = 0x0052FE38;
+            const float sp = rd<float>(kSpacing);
+            if (sp != 0) {
+                g_saved_spacing = rd<uint32_t>(kSpacing);
+                g_spacing_saved = true;
+                wr<float>(kSpacing, 0.0f);
+                const int16_t x = int16_t(rd<uint16_t>(kCursorX));
+                wr<uint16_t>(kCursorX, uint16_t(int16_t(x + int(std::lround(sp * float(it->second.size()) / 2)))));
+            }
+        }
+        return;
+    }
+}
+
+void guest_print_done() {
+    if (!g_spacing_saved) return;
+    wr<uint32_t>(0x0052FE4C, g_saved_spacing);
+    g_spacing_saved = false;
 }
 
 }  // namespace vc3::subtitles

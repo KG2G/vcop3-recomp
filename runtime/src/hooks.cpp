@@ -1131,6 +1131,8 @@ void guest_hook(Cpu& c, uint32_t entry) {
                              rd_f32(c.esp + 8));
             break;
         case 0x000261a0: subtitles::guest_draw(c); break;  // the game draws the current subtitle picture
+        case 0x000b4e52: subtitles::guest_print(c); break;  // the game prints text (formatted, not yet drawn)
+        case 0x000b4e92: subtitles::guest_print_done(); break;  // ... and has drawn it
         case 0x0007be20: wide_aim(c); break;  // a gun's aim from its raw position (widescreen shooting)
         case 0x0007ed30:  // player update
             intro_at_arcade_pace();
