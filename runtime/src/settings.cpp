@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "platform.h"
 #include "settings.h"
 
@@ -344,8 +345,9 @@ const std::vector<Option> kOptions = {
      "Skip it: the game starts straight away. Turn it back on in the pause menu's Options, or start the program "
      "with --launcher.", {{"0", "Show"}, {"1", "Skip it"}}, "0"},
     {"menu_language", nullptr, "Launcher", "Menu language",
-     "The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). "
-     "System: the language your system is set to.",
+     "The language of the launcher, the pause menu and the game's own texts: its subtitles and the pictures with "
+     "words in them (where this program has a translation; the others stay English). Japanese: the game's own "
+     "Japanese version, whatever Region says. System: the language your system is set to.",
      {{"auto", "System"}, {"en", "English"}, {"de", "Deutsch"}, {"fr", "Fran\u00e7ais"}, {"es", "Espa\u00f1ol"},
       {"it", "Italiano"}, {"ja", "\u65e5\u672c\u8a9e"},
       {"ko", "\ud55c\uad6d\uc5b4"}}, "auto"},
@@ -602,6 +604,9 @@ void apply() {
     g_applied = true;
     for (const auto& o : kOptions)
         if (o.env && !overridden(o.key)) platform::set_env(o.env, get(o.key).c_str());
+    // Japanese menus: the game's own Japanese version, with its Japanese subtitles and pictures (Region: Japan), unless
+    // VC3_REGION is set in the environment. (A netplay game: the lobby's Region, set after this.)
+    if (i18n::language() == i18n::Lang::kJa && !overridden("region")) platform::set_env("VC3_REGION", "0");
     // Shader cache off: ask the drivers not to keep one either (read when the GPU device is
     // created). Values the user set themselves are left alone.
     if (const char* sc = std::getenv("VC3_SHADER_CACHE"); sc && !std::strcmp(sc, "0"))

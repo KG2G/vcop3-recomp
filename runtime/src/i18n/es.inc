@@ -189,7 +189,7 @@
     {"Show", "Mostrar"},
     {"Skip it", "Omitirlo"},
     {"Menu language", "Idioma de los menús"},
-    {"The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). System: the language your system is set to.", "El idioma del lanzador y del menú de pausa (los textos propios del juego no cambian: los fija Región). Sistema: el idioma configurado en tu sistema."},
+    {"The language of the launcher, the pause menu and the game's own texts: its subtitles and the pictures with words in them (where this program has a translation; the others stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "El idioma del lanzador, del menú de pausa y de los textos del propio juego: sus subtítulos y las imágenes con texto (donde este programa tiene una traducción; el resto sigue en inglés). Japonés: la versión japonesa del propio juego, diga lo que diga Región. Sistema: el idioma configurado en tu sistema."},
     {"Press a key, mouse or gamepad button (cancels in %d s)", "Pulsa una tecla, botón del ratón o del mando (se cancela en %d s)"},
     {"Mouse", "Ratón"},
     {"Pad", "Mando"},

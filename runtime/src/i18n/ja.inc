@@ -189,7 +189,7 @@
     {"Show", "表示"},
     {"Skip it", "スキップ"},
     {"Menu language", "メニューの言語"},
-    {"The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). System: the language your system is set to.", "ランチャーとポーズメニューの言語です (ゲーム内の文字はそのままです。そちらは「地域」で設定します)。システム: システムで設定されている言語を使います。"},
+    {"The language of the launcher, the pause menu and the game's own texts: its subtitles and the pictures with words in them (where this program has a translation; the others stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "ランチャー、ポーズメニュー、およびゲーム自体のテキスト (字幕と文字の入った画像。このプログラムに翻訳がある場合。それ以外は英語のまま) の言語です。日本語: 「地域」の設定にかかわらず、ゲーム本来の日本版になります。システム: システムで設定されている言語。"},
     {"Press a key, mouse or gamepad button (cancels in %d s)", "キー、マウスまたはゲームパッドのボタンを押してください (%d 秒後にキャンセル)"},
     {"Mouse", "マウス"},
     {"Pad", "パッド"},

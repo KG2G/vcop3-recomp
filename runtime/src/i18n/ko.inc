@@ -197,7 +197,7 @@
     {"Show", "표시"},
     {"Skip it", "건너뛰기"},
     {"Menu language", "메뉴 언어"},
-    {"The language of the launcher and the pause menu (the game's own texts stay as they are: Region sets those). System: the language your system is set to.", "런처와 일시정지 메뉴의 언어입니다 (게임 자체의 텍스트는 그대로이며, 지역 설정이 정합니다). 시스템: 시스템에 설정된 언어."},
+    {"The language of the launcher, the pause menu and the game's own texts: its subtitles and the pictures with words in them (where this program has a translation; the others stay English). Japanese: the game's own Japanese version, whatever Region says. System: the language your system is set to.", "런처, 일시정지 메뉴, 그리고 게임 자체 텍스트(자막과 글자가 들어간 이미지. 이 프로그램에 번역이 있는 경우이며, 나머지는 영어 그대로)의 언어입니다. 일본어: '지역' 설정과 관계없이 게임 본래의 일본판이 됩니다. 시스템: 시스템에 설정된 언어."},
     {"System", "시스템"},
     {"Unpacking files", "파일 압축 해제 중"},
     {"Verifying", "확인 중"},
