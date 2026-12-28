@@ -705,7 +705,7 @@ bool g_tab_focused = false, g_tab_focus_now = false, g_tab_arrived = false;  // 
 int g_tab_cur = 0, g_tab_want = -1;  // the open tab; one to open (LB / RB)
 bool g_focus_play = false;          // Start: focus on the PLAY button
 bool g_location_failed = false;  // the chosen install folder couldn't be written
-bool g_want_pack = true;          // install the menu language's translation pack with the game
+bool g_want_pack = true;          // install the language's language pack with the game
 
 // The game's language: English unless a translation pack for the menu language is installed (Japanese: the game's own).
 const char* language_name(const std::string& c) {
@@ -742,8 +742,9 @@ void pack_section(bool game_ok, float label_w) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {  // (the setting's help, and where the packs come from)
             char about[512];
             std::snprintf(about, sizeof about,
-                          tr("The game's texts: subtitles and instructional images. Without a pack the game is in English; Japanese is "
-                             "the game's own Japanese version. Translations made for this program (%s, CC BY-NC 4.0)."),
+                          tr("Language packs translate the game's subtitles and on-screen instructions. Without one, the game runs in "
+                             "English; Japanese uses the original Japanese version of the game. The translations were made for "
+                             "this program (%s, licensed CC BY-NC 4.0)."),
                           "github.com/KG2G/vcop3-recomp-translations");
             tooltip("%s\n\n%s", tr(opt->help), about);
         }
@@ -766,36 +767,37 @@ void pack_section(bool game_ok, float label_w) {
     const int st = subtitles::pack_state();
     const char* name = language_name(c);
     if (st == 1) {
-        ImGui::TextUnformatted(tr("Downloading the translation pack..."));
+        ImGui::TextUnformatted(tr("Downloading the language pack..."));
         return;
     }
     if (subtitles::pack_installed(c)) {
         ImGui::AlignTextToFramePadding();
         if (subtitles::pack_check_state(c) == 3) {  // (found by the check when the launcher opened)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("%s translation pack: update available"), name);
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("%s language pack: update available"), name);
             ImGui::SameLine();
             if (ImGui::SmallButton(tr("Update"))) subtitles::apply_pack_update(c);
         } else {
-            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s translation pack: installed"), name);
+            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s language pack: installed"), name);
         }
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
     } else if (!game_ok) {
         char text[200];
-        std::snprintf(text, sizeof text, tr("Install the %s translation pack too (subtitles and instructional images; English is the default)"), name);
+        std::snprintf(text, sizeof text, tr("Install the %s language pack (translated subtitles and on-screen instructions). Without it, the game runs in English."), name);
         ImGui::Checkbox("##pack", &g_want_pack);  // (the text beside it, wrapped: it can be long; a click on it ticks too)
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextWrapped("%s", text);
         if (ImGui::IsItemClicked()) g_want_pack = !g_want_pack;
     } else {
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text(tr("%s translation pack: not installed (English is the default)"), name);
+        if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);  // (first: the text after it may wrap)
         ImGui::SameLine();
-        if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);
+        char text[200];
+        std::snprintf(text, sizeof text, tr("%s language pack: not installed. The game runs in English without it."), name);
+        ImGui::TextWrapped("%s", text);
     }
     if (st == 3)
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), tr("Couldn't download the translation pack. Check the internet connection and try again."));
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), tr("The language pack could not be downloaded. Please check your internet connection and try again."));
 }
 
 // Make `dir` the data folder ("" = default): settings.ini, the game folder and the log go there.
