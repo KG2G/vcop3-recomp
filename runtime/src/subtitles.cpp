@@ -132,6 +132,14 @@ void guest_draw(Cpu& c) {
     static double since = 0;
     if (id != last) since = log::uptime();
     last = id;
+    // The Japanese subtitles (+0x1C: 1) number one stretch differently: their N120_050 is a line of their own
+    // (translated as N120_045), their N120_060/061 are the English N120_050/060.
+    if (rd<uint32_t>(obj + 0x1C) == 1) {
+        auto nid = [](uint32_t n) { return uint32_t('N') << 24 | 120u << 16 | n; };
+        if (id == nid(50)) id = nid(45);
+        else if (id == nid(60)) id = nid(50);
+        else if (id == nid(61)) id = nid(60);
+    }
     if (!g_lines.count(id)) {
         // VC3_TRACE_SUBTITLES=shot (testing): an untranslated line's window picture too, 0.3 s in
         // (work/captures/subtitle_<ID>_original.ppm: to compare the game's look with ours).
@@ -201,7 +209,8 @@ void frame(SDL_Window* win) {
     // The game's look (its pictures, measured on screen at 640x480): a regular sans, light grey (204), a thin black
     // outline, wide and a little heavy (Noto Sans stretched 1.22 times, 1.3 pixels more between letters, strokes
     // thickened by drawing twice 0.35 pixels apart), 22.5 pixels to the em, lines 32 apart.
-    const float size = 30.6f * s, stretch = 1.22f, track = 1.3f * s, outline = std::max(1.0f, 1.1f * s), bold = 0.35f * s;
+    float stretch = 1.22f, track = 1.3f * s;
+    const float size = 30.6f * s, outline = std::max(1.0f, 1.1f * s), bold = 0.35f * s;
     const float wrap = 600.0f * s, line_h = 32.0f * s;
     ImFont* font = ImGui::GetFont();
     ImFontBaked* baked = font->GetFontBaked(size);
@@ -225,8 +234,14 @@ void frame(SDL_Window* win) {
         for (const auto& [c, u] : cs) w += baked->GetCharAdvance(ImWchar(c)) * stretch;
         return w + track * float(cs.size() > 0 ? cs.size() - 1 : 0);
     };
+    // A line too long for two rows is drawn narrower first (as the game does with its own longest lines), down to
+    // plain Noto Sans; only then a third row.
     std::vector<std::string> rows;  // (each paragraph word-wrapped to the width)
     const std::string& text = it->second;
+    static const float kNarrow[][2] = {{1.22f, 1.3f}, {1.16f, 1.0f}, {1.10f, 0.6f}, {1.04f, 0.3f}, {1.0f, 0.0f}};
+    for (const auto& n : kNarrow) {
+    stretch = n[0], track = n[1] * s;
+    rows.clear();
     for (size_t p = 0; p <= text.size();) {
         size_t e = text.find('\n', p);
         if (e == std::string::npos) e = text.size();
@@ -244,6 +259,8 @@ void frame(SDL_Window* win) {
         put();
         rows.push_back(row);
         p = e + 1;
+    }
+    if (rows.size() <= 2) break;
     }
     float y = 384.0f - line_h * float(rows.size()) / 2 + (line_h - size) / 2;
     for (const std::string& r : rows) {
