@@ -770,14 +770,15 @@ void pack_section(float label_w) {
         if (subtitles::pack_check_state(c) == 3) {  // (found by the check when the launcher opened)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("%s language pack: update available"), name);
             ImGui::SameLine();
-            if (ImGui::SmallButton(tr("Update"))) subtitles::apply_pack_update(c);
+            if (ImGui::Button((std::string(tr("Update")) + "##pack_update").c_str())) subtitles::apply_pack_update(c);
         } else {
             ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("%s language pack: installed"), name);
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(tr("Remove"))) subtitles::remove_pack(c);
+        if (ImGui::Button((std::string(tr("Remove")) + "##pack_remove").c_str())) subtitles::remove_pack(c);
     } else {
-        if (ImGui::SmallButton(tr("Download"))) subtitles::start_pack_download(c);  // (first: the text after it may wrap)
+        ImGui::AlignTextToFramePadding();
+        if (ImGui::Button((std::string(tr("Download")) + "##pack_download").c_str())) subtitles::start_pack_download(c);  // (first: the text after it may wrap)
         ImGui::SameLine();
         char text[200];
         std::snprintf(text, sizeof text, tr("%s language pack: not installed. The game runs in English without it."), name);
@@ -831,7 +832,7 @@ void game_files_page(SDL_Window* win, float label_w) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Pick them below:"));
     ImGui::SameLine();
-    if (ImGui::SmallButton(tr("Refresh"))) {  // (files next to the program are filled in)
+    if (ImGui::Button((std::string(tr("Refresh")) + "##files_refresh").c_str())) {  // (files next to the program are filled in)
         const install::Files f = install::find();
         if (!f.pic.empty()) g_files.pic = f.pic;
         if (!f.chd.empty()) g_files.chd = f.chd;
@@ -1932,7 +1933,7 @@ bool run() {
             ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), tr("Installed. Check the settings, then press PLAY."));
         // The log, for bug reports (it holds no personal information: see log.h).
         if (!log::folder().empty()) {
-            if (ImGui::SmallButton(tr("Open log folder"))) SDL_OpenURL(("file://" + log::folder()).c_str());
+            if (ImGui::Button(tr("Open log folder"))) SDL_OpenURL(("file://" + log::folder()).c_str());
             if (ImGui::IsItemHovered())
                 tooltip(tr("vc3.log describes your system, settings and any problems (no names or folder paths).\n"
                                   "Attach it when reporting a problem."));
