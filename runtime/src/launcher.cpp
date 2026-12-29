@@ -777,12 +777,11 @@ void pack_section(float label_w) {
         ImGui::SameLine();
         if (ImGui::Button((std::string(tr("Remove")) + "##pack_remove").c_str())) subtitles::remove_pack(c);
     } else {
-        ImGui::AlignTextToFramePadding();
-        if (ImGui::Button((std::string(tr("Download")) + "##pack_download").c_str())) subtitles::start_pack_download(c);  // (first: the text after it may wrap)
+        ImGui::AlignTextToFramePadding();  // (status, then its button, as when installed)
+        ImGui::Text(tr("%s language pack: not installed"), name);
         ImGui::SameLine();
-        char text[200];
-        std::snprintf(text, sizeof text, tr("%s language pack: not installed. The game runs in English without it."), name);
-        ImGui::TextWrapped("%s", text);
+        if (ImGui::Button((std::string(tr("Download")) + "##pack_download").c_str())) subtitles::start_pack_download(c);
+        ImGui::TextDisabled("%s", tr("The game runs in English without it."));
     }
     if (st == 3)
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), tr("The language pack could not be downloaded. Please check your internet connection and try again."));
