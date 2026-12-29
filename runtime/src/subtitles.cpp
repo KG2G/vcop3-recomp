@@ -866,7 +866,7 @@ void patch_neon(uint32_t* px, uint32_t tw, uint32_t th, const Neon& n, const std
 }
 
 
-// --- PRESS START BUTTON: in the game's own font (from its spr_font), accented capitals painted in ---
+// --- The credits picture (PRESS START BUTTON, INSERT COIN(S), ...): in the game's own font (from its spr_font), accented capitals painted in ---
 constexpr uint64_t kCreditsTex = 0x99d5c96c163bab0cull;  // spr_common: PRESS START BUTTON, INSERT COIN(S), CREDIT(S), FREEPLAY
 struct FontTex { uint64_t hash; int cw, ch; };  // spr_font textures (cells cw x ch from ' ', 16 to a row)
 const FontTex kFontTexs[] = {{0x2d19bb0999480be7ull, 16, 12}, {0x036c40758a50879bull, 14, 14}};
@@ -1067,10 +1067,14 @@ std::vector<uint32_t> font_word(const std::string& text, const FontTex& f, std::
     return out;
 }
 
-// PRESS START BUTTON (rows 53..63, x 0..214): the game's own blocky capitals (its 16x12 font), slanted, light grey
+// The credits picture's lines, each 11 rows: the game's own blocky capitals (its 16x12 font), slanted, light grey
 // with a black outline -- built from that font, so it looks as the game wrote it.
-void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string& word) {
-    constexpr int kY0 = 53, kY1 = 64, kMaxW = 214;
+struct CreditLine { const char* key; int y0, max_w; };  // (rows y0..y0+10, x 0..max_w: the original's extent)
+const CreditLine kCreditLines[] = {{"FREE_PLAY", 5, 120}, {"CREDITS", 17, 110}, {"INSERT_MORE_COINS", 29, 201},
+                                   {"INSERT_COINS", 41, 146}, {"PRESS_START_BUTTON", 53, 214}};
+
+void patch_credit_line(uint32_t* px, uint32_t tw, uint32_t th, const CreditLine& line, const std::string& word) {
+    const int kY0 = line.y0, kY1 = line.y0 + 11, kMaxW = line.max_w;
     if (tw != 256 || th != 64) return;
     bool latin = true;  // (letters the game's font has, or can have with a mark painted on)
     for (const uint32_t cp : codepoints(word))
@@ -1080,7 +1084,7 @@ void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string
         const float slant = 0.17f;
         const std::vector<uint8_t> m = word_mask(word, kMaxW - 2, ih, slant, 1.0f, true);
         if (m.empty()) return;
-        for (int y = kY0 - 1; y < int(th); ++y)
+        for (int y = kY0 - 1; y < kY1; ++y)
             for (int x = 0; x < int(tw); ++x) px[size_t(y) * tw + size_t(x)] = 0;
         const int mw = kMaxW - 2;
         auto cov = [&](int x, int y) { return x < 0 || y < 0 || x >= mw || y >= ih ? 0 : int(m[size_t(y) * size_t(mw) + size_t(x)]); };
@@ -1090,7 +1094,7 @@ void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string
                 for (int dy = -1; dy <= 1; ++dy)
                     for (int dx = -1; dx <= 1; ++dx) edge = std::max(edge, cov(x + dx, y + dy));
                 if (!edge) continue;
-                uint32_t& d = px[size_t(kY1 - 2 - y) * tw + size_t(1 + x)];
+                uint32_t& d = px[size_t(kY0 + 1 + y) * tw + size_t(1 + x)];  // (top row first: this picture's lines are stored so)
                 d = over(d, 0x000000, float(edge) / 255.0f);
                 d = over(d, 0xE0E0E0, float(cov(x, y)) / 255.0f);
             }
@@ -1110,7 +1114,7 @@ void patch_press_start(uint32_t* px, uint32_t tw, uint32_t th, const std::string
     const int lean = int(std::lround(slant * float(h - 1)));
     const float sx = std::min(1.0f, float(kMaxW - lean) / float(w));  // (squeezed only if too long)
     const int x0 = 1 + (kMaxW - lean - int(float(w) * sx)) / 2;  // (centred where the original was)
-    for (int y = kY0 - 1; y < int(th); ++y)
+    for (int y = kY0 - 1; y < kY1; ++y)
         for (int x = 0; x < int(tw); ++x) px[size_t(y) * tw + size_t(x)] = 0;
     for (int y = 0; y < h; ++y) {
         const int sy = std::min(f.ch - 1, y < drop ? y : y + 1);
@@ -1136,7 +1140,11 @@ struct PrintText { const char* english; const char* key; bool prefix; int font; 
 const PrintText kPrintTexts[] = {{"HOLD YOUR FIRE", "HOLD_YOUR_FIRE", false, 1},
                                  {"PRESS START TO SKIP", "PRESS_START_TO_SKIP", false, 1},
                                  {"PRESS START BUTTON", "PRESS_START_BUTTON", false, 0},
-                                 {"CONTINUE?", "CONTINUE", true, 0}};  // (followed by the countdown)
+                                 {"CONTINUE?", "CONTINUE", true, 0},  // (followed by the countdown)
+                                 {"CREDIT(S)", "CREDITS", true, 0},   // (followed by the count)
+                                 {"FREEPLAY", "FREE_PLAY", false, 0},
+                                 {"INSERT COIN(S)", "INSERT_COINS", false, 0},
+                                 {"INSERT MORE COIN(S)", "INSERT_MORE_COINS", false, 0}};
 // (in runs side by side in the font picture: a phrase's cells in one run join without a seam when the picture is
 // filtered; the single ones for accented letters)
 const char* const kFreeRuns[] = {"`abcdefghijklmno", "pqrstuvw", "yz{|}~", "#$%&", ";<=>", "\\", "^"};
@@ -1850,7 +1858,9 @@ void self_test() {
 
 bool patches(uint64_t hash) {
     if (hash == kReloadAtlas && g_words.count("RELOAD")) return true;
-    if (hash == kCreditsTex && g_words.count("PRESS_START_BUTTON")) return true;
+    if (hash == kCreditsTex)
+        for (const CreditLine& l : kCreditLines)
+            if (g_words.count(l.key)) return true;
     if (const auto it = g_cells.find(hash); it != g_cells.end() && !it->second.empty()) return true;
     for (const Neon& n : kNeons)
         if (hash == n.hash && g_words.count(n.key)) return true;
@@ -1865,7 +1875,8 @@ void patch(uint64_t hash, uint32_t w, uint32_t h, uint32_t* px) {
     if (hash == kReloadAtlas)
         if (const auto it = g_words.find("RELOAD"); it != g_words.end()) patch_reload(px, w, h, it->second);
     if (hash == kCreditsTex)
-        if (const auto it = g_words.find("PRESS_START_BUTTON"); it != g_words.end()) patch_press_start(px, w, h, it->second);
+        for (const CreditLine& l : kCreditLines)
+            if (const auto it = g_words.find(l.key); it != g_words.end()) patch_credit_line(px, w, h, l, it->second);
     if (const auto it = g_cells.find(hash); it != g_cells.end())  // (a font: the printed phrases' cells)
         for (const FontTex& f : kFontTexs)
             if (f.hash == hash)
