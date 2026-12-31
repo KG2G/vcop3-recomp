@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds dist/VirtuaCop3-recomp-x86_64.AppImage inside the Ubuntu 22.04 container
-# (tools/appimage/Dockerfile). Needs docker and the generated code (generated/).
+# (tools/appimage/Dockerfile), with recomplauncher.json at its root. Needs docker and the generated code (generated/).
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 # Known shaders from the local cache (work/shadercache), built at startup by fresh installs.
@@ -13,7 +13,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$root:/src" -w /src vc3-
   cmake --build build-appimage --target vc3
   rm -rf build-appimage/AppDir
   linuxdeploy --appdir build-appimage/AppDir -e build-appimage/runtime/vc3 \
-      -d tools/appimage/vc3-recomp.desktop -i tools/appimage/vc3-recomp.png --output appimage
+      -d tools/appimage/vc3-recomp.desktop -i tools/appimage/vc3-recomp.png
+  cp recomplauncher.json build-appimage/AppDir/  # (RecompLauncher reads it from the AppImage root)
+  linuxdeploy --appdir build-appimage/AppDir --output appimage
   mkdir -p dist && mv -f Virtua_Cop_3*-x86_64.AppImage dist/VirtuaCop3-recomp-x86_64.AppImage
 '
 echo "built $root/dist/VirtuaCop3-recomp-x86_64.AppImage"

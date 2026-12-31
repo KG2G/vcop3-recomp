@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/VirtuaCop3-recomp-windows-x64.exe with MinGW-w64 inside a container
+# Builds dist/VirtuaCop3-recomp-windows-x64.exe (and the .zip with recomplauncher.json) with MinGW-w64 inside a container
 # (tools/windows/Dockerfile). Needs docker and the generated code (generated/).
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,4 +14,13 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$root:/src" -w /src vc3-
   x86_64-w64-mingw32-strip -o build-windows/vc3-stripped.exe build-windows/runtime/vc3.exe
   mkdir -p dist && cp build-windows/vc3-stripped.exe dist/VirtuaCop3-recomp-windows-x64.exe
 '
-echo "built $root/dist/VirtuaCop3-recomp-windows-x64.exe"
+# The zip RecompLauncher installs: the same program with recomplauncher.json beside it (a plain .exe can't carry
+# the file). The .exe stays a release file of its own: the built-in updater of earlier versions downloads it.
+python3 -c '
+import sys, zipfile
+root = sys.argv[1]
+with zipfile.ZipFile(root + "/dist/VirtuaCop3-recomp-windows-x64.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    z.write(root + "/dist/VirtuaCop3-recomp-windows-x64.exe", "VirtuaCop3-recomp-windows-x64.exe")
+    z.write(root + "/recomplauncher.json", "recomplauncher.json")
+' "$root"
+echo "built $root/dist/VirtuaCop3-recomp-windows-x64.exe and .zip"
