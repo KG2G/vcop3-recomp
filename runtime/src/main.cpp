@@ -168,7 +168,16 @@ int main(int argc, char** argv) {
     if (prepare) {
         install::set_progress_out(prepare_out ? prepare_out : stdout);
         std::FILE* out = prepare_out ? prepare_out : stdout;
+        // A settings.ini with every value (this system's defaults included: the renderer differs between Windows
+        // and Linux), so RecompLauncher's settings page shows what the game will really use.
+        const auto write_settings = [&] {
+            if (no_settings) return;
+            const std::string f = settings::file_path();
+            std::error_code ec;
+            if (!std::filesystem::exists(std::filesystem::path(std::u8string(f.begin(), f.end())), ec)) settings::save();
+        };
         if (install::installed()) {
+            write_settings();
             std::fprintf(out, "progress 1 Already built\n");
             std::fflush(out);
             log::end("already installed");
@@ -181,6 +190,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         const bool ok = install::run({install_pic, install_chd});
+        if (ok) write_settings();
         log::end(ok ? "game files installed" : "install failed");
         return ok ? 0 : 1;
     }
