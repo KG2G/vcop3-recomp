@@ -85,6 +85,7 @@
     {"Updates", "Updates"},
     {"Check for updates", "Nach Updates suchen"},
     {"RecompLauncher keeps the program up to date.", "RecompLauncher hält das Programm auf dem neuesten Stand."},
+    {"RecompLauncher keeps this game's files in its own folder.", "RecompLauncher bewahrt die Dateien dieses Spiels in seinem eigenen Ordner auf."},
     {"When the program starts, look on GitHub for a newer version. If there is one, its changes are shown and you choose whether to update (only the program is replaced: the installed game, settings and saves stay as they are).", "Beim Programmstart auf GitHub nach einer neueren Version suchen. Gibt es eine, werden ihre Änderungen angezeigt und du entscheidest, ob aktualisiert wird (nur das Programm wird ersetzt: das installierte Spiel, Einstellungen und Speicherstände bleiben, wie sie sind)."},
     {"Game", "Spiel"},
     {"Free play", "Freeplay"},

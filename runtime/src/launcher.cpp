@@ -858,8 +858,10 @@ void game_files_page(SDL_Window* win, float label_w) {
                                    install::program_dir().c_str(), false);
         ImGui::PopID();
     }
-    // Install location (not under RecompLauncher: everything stays in its data folder)
-    if (platform::launcher_data_dir().empty()) {
+    // Install location (RecompLauncher: its own data folder for the game, nothing to choose)
+    if (!platform::launcher_data_dir().empty()) {
+        ImGui::TextDisabled("%s", tr("RecompLauncher keeps this game's files in its own folder."));
+    } else {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("Install to"));
         ImGui::SameLine(label_w);
