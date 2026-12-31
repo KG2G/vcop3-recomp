@@ -1,0 +1,177 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Virtua Cop 3 Recompiled",
+  "repo": "KG2G/vcop3-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your Virtua Cop 3 GD-ROM (gdx-0003b.chd, from the MAME set)",
+      "formats": [{ "type": "file", "extensions": ["chd"] }]
+    },
+    {
+      "id": "pic",
+      "role": "other",
+      "label": "Your vcop3.zip (the MAME set's security PIC, 317-0354-com.data)",
+      "help": "The zip from the same MAME set as the CHD. The loose 317-0354-com.data file works too.",
+      "formats": [{ "type": "file", "extensions": ["zip", "data"] }]
+    }
+  ],
+  "start": {
+    "program": ["VirtuaCop3-recomp-windows-x64.exe", "VirtuaCop3-recomp-x86_64.AppImage"],
+    "opens": "game"
+  },
+  "prepare": {
+    "program": ["VirtuaCop3-recomp-windows-x64.exe", "VirtuaCop3-recomp-x86_64.AppImage"],
+    "args": ["--prepare", "--pic={input:pic}", "--chd={input:game}"],
+    "label": "Checks your files and builds the game from your GD-ROM",
+    "done": ["{data}/work/fs/vc3.xbe"],
+    "keeps_copy": true
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/settings.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "res_scale", "label": "Resolution", "group": "Graphics",
+      "help": "The 3D resolution as a multiple of the original 640x480. Match display picks the one closest to your screen.",
+      "choices": [
+        { "label": "Match display", "set": { "res_scale": "auto" } },
+        { "label": "1x (640x480)", "set": { "res_scale": "1" } },
+        { "label": "2x", "set": { "res_scale": "2" } },
+        { "label": "3x", "set": { "res_scale": "3" } },
+        { "label": "4x", "set": { "res_scale": "4" } },
+        { "label": "6x", "set": { "res_scale": "6" } },
+        { "label": "8x", "set": { "res_scale": "8" } }
+      ],
+      "defaults": { "res_scale": "auto" }
+    },
+    {
+      "id": "widescreen", "label": "Aspect Ratio", "group": "Graphics",
+      "help": "Widescreen shows more of the scene at the sides; aiming stays exact.",
+      "choices": [
+        { "label": "Match display", "set": { "widescreen": "auto" } },
+        { "label": "4:3 (original)", "set": { "widescreen": "0" } },
+        { "label": "16:9", "set": { "widescreen": "16:9" } },
+        { "label": "16:10", "set": { "widescreen": "16:10" } },
+        { "label": "21:9", "set": { "widescreen": "21:9" } }
+      ],
+      "defaults": { "widescreen": "auto" }
+    },
+    {
+      "id": "smaa", "label": "Anti-Aliasing (SMAA)", "group": "Graphics",
+      "help": "Smooths jagged edges. Higher presets cost a little more GPU time.",
+      "choices": [
+        { "label": "Off", "set": { "smaa": "off" } },
+        { "label": "Low", "set": { "smaa": "low" } },
+        { "label": "Medium", "set": { "smaa": "medium" } },
+        { "label": "High", "set": { "smaa": "high" } },
+        { "label": "Ultra", "set": { "smaa": "ultra" } }
+      ],
+      "defaults": { "smaa": "off" }
+    },
+    {
+      "id": "fullscreen", "label": "Display Mode", "group": "Display",
+      "help": "F11 or Alt+Enter switches while playing.",
+      "choices": [
+        { "label": "Fullscreen", "set": { "fullscreen": "1" } },
+        { "label": "Windowed", "set": { "fullscreen": "0" } }
+      ],
+      "defaults": { "fullscreen": "1" }
+    },
+    {
+      "id": "vsync", "label": "Vertical Sync", "group": "Display",
+      "help": "Waits for the display refresh, so there's no tearing. Leave it on unless you need it off.",
+      "choices": [
+        { "label": "On", "set": { "vsync": "1" } },
+        { "label": "Off", "set": { "vsync": "0" } }
+      ],
+      "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "crosshair", "label": "Crosshair", "group": "Display",
+      "help": "A crosshair at each player's aim point while they play.",
+      "choices": [
+        { "label": "Both players", "set": { "crosshair": "on" } },
+        { "label": "Player 1 only", "set": { "crosshair": "p1" } },
+        { "label": "Player 2 only", "set": { "crosshair": "p2" } },
+        { "label": "Off", "set": { "crosshair": "off" } }
+      ],
+      "defaults": { "crosshair": "on" }
+    },
+    {
+      "id": "difficulty", "label": "Difficulty", "group": "Game",
+      "help": "Sets enemy speed, lives, enemy size and aim forgiveness together. Normal is the game's factory setting.",
+      "choices": [
+        { "label": "Very easy", "set": { "difficulty_preset": "very_easy", "difficulty": "0", "life": "5", "collision": "5", "gun_looseness": "9" } },
+        { "label": "Easy", "set": { "difficulty_preset": "easy", "difficulty": "1", "life": "4", "collision": "4", "gun_looseness": "7" } },
+        { "label": "Normal", "set": { "difficulty_preset": "normal", "difficulty": "2", "life": "3", "collision": "3", "gun_looseness": "5" } },
+        { "label": "Hard", "set": { "difficulty_preset": "hard", "difficulty": "3", "life": "3", "collision": "2", "gun_looseness": "3" } },
+        { "label": "Very hard", "set": { "difficulty_preset": "very_hard", "difficulty": "4", "life": "2", "collision": "2", "gun_looseness": "1" } },
+        { "label": "Impossible", "set": { "difficulty_preset": "impossible", "difficulty": "4", "life": "1", "collision": "1", "gun_looseness": "0" } },
+        { "label": "Custom (set in the game's menu)", "set": { "difficulty_preset": "custom" } }
+      ],
+      "defaults": { "difficulty_preset": "normal", "difficulty": "2", "life": "3", "collision": "3", "gun_looseness": "5" }
+    },
+    {
+      "id": "freeplay", "label": "Free Play", "group": "Game",
+      "help": "Start and continue without coins.",
+      "choices": [
+        { "label": "Off (coins)", "set": { "freeplay": "0" } },
+        { "label": "On", "set": { "freeplay": "1" } }
+      ],
+      "defaults": { "freeplay": "0" }
+    },
+    {
+      "id": "language", "label": "Language", "group": "Game",
+      "help": "The menus' language. Japanese plays the original Japanese version of the game.",
+      "choices": [
+        { "label": "System", "set": { "menu_language": "auto" } },
+        { "label": "English", "set": { "menu_language": "en" } },
+        { "label": "Deutsch", "set": { "menu_language": "de" } },
+        { "label": "Français", "set": { "menu_language": "fr" } },
+        { "label": "Español", "set": { "menu_language": "es" } },
+        { "label": "Italiano", "set": { "menu_language": "it" } },
+        { "label": "日本語", "set": { "menu_language": "ja" } }
+      ],
+      "defaults": { "menu_language": "auto" }
+    },
+    {
+      "id": "start_with", "label": "Start With", "group": "Launcher", "in": "args",
+      "help": "The recomp's own launcher has netplay, controls and every other setting.",
+      "choices": [
+        { "label": "The game", "args": [] },
+        { "label": "The recomp's own launcher", "args": ["--launcher"] }
+      ]
+    }
+  ],
+  "saves": ["{data}/work/hdd", "{data}/settings.ini"],
+  "folders": {
+    "game": [{ "path": "{data}/work/fs" }],
+    "logs": [{ "path": "{data}" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Log Folder", "open": "logs" }
+  ],
+  "looks": { "graphics_key": "renderer", "in": "main" },
+  "system": {
+    "windows": { "version": "10.0.17134", "graphics": { "opengl": "4.5" } },
+    "linux": { "glibc": "2.35", "graphics": { "opengl": "4.5" } },
+    "minimum": {
+      "os": "Windows 10 version 1803 (64-bit), or Linux x86-64 with glibc 2.35+ (e.g. Ubuntu 22.04, SteamOS 3)",
+      "cpu": "x86-64 with SSE4.2 (Intel Core 2009+, AMD FX / Ryzen), 4 threads",
+      "gpu": "OpenGL 4.5 (e.g. NVIDIA GTX 600, AMD HD 7000, Intel HD 500 series or newer)",
+      "ram": "4 GB",
+      "storage": "about 600 MB free, on any drive (exFAT / FAT32 USB drives and SD cards work too)"
+    },
+    "recommended": {
+      "os": "Windows 10/11 64-bit, or a current Linux distribution",
+      "cpu": "4 cores / 8 threads or better",
+      "gpu": "Vulkan 1.3 (e.g. NVIDIA GTX 900, AMD RX 400, Intel UHD 600 series or newer)",
+      "ram": "8 GB",
+      "storage": "an SSD"
+    },
+    "notes": "The Steam Deck runs it at full speed, on SteamOS and on Windows (also on a TV)."
+  }
+}
