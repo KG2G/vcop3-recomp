@@ -40,12 +40,17 @@ constexpr const char* kPicName = "317-0354-com.data";
 constexpr const char* kChdName = "gdx-0003b.chd";
 
 Progress g_progress;
+std::FILE* g_progress_out = nullptr;  // RecompLauncher's setup step (set_progress_out)
 
 void set_status(const std::string& m, float frac = -1) {
     std::lock_guard lk(g_progress.m);
     g_progress.message = m;
     if (frac >= 0) g_progress.fraction = frac;
     std::fprintf(stderr, "[install] %s\n", privacy::scrub(m).c_str());
+    if (g_progress_out && frac >= 0) {
+        std::fprintf(g_progress_out, "progress %.3f %s\n", double(frac), m.c_str());
+        std::fflush(g_progress_out);
+    }
 }
 
 // ---------------------------------------------------------------- SHA-1
@@ -446,7 +451,19 @@ struct Fatx {
 bool fail(const std::string& m) {
     set_status(m);
     g_progress.state = 3;
+    if (g_progress_out) {
+        std::fprintf(g_progress_out, "%s\n", m.c_str());
+        std::fflush(g_progress_out);
+    }
     return false;
+}
+// One of the player's files is the wrong one: RecompLauncher's setup goes back to its row ("pic", "game").
+bool fail_input(const char* id, const std::string& m) {
+    if (g_progress_out) {
+        std::fprintf(g_progress_out, "wrong-input %s %s\n", id, m.c_str());
+        std::fflush(g_progress_out);
+    }
+    return fail(m);
 }
 
 std::string data_root() { return fs::current_path().string(); }  // main() picks it (work/ lives here)
@@ -456,6 +473,7 @@ fs::path exe_dir() { return platform::program_dir(); }  // (beside the .AppImage
 }  // namespace
 
 Progress& progress() { return g_progress; }
+void set_progress_out(std::FILE* out) { g_progress_out = out; }
 
 std::string location() {
     const std::string s = settings::get("install_dir");
@@ -534,13 +552,13 @@ bool run(const Files& files) {
     set_status("Checking " + file_name(files.pic), 0.0f);
     std::vector<u8> pic;
     std::string err;
-    if (!read_pic(files.pic, pic, err)) return fail(err);
+    if (!read_pic(files.pic, pic, err)) return fail_input("pic", err);
     if (const std::string s = sha1_of(pic.data(), pic.size()); s != kPicSha1)
-        return fail(std::string(kPicName) + " has SHA-1 " + s + ", expected " + kPicSha1 + " (wrong or bad dump)");
+        return fail_input("pic", std::string(kPicName) + " has SHA-1 " + s + ", expected " + kPicSha1 + " (wrong or bad dump)");
     // 2. Disc
     set_status("Checking " + file_name(files.chd), 0.01f);
     Disc disc;
-    if (!open_disc(files.chd, disc, err)) return fail(err);
+    if (!open_disc(files.chd, disc, err)) return fail_input("game", err);
     auto iso = iso_root(disc);
     const std::string key_file(reinterpret_cast<const char*>(&pic[0x21]), strnlen(reinterpret_cast<const char*>(&pic[0x21]), 7));
     u8 key[8];
@@ -550,11 +568,11 @@ bool run(const Files& files) {
         k2[7] = pic[0x29];
         for (int i = 0; i < 8; ++i) key[i] = k2[7 - i];
     }
-    if (!iso.count(key_file)) return fail("the disc has no key file " + key_file);
+    if (!iso.count(key_file)) return fail_input("game", "the disc has no key file " + key_file);
     std::vector<u8> kf(iso[key_file].size);
     disc.read(iso[key_file].lba, 0, kf.size(), kf.data());
     const std::string game_file(reinterpret_cast<const char*>(&kf[0xC0]), strnlen(reinterpret_cast<const char*>(&kf[0xC0]), 32));
-    if (!iso.count(game_file)) return fail("the disc has no game file " + game_file);
+    if (!iso.count(game_file)) return fail_input("game", "the disc has no game file " + game_file);
     // 3. Decrypt the game image (DES-ECB on byte-reversed 8-byte blocks)
     fs::create_directories("work");
     const std::string img = "work/vc3.img.new";
@@ -567,7 +585,7 @@ bool run(const Files& files) {
         std::vector<u8> buf(kChunk);
         for (u64 off = 0; off < gf.size; off += kChunk) {
             const u64 n = std::min<u64>(kChunk, gf.size - off);
-            if (!disc.read(gf.lba, off, n, buf.data())) return fail("read error in " + file_name(files.chd));
+            if (!disc.read(gf.lba, off, n, buf.data())) return fail_input("game", "read error in " + file_name(files.chd));
             for (u64 i = 0; i + 8 <= n; i += 8) {
                 u64 v = 0;
                 for (int b = 0; b < 8; ++b) v |= u64(buf[i + b]) << (8 * b);  // little-endian block
@@ -588,13 +606,13 @@ bool run(const Files& files) {
     fs::create_directories(tmp);
     {
         Fatx fx;
-        if (!fx.open(img)) return fail("the built game image isn't readable (are these the right files?)");
+        if (!fx.open(img)) return fail_input("game", "the built game image isn't readable (are these the right files?)");
         u64 done = 0;
         if (!fx.extract(fx.root, tmp, done)) return fail("couldn't write the game files (disk full or no permission?)");
     }
     set_status("Verifying", 0.97f);
     if (const std::string s = sha1_file((tmp / "vc3.xbe").string()); s != kXbeSha1)
-        return fail("the extracted vc3.xbe has SHA-1 " + s + ", expected " + kXbeSha1);
+        return fail_input("game", "the extracted vc3.xbe has SHA-1 " + s + ", expected " + kXbeSha1);
     fs::remove_all("work/fs.old", ec);
     if (fs::exists("work/fs")) fs::rename("work/fs", "work/fs.old", ec);
     fs::rename(tmp, "work/fs", ec);

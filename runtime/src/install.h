@@ -10,6 +10,7 @@
 // must then match the one the code was recompiled from.
 #pragma once
 #include <atomic>
+#include <cstdio>
 #include <mutex>
 #include <string>
 
@@ -43,5 +44,8 @@ struct Progress {
 Progress& progress();
 void start(const Files& f);  // into location()
 bool run(const Files& f);
+// RecompLauncher's setup step (vc3 --prepare): each step also goes to `out` as "progress <0..1> <text>", and a
+// file that is wrong as "wrong-input <id> <reason>" (id "pic": vcop3.zip, "game": the CHD) before the reason.
+void set_progress_out(std::FILE* out);
 
 }  // namespace vc3::install

@@ -84,6 +84,7 @@
     {"Loudness of the sound effects and voices, relative to the master volume.", "Volume des effets sonores et des voix, par rapport au volume général."},
     {"Updates", "Mises à jour"},
     {"Check for updates", "Rechercher les mises à jour"},
+    {"RecompLauncher keeps the program up to date.", "RecompLauncher tient le programme à jour."},
     {"When the program starts, look on GitHub for a newer version. If there is one, its changes are shown and you choose whether to update (only the program is replaced: the installed game, settings and saves stay as they are).", "Au lancement du programme, recherche une version plus récente sur GitHub. S'il y en a une, ses nouveautés sont affichées et vous choisissez de mettre à jour ou non (seul le programme est remplacé : le jeu installé, les paramètres et les sauvegardes restent tels quels)."},
     {"Game", "Jeu"},
     {"Free play", "Parties gratuites"},

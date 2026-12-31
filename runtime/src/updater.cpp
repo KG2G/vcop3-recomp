@@ -513,6 +513,7 @@ void install() {
 }  // namespace
 
 void start_check() {
+    if (platform::recomplauncher()) return;  // (RecompLauncher installs and updates the program itself)
     State idle = State::kIdle;
     if (!g_state.compare_exchange_strong(idle, State::kChecking)) return;
     std::thread(check).detach();

@@ -15,7 +15,14 @@ std::filesystem::path program_dir();
 // The default data folder, computed without creating it (SDL_GetPrefPath creates it, which would
 // leave an empty folder behind for installs that live elsewhere): Windows
 // %APPDATA%\vcop3-recomp\vcop3-recomp, Linux $XDG_DATA_HOME (~/.local/share)/vcop3-recomp/vcop3-recomp.
+// (Under RecompLauncher: its data folder, see launcher_data_dir.)
 std::filesystem::path user_data_dir();
+// RecompLauncher (recomplauncher.json in the release): it sets RECOMPLAUNCHER=1 for every program it starts,
+// and RECOMPLAUNCHER_DATA to the game's data folder there ({install}/recompdata), where everything this program
+// writes belongs then -- settings.ini, work/ (the installed game, saves, caches) and vc3.log. It installs and
+// updates the program itself. Started any other way, neither is set and nothing changes.
+bool recomplauncher();
+std::filesystem::path launcher_data_dir();  // empty if not set
 #ifdef _WIN32
 // Set an open file's size without writing the new part: marked sparse first (unwritten
 // parts take no space and read as zeros, like Linux), then the end moved.

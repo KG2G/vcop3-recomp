@@ -43,7 +43,22 @@ std::filesystem::path program_dir() {
     return p.empty() ? std::filesystem::current_path() : p.parent_path();
 }
 
+bool recomplauncher() {
+    const char* e = std::getenv("RECOMPLAUNCHER");
+    return e && !std::strcmp(e, "1");
+}
+
+std::filesystem::path launcher_data_dir() {
+#ifdef _WIN32
+    const wchar_t* d = _wgetenv(L"RECOMPLAUNCHER_DATA");  // (wide: a folder name's letters outside the ANSI code page)
+#else
+    const char* d = std::getenv("RECOMPLAUNCHER_DATA");
+#endif
+    return d && *d ? std::filesystem::path(d) : std::filesystem::path();
+}
+
 std::filesystem::path user_data_dir() {
+    if (const std::filesystem::path d = launcher_data_dir(); !d.empty()) return d;
 #ifdef _WIN32
     const char* base = std::getenv("APPDATA");
     const std::filesystem::path root = base && *base ? std::filesystem::path(base) : std::filesystem::current_path();

@@ -858,8 +858,8 @@ void game_files_page(SDL_Window* win, float label_w) {
                                    install::program_dir().c_str(), false);
         ImGui::PopID();
     }
-    // Install location
-    {
+    // Install location (not under RecompLauncher: everything stays in its data folder)
+    if (platform::launcher_data_dir().empty()) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("Install to"));
         ImGui::SameLine(label_w);
@@ -1712,6 +1712,13 @@ bool run() {
                 section = o.section;
                 ImGui::Spacing();
                 if (page.sections.size() > 1) ImGui::SeparatorText(tr(section));
+            }
+            if (!std::strcmp(o.key, "check_updates") && platform::recomplauncher()) {  // (updates come from RecompLauncher)
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(tr(o.label));
+                ImGui::SameLine(label_w);
+                ImGui::TextDisabled("%s", tr("RecompLauncher keeps the program up to date."));
+                continue;
             }
             const bool locked = settings::overridden(o.key);
             const std::string cur = settings::get(o.key);

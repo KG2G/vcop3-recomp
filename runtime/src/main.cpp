@@ -1,6 +1,8 @@
 // vc3 — runs the recompiled Virtua Cop 3 executable.
 //
 //   vc3 [path/to/vc3.xbe] [--headless] [--launcher | --no-launcher] [--no-settings]
+//   vc3 --install <vcop3.zip> <gdx-0003b.chd>      (import the game files)
+//   vc3 --prepare --pic=<vcop3.zip> --chd=<gdx-0003b.chd>   (the same, as RecompLauncher's setup step)
 //
 // The launcher (settings window) shows first unless the settings say to skip it or
 // --no-launcher is given; --launcher shows it regardless. --no-settings ignores the
@@ -10,6 +12,8 @@
 #include <fcntl.h>
 #ifndef _WIN32
 #include <unistd.h>
+#else
+#include <io.h>  // (_dup: the setup step's stdout)
 #endif
 
 #include <algorithm>
@@ -99,6 +103,8 @@ int main(int argc, char** argv) {
     std::string xbe_path = "work/fs/vc3.xbe";
     bool headless = false, want_launcher = false, no_launcher = false, no_settings = false;
     std::string install_pic, install_chd;
+    bool prepare = false;  // RecompLauncher's setup step (below)
+    const auto u8 = [](const char* a) { const auto u = std::filesystem::absolute(a).u8string(); return std::string(u.begin(), u.end()); };
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--headless")) headless = true;
         else if (!std::strcmp(argv[i], "--launcher")) want_launcher = true;
@@ -107,10 +113,15 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--install") && i + 2 < argc) {
             // vc3 --install <vcop3.zip | 317-0354-com.data> <gdx-0003b.chd>: import the game files
             // (UTF-8, like the launcher's picked paths: argv is in the ANSI code page on Windows)
-            const auto u8 = [](const char* a) { const auto u = std::filesystem::absolute(a).u8string(); return std::string(u.begin(), u.end()); };
             install_pic = u8(argv[++i]);
             install_chd = u8(argv[++i]);
         }
+        // vc3 --prepare [--pic=<vcop3.zip>] [--chd=<gdx-0003b.chd>]: RecompLauncher's setup step (recomplauncher.json).
+        // The same import, without a window, saying how far it is on stdout; an installed game is left as it is
+        // (every new release runs the step again, and RecompLauncher may not pass the files then).
+        else if (!std::strcmp(argv[i], "--prepare")) prepare = true;
+        else if (!std::strncmp(argv[i], "--pic=", 6)) install_pic = u8(argv[i] + 6);
+        else if (!std::strncmp(argv[i], "--chd=", 6)) install_chd = u8(argv[i] + 6);
         else xbe_path = std::filesystem::absolute(argv[i]).string();  // before any chdir below
     }
     // Game data and state live under work/ in a data folder: the current directory or the
@@ -119,7 +130,12 @@ int main(int argc, char** argv) {
     if (!no_settings) settings::load();
     i18n::set_language(settings::get("menu_language"));  // (the pause menu's texts)
     pause_menu::set_saving(!no_settings);  // (the pause menu saves its changes to settings.ini)
-    if (!no_settings && !settings::get("install_dir").empty()) {
+    if (const auto rl = platform::launcher_data_dir(); !rl.empty()) {
+        std::error_code ec;  // RecompLauncher's data folder (as a path: its name may have any letters)
+        std::filesystem::create_directories(rl, ec);
+        std::filesystem::current_path(rl, ec);
+        if (ec) std::fprintf(stderr, "[main] can't use RecompLauncher's data folder: %s\n", ec.message().c_str());
+    } else if (!no_settings && !settings::get("install_dir").empty()) {
         install::use_location(settings::get("install_dir"));  // the player's chosen folder
     } else if (!std::filesystem::exists("work/fs")) {
         std::error_code ec;
@@ -136,8 +152,38 @@ int main(int argc, char** argv) {
         if (!found) install::use_location(install::default_location());
     }
     if (no_settings || settings::get("install_dir").empty()) install::set_default_location(std::filesystem::current_path().string());
+    // The setup step's progress goes to stdout as it was given (the log takes stdout over below).
+    std::FILE* prepare_out = nullptr;
+    if (prepare) {
+#ifdef _WIN32
+        const int fd = _fileno(stdout) >= 0 ? _dup(_fileno(stdout)) : -1;
+        prepare_out = fd >= 0 ? _fdopen(fd, "w") : nullptr;
+#else
+        const int fd = dup(STDOUT_FILENO);
+        prepare_out = fd >= 0 ? fdopen(fd, "w") : nullptr;
+#endif
+    }
     // The log: in the data folder, with everything else (a player's own install folder is portable).
     if (!getenv("VC3_NO_LOG")) log::start(std::filesystem::current_path().string());
+    if (prepare) {
+        install::set_progress_out(prepare_out ? prepare_out : stdout);
+        std::FILE* out = prepare_out ? prepare_out : stdout;
+        if (install::installed()) {
+            std::fprintf(out, "progress 1 Already built\n");
+            std::fflush(out);
+            log::end("already installed");
+            return 0;
+        }
+        if (install_pic.empty() || install_chd.empty()) {
+            std::fprintf(out, "The game isn't installed yet: pick your vcop3.zip and gdx-0003b.chd.\n");
+            std::fflush(out);
+            log::end("game files not given");
+            return 1;
+        }
+        const bool ok = install::run({install_pic, install_chd});
+        log::end(ok ? "game files installed" : "install failed");
+        return ok ? 0 : 1;
+    }
     if (!install_pic.empty()) return install::run({install_pic, install_chd}) ? 0 : 1;
 
     if (vc3_func_table_size == 0) {
@@ -170,8 +216,10 @@ int main(int argc, char** argv) {
 #endif
     // Settings, and the launcher to change them (before anything reads the options).
     if (!no_settings) {
+        // (Under RecompLauncher, Play goes straight into the game once it is installed: RecompLauncher has the settings.)
         const bool show = !headless && !no_launcher &&
-                          (want_launcher || settings::get("skip_launcher") != "1" || !install::installed());
+                          (want_launcher || (settings::get("skip_launcher") != "1" && !platform::recomplauncher()) ||
+                           !install::installed());
         if (show) {
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
                 std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());

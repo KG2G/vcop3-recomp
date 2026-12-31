@@ -4,6 +4,7 @@
 // puts it in place of the running program and restarts it. The installed game files, settings,
 // saves and shader caches are left as they are: nothing is reinstalled or rebuilt.
 // Setting "check_updates" (VC3_CHECK_UPDATES): check when the program starts (default on).
+// Never under RecompLauncher (RECOMPLAUNCHER=1): it installs and updates the program itself.
 #pragma once
 #include <filesystem>
 #include <string>

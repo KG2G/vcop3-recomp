@@ -379,6 +379,7 @@ const std::vector<Option>& options() { return kOptions; }
 //   2. through location.txt in the per-user folder (one line, the folder's path), for a folder
 //      anywhere else -- the only thing left in the per-user folder then;
 //   3. otherwise the per-user folder.
+// Under RecompLauncher it is always RecompLauncher's data folder (platform::user_data_dir is that folder then).
 namespace {
 namespace fs = std::filesystem;
 std::string g_file;  // the settings file in use (set by load())
@@ -411,6 +412,7 @@ bool same_dir(const fs::path& a, const fs::path& b) {
 }
 std::string locate() {
     std::error_code ec;
+    if (!platform::launcher_data_dir().empty()) return u8s(default_file());
     const fs::path beside = platform::program_dir() / "settings.ini";
     if (fs::exists(beside, ec)) return u8s(beside);
     if (std::ifstream pf{pointer_file()}) {
