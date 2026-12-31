@@ -138,23 +138,23 @@
       "defaults": { "menu_language": "auto" }
     },
     {
-      "id": "p1_aim", "label": "Player 1 Aims With", "group": "Controls",
+      "id": "p1_aim", "label": "Player 1 Aiming Device", "group": "Controls",
       "help": "On a handheld or with only a gamepad, pick a stick. Light guns and more are in the recomp's own launcher.",
       "choices": [
-        { "label": "Mouse", "set": { "p1_aim": "mouse" } },
+        { "label": "System mouse", "set": { "p1_aim": "mouse" } },
         { "label": "Gamepad (left stick)", "set": { "p1_aim": "pad_left" } },
         { "label": "Gamepad (right stick)", "set": { "p1_aim": "pad" } }
       ],
       "defaults": { "p1_aim": "mouse" }
     },
     {
-      "id": "p2_aim", "label": "Player 2 Aims With", "group": "Controls",
+      "id": "p2_aim", "label": "Player 2 Aiming Device", "group": "Controls",
       "help": "A second gamepad, or the mouse while player 1 uses a gamepad.",
       "choices": [
-        { "label": "Gamepad (right stick)", "set": { "p2_aim": "pad" } },
+        { "label": "System mouse", "set": { "p2_aim": "mouse" } },
         { "label": "Gamepad (left stick)", "set": { "p2_aim": "pad_left" } },
-        { "label": "Mouse", "set": { "p2_aim": "mouse" } },
-        { "label": "Nobody (one player)", "set": { "p2_aim": "none" } }
+        { "label": "Gamepad (right stick)", "set": { "p2_aim": "pad" } },
+        { "label": "None (player off)", "set": { "p2_aim": "none" } }
       ],
       "defaults": { "p2_aim": "pad" }
     },
