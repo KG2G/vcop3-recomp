@@ -9,6 +9,7 @@ vc3 [options]
 | Option | Effect |
 |---|---|
 | `--install <vcop3.zip> <gdx-0003b.chd>` | Install the game from your own files and exit (no window). The first file can also be the loose `317-0354-com.data`. Both are checked by SHA-1. |
+| `--prepare --pic=<vcop3.zip> --chd=<gdx-0003b.chd>` | The same install as RecompLauncher's setup step: prints `progress <0-1> <text>` lines, and `wrong-input <pic or game> <reason>` for a wrong file. If the game is already installed it only prints `progress 1 Already built` (the files can then be left out). |
 | `--launcher` | Always open the launcher, even if it was set to be skipped. |
 | `--no-launcher` | Start the game straight away (the launcher still opens if the game isn't installed). |
 | `--no-settings` | Ignore `settings.ini` and use the defaults (environment variables still apply). |
@@ -113,6 +114,7 @@ so recoil guns, rumble and lamp tools can react:
 
 | Variable | Effect |
 |---|---|
+| `RECOMPLAUNCHER`, `RECOMPLAUNCHER_DATA` | Set by [RecompLauncher](https://recomplauncher.com/game/vcop3-recomp) (`recomplauncher.json` in each release). Everything (`settings.ini`, `work/`, `vc3.log`) goes in `RECOMPLAUNCHER_DATA`; the launcher window is skipped once the game is installed (`--launcher` still opens it), and the program never checks for updates (RecompLauncher installs them). |
 | `VC3_VK_DEVICE` | Vulkan: index of the graphics card to use (`0`, `1`, ...), when there are several. |
 | `VC3_VK_VALIDATION` | Vulkan: `1` enables the validation layer (needs it installed; for reporting renderer bugs). |
 | `VC3_WIDE_AIM` | `0` aims only in the 4:3 middle of a widescreen picture, as on the arcade (by default the whole picture, side areas included). |

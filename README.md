@@ -1,5 +1,7 @@
 # Virtua Cop 3 Recompiled
 
+<a href="https://recomplauncher.com/game/vcop3-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A static recompilation of **Virtua Cop 3** (Sega Chihiro arcade, 2003) to native x86-64 code,
 with a small runtime that stands in for the Chihiro hardware: the Xbox kernel, the NV2A GPU
 (rendered with OpenGL 4.5 or Vulkan 1.3), the APU, the JVS I/O board and the media board.
