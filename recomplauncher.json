@@ -8,177 +8,2536 @@
       "id": "game",
       "role": "game",
       "label": "Your Virtua Cop 3 GD-ROM (gdx-0003b.chd, from the MAME set)",
-      "formats": [{ "type": "file", "extensions": ["chd"] }]
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "chd"
+          ]
+        }
+      ]
     },
     {
       "id": "pic",
       "role": "key",
       "label": "Your vcop3.zip from the same MAME set (or its 317-0354-com.data)",
       "help": "The security chip data that unlocks the disc.",
-      "formats": [{ "type": "file", "extensions": ["zip", "data"] }]
-    }
-  ],
-  "start": {
-    "program": ["VirtuaCop3-recomp-windows-x64.exe", "VirtuaCop3-recomp-x86_64.AppImage"],
-    "opens": "game"
-  },
-  "prepare": {
-    "program": ["VirtuaCop3-recomp-windows-x64.exe", "VirtuaCop3-recomp-x86_64.AppImage"],
-    "args": ["--prepare", "--pic={input:pic}", "--chd={input:game}"],
-    "label": "Checks your files and builds the game from your GD-ROM",
-    "done": ["{data}/work/fs/vc3.xbe"],
-    "keeps_copy": true
-  },
-  "config": [
-    { "id": "main", "format": "ini", "file": [{ "path": "{data}/settings.ini" }] }
-  ],
-  "settings": [
-    {
-      "id": "res_scale", "label": "Resolution", "group": "Graphics",
-      "help": "The 3D resolution as a multiple of the original 640x480. Match display picks the one closest to your screen.",
-      "choices": [
-        { "label": "Match display", "set": { "res_scale": "auto" } },
-        { "label": "1x (640x480)", "set": { "res_scale": "1" } },
-        { "label": "2x", "set": { "res_scale": "2" } },
-        { "label": "3x", "set": { "res_scale": "3" } },
-        { "label": "4x", "set": { "res_scale": "4" } },
-        { "label": "6x", "set": { "res_scale": "6" } },
-        { "label": "8x", "set": { "res_scale": "8" } }
-      ],
-      "defaults": { "res_scale": "auto" }
-    },
-    {
-      "id": "widescreen", "label": "Aspect Ratio", "group": "Graphics",
-      "help": "Widescreen shows more of the scene at the sides; aiming stays exact.",
-      "choices": [
-        { "label": "Match display", "set": { "widescreen": "auto" } },
-        { "label": "4:3 (original)", "set": { "widescreen": "0" } },
-        { "label": "16:9", "set": { "widescreen": "16:9" } },
-        { "label": "16:10", "set": { "widescreen": "16:10" } },
-        { "label": "21:9", "set": { "widescreen": "21:9" } }
-      ],
-      "defaults": { "widescreen": "auto" }
-    },
-    {
-      "id": "smaa", "label": "Anti-Aliasing (SMAA)", "group": "Graphics",
-      "help": "Smooths jagged edges. Higher presets cost a little more GPU time.",
-      "choices": [
-        { "label": "Off", "set": { "smaa": "off" } },
-        { "label": "Low", "set": { "smaa": "low" } },
-        { "label": "Medium", "set": { "smaa": "medium" } },
-        { "label": "High", "set": { "smaa": "high" } },
-        { "label": "Ultra", "set": { "smaa": "ultra" } }
-      ],
-      "defaults": { "smaa": "off" }
-    },
-    {
-      "id": "fullscreen", "label": "Display Mode", "group": "Display",
-      "help": "F11 or Alt+Enter switches while playing.",
-      "choices": [
-        { "label": "Fullscreen", "set": { "fullscreen": "1" } },
-        { "label": "Windowed", "set": { "fullscreen": "0" } }
-      ],
-      "defaults": { "fullscreen": "1" }
-    },
-    {
-      "id": "vsync", "label": "Vertical Sync", "group": "Display",
-      "help": "Waits for the display refresh, so there's no tearing. Leave it on unless you need it off.",
-      "choices": [
-        { "label": "On", "set": { "vsync": "1" } },
-        { "label": "Off", "set": { "vsync": "0" } }
-      ],
-      "defaults": { "vsync": "1" }
-    },
-    {
-      "id": "crosshair", "label": "Crosshair", "group": "Display",
-      "help": "A crosshair at each player's aim point while they play.",
-      "choices": [
-        { "label": "Both players", "set": { "crosshair": "on" } },
-        { "label": "Player 1 only", "set": { "crosshair": "p1" } },
-        { "label": "Player 2 only", "set": { "crosshair": "p2" } },
-        { "label": "Off", "set": { "crosshair": "off" } }
-      ],
-      "defaults": { "crosshair": "on" }
-    },
-    {
-      "id": "difficulty", "label": "Difficulty", "group": "Game",
-      "help": "Sets enemy speed, lives, enemy size and aim forgiveness together. Normal is the game's factory setting.",
-      "choices": [
-        { "label": "Very easy", "set": { "difficulty_preset": "very_easy", "difficulty": "0", "life": "5", "collision": "5", "gun_looseness": "9" } },
-        { "label": "Easy", "set": { "difficulty_preset": "easy", "difficulty": "1", "life": "4", "collision": "4", "gun_looseness": "7" } },
-        { "label": "Normal", "set": { "difficulty_preset": "normal", "difficulty": "2", "life": "3", "collision": "3", "gun_looseness": "5" } },
-        { "label": "Hard", "set": { "difficulty_preset": "hard", "difficulty": "3", "life": "3", "collision": "2", "gun_looseness": "3" } },
-        { "label": "Very hard", "set": { "difficulty_preset": "very_hard", "difficulty": "4", "life": "2", "collision": "2", "gun_looseness": "1" } },
-        { "label": "Impossible", "set": { "difficulty_preset": "impossible", "difficulty": "4", "life": "1", "collision": "1", "gun_looseness": "0" } },
-        { "label": "Custom (set in the recomp's own launcher)", "set": { "difficulty_preset": "custom" } }
-      ],
-      "defaults": { "difficulty_preset": "normal", "difficulty": "2", "life": "3", "collision": "3", "gun_looseness": "5" }
-    },
-    {
-      "id": "freeplay", "label": "Free Play", "group": "Game",
-      "help": "Start and continue without coins.",
-      "choices": [
-        { "label": "Off (coins)", "set": { "freeplay": "0" } },
-        { "label": "On", "set": { "freeplay": "1" } }
-      ],
-      "defaults": { "freeplay": "0" }
-    },
-    {
-      "id": "language", "label": "Language", "group": "Game",
-      "help": "The menus' language. Japanese plays the original Japanese version of the game.",
-      "choices": [
-        { "label": "System", "set": { "menu_language": "auto" } },
-        { "label": "English", "set": { "menu_language": "en" } },
-        { "label": "Deutsch", "set": { "menu_language": "de" } },
-        { "label": "Français", "set": { "menu_language": "fr" } },
-        { "label": "Español", "set": { "menu_language": "es" } },
-        { "label": "Italiano", "set": { "menu_language": "it" } },
-        { "label": "日本語", "set": { "menu_language": "ja" } }
-      ],
-      "defaults": { "menu_language": "auto" }
-    },
-    {
-      "id": "p1_aim", "label": "Player 1 Aiming Device", "group": "Controls",
-      "help": "Automatic: the mouse and your gamepad both aim. Light guns and more are in the recomp's own launcher.",
-      "choices": [
-        { "label": "Automatic (mouse or gamepad)", "set": { "p1_aim": "mouse" } },
-        { "label": "Gamepad (left stick)", "set": { "p1_aim": "pad_left" } },
-        { "label": "Gamepad (right stick)", "set": { "p1_aim": "pad" } }
-      ],
-      "defaults": { "p1_aim": "mouse" }
-    },
-    {
-      "id": "p2_aim", "label": "Player 2 Aiming Device", "group": "Controls",
-      "help": "A second gamepad, or the mouse while player 1 uses a gamepad.",
-      "choices": [
-        { "label": "System mouse", "set": { "p2_aim": "mouse" } },
-        { "label": "Gamepad (left stick)", "set": { "p2_aim": "pad_left" } },
-        { "label": "Gamepad (right stick)", "set": { "p2_aim": "pad" } },
-        { "label": "None (player off)", "set": { "p2_aim": "none" } }
-      ],
-      "defaults": { "p2_aim": "pad" }
-    },
-    {
-      "id": "start_with", "label": "Start With", "group": "Launcher", "in": "args",
-      "help": "The recomp's own launcher has netplay, controls and every other setting.",
-      "choices": [
-        { "label": "The game", "args": [] },
-        { "label": "The recomp's own launcher", "args": ["--launcher"] }
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip",
+            "data"
+          ]
+        }
       ]
     }
   ],
-  "saves": ["{data}/work/hdd", "{data}/settings.ini"],
+  "start": {
+    "program": [
+      "VirtuaCop3-recomp-windows-x64.exe",
+      "VirtuaCop3-recomp-x86_64.AppImage"
+    ],
+    "opens": "game"
+  },
+  "prepare": {
+    "program": [
+      "VirtuaCop3-recomp-windows-x64.exe",
+      "VirtuaCop3-recomp-x86_64.AppImage"
+    ],
+    "args": [
+      "--prepare",
+      "--pic={input:pic}",
+      "--chd={input:game}"
+    ],
+    "label": "Checks your files and builds the game from your GD-ROM",
+    "done": [
+      "{data}/work/fs/vc3.xbe"
+    ],
+    "keeps_copy": true
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/settings.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Graphics",
+      "help": "Vulkan (default on Windows) or OpenGL (default on Linux). Try the other one if a scene looks wrong or stutters.",
+      "choices": [
+        {
+          "label": "OpenGL",
+          "set": {
+            "renderer": "opengl"
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "renderer": "vulkan"
+          }
+        }
+      ]
+    },
+    {
+      "id": "res_scale",
+      "label": "Resolution",
+      "group": "Graphics",
+      "help": "The 3D resolution as a multiple of the original 640x480. Match display picks the one closest to your screen.",
+      "choices": [
+        {
+          "label": "Match display",
+          "set": {
+            "res_scale": "auto"
+          }
+        },
+        {
+          "label": "1x (640x480)",
+          "set": {
+            "res_scale": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "res_scale": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "res_scale": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "res_scale": "4"
+          }
+        },
+        {
+          "label": "6x",
+          "set": {
+            "res_scale": "6"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "res_scale": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "res_scale": "auto"
+      }
+    },
+    {
+      "id": "widescreen",
+      "label": "Aspect Ratio",
+      "group": "Graphics",
+      "help": "Widescreen shows more of the scene at the sides; aiming stays exact.",
+      "choices": [
+        {
+          "label": "Match display",
+          "set": {
+            "widescreen": "auto"
+          }
+        },
+        {
+          "label": "4:3 (original)",
+          "set": {
+            "widescreen": "0"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "widescreen": "16:9"
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "widescreen": "16:10"
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "widescreen": "21:9"
+          }
+        }
+      ],
+      "defaults": {
+        "widescreen": "auto"
+      }
+    },
+    {
+      "id": "wide_hud",
+      "label": "HUD in Widescreen",
+      "group": "Graphics",
+      "help": "Where the score, ammo and lives panels sit in widescreen.",
+      "choices": [
+        {
+          "label": "At the edges",
+          "set": {
+            "wide_hud": "1"
+          }
+        },
+        {
+          "label": "In the 4:3 area",
+          "set": {
+            "wide_hud": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "wide_hud": "1"
+      }
+    },
+    {
+      "id": "anisotropic",
+      "label": "Anisotropic Filtering",
+      "group": "Graphics",
+      "help": "Sharper textures on floors, roads and walls seen at an angle.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anisotropic": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anisotropic": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anisotropic": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anisotropic": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "anisotropic": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic": "16"
+      }
+    },
+    {
+      "id": "smaa",
+      "label": "Anti-Aliasing (SMAA)",
+      "group": "Graphics",
+      "help": "Smooths jagged edges. Higher presets cost a little more GPU time.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "smaa": "off"
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "smaa": "low"
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "smaa": "medium"
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "smaa": "high"
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "smaa": "ultra"
+          }
+        }
+      ],
+      "defaults": {
+        "smaa": "off"
+      }
+    },
+    {
+      "id": "haze",
+      "label": "Haze / Blur Effect",
+      "group": "Graphics",
+      "help": "The heat haze and blur in some sections. On is arcade accurate.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "haze": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "haze": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "haze": "0"
+      }
+    },
+    {
+      "id": "arcade_timing",
+      "label": "Arcade Scene Timing",
+      "group": "Graphics",
+      "help": "Some scenes run at the arcade's frame rate, so their timing matches the arcade. Off keeps them at 60. On is arcade accurate.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "arcade_timing": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "arcade_timing": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "arcade_timing": "0"
+      }
+    },
+    {
+      "id": "shader_cache",
+      "label": "Shader Cache",
+      "group": "Graphics",
+      "help": "Keeps the game's shaders on disk so play is smooth. Off stutters whenever a new effect appears.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "shader_cache": "1"
+          }
+        },
+        {
+          "label": "Off (stutters)",
+          "set": {
+            "shader_cache": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "shader_cache": "1"
+      }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Display Mode",
+      "group": "Display",
+      "help": "F11 or Alt+Enter switches while playing.",
+      "choices": [
+        {
+          "label": "Fullscreen",
+          "set": {
+            "fullscreen": "1"
+          }
+        },
+        {
+          "label": "Windowed",
+          "set": {
+            "fullscreen": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "fullscreen": "1"
+      }
+    },
+    {
+      "id": "window_size",
+      "label": "Window Size",
+      "group": "Display",
+      "help": "The window's size when not fullscreen (it can also be resized by dragging).",
+      "when": {
+        "fullscreen": "0"
+      },
+      "choices": [
+        {
+          "label": "640x480",
+          "set": {
+            "window_size": "640x480"
+          }
+        },
+        {
+          "label": "960x720",
+          "set": {
+            "window_size": "960x720"
+          }
+        },
+        {
+          "label": "1280x960",
+          "set": {
+            "window_size": "1280x960"
+          }
+        },
+        {
+          "label": "1280x720",
+          "set": {
+            "window_size": "1280x720"
+          }
+        },
+        {
+          "label": "1600x900",
+          "set": {
+            "window_size": "1600x900"
+          }
+        },
+        {
+          "label": "1920x1080",
+          "set": {
+            "window_size": "1920x1080"
+          }
+        },
+        {
+          "label": "2560x1440",
+          "set": {
+            "window_size": "2560x1440"
+          }
+        },
+        {
+          "label": "3840x2160",
+          "set": {
+            "window_size": "3840x2160"
+          }
+        }
+      ],
+      "defaults": {
+        "window_size": "1280x720"
+      }
+    },
+    {
+      "id": "gamma",
+      "label": "Gamma",
+      "group": "Display",
+      "help": "Brightens (above 1.0) or darkens the mid-tones; black stays black. The best first choice if the picture looks too dark.",
+      "choices": [
+        {
+          "label": "0.8",
+          "set": {
+            "gamma": "0.8"
+          }
+        },
+        {
+          "label": "0.9",
+          "set": {
+            "gamma": "0.9"
+          }
+        },
+        {
+          "label": "1.0 (original)",
+          "set": {
+            "gamma": "1"
+          }
+        },
+        {
+          "label": "1.1",
+          "set": {
+            "gamma": "1.1"
+          }
+        },
+        {
+          "label": "1.2",
+          "set": {
+            "gamma": "1.2"
+          }
+        },
+        {
+          "label": "1.3",
+          "set": {
+            "gamma": "1.3"
+          }
+        },
+        {
+          "label": "1.4",
+          "set": {
+            "gamma": "1.4"
+          }
+        },
+        {
+          "label": "1.5",
+          "set": {
+            "gamma": "1.5"
+          }
+        },
+        {
+          "label": "1.6",
+          "set": {
+            "gamma": "1.6"
+          }
+        }
+      ],
+      "defaults": {
+        "gamma": "1"
+      }
+    },
+    {
+      "id": "contrast",
+      "label": "Contrast",
+      "group": "Display",
+      "help": "The difference between dark and bright parts of the picture.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "80%",
+          "set": {
+            "contrast": "0.8"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "contrast": "0.9"
+          }
+        },
+        {
+          "label": "100% (original)",
+          "set": {
+            "contrast": "1"
+          }
+        },
+        {
+          "label": "110%",
+          "set": {
+            "contrast": "1.1"
+          }
+        },
+        {
+          "label": "120%",
+          "set": {
+            "contrast": "1.2"
+          }
+        },
+        {
+          "label": "130%",
+          "set": {
+            "contrast": "1.3"
+          }
+        }
+      ],
+      "defaults": {
+        "contrast": "1"
+      }
+    },
+    {
+      "id": "brightness",
+      "label": "Brightness",
+      "group": "Display",
+      "help": "Raises or lowers the whole picture; blacks turn grey when raised, so try Gamma first.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "-10",
+          "set": {
+            "brightness": "-0.1"
+          }
+        },
+        {
+          "label": "-5",
+          "set": {
+            "brightness": "-0.05"
+          }
+        },
+        {
+          "label": "0 (original)",
+          "set": {
+            "brightness": "0"
+          }
+        },
+        {
+          "label": "+5",
+          "set": {
+            "brightness": "0.05"
+          }
+        },
+        {
+          "label": "+10",
+          "set": {
+            "brightness": "0.1"
+          }
+        },
+        {
+          "label": "+15",
+          "set": {
+            "brightness": "0.15"
+          }
+        },
+        {
+          "label": "+20",
+          "set": {
+            "brightness": "0.2"
+          }
+        }
+      ],
+      "defaults": {
+        "brightness": "0"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "Vertical Sync",
+      "group": "Display",
+      "help": "Waits for the display refresh, so there's no tearing. Leave it on unless you need it off.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "1"
+      },
+      "advanced": true
+    },
+    {
+      "id": "crosshair",
+      "label": "Crosshair",
+      "group": "Display",
+      "help": "A crosshair at each player's aim point while they play.",
+      "choices": [
+        {
+          "label": "Both players",
+          "set": {
+            "crosshair": "on"
+          }
+        },
+        {
+          "label": "Player 1 only",
+          "set": {
+            "crosshair": "p1"
+          }
+        },
+        {
+          "label": "Player 2 only",
+          "set": {
+            "crosshair": "p2"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "crosshair": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "crosshair": "on"
+      }
+    },
+    {
+      "id": "crosshair_style",
+      "label": "Crosshair Style",
+      "group": "Display",
+      "help": "Standard: a crosshair in each player's color. Game cursor: the game's own aiming rings from its menus. Custom images are set in the recomp's own launcher.",
+      "choices": [
+        {
+          "label": "Standard",
+          "set": {
+            "crosshair_style": "standard"
+          }
+        },
+        {
+          "label": "Game cursor",
+          "set": {
+            "crosshair_style": "game"
+          }
+        }
+      ],
+      "defaults": {
+        "crosshair_style": "standard"
+      }
+    },
+    {
+      "id": "crosshair_size",
+      "label": "Crosshair Size",
+      "group": "Display",
+      "help": "100% is 5% of the screen's height across.",
+      "choices": [
+        {
+          "label": "50%",
+          "set": {
+            "crosshair_size": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "crosshair_size": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "crosshair_size": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "crosshair_size": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "crosshair_size": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "crosshair_size": "2"
+          }
+        },
+        {
+          "label": "250%",
+          "set": {
+            "crosshair_size": "2.5"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "crosshair_size": "3"
+          }
+        }
+      ],
+      "defaults": {
+        "crosshair_size": "1"
+      }
+    },
+    {
+      "id": "crosshair_color_p1",
+      "label": "Player 1 Crosshair Color",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Red",
+          "set": {
+            "crosshair_color_p1": "ff2828"
+          }
+        },
+        {
+          "label": "Blue",
+          "set": {
+            "crosshair_color_p1": "288cff"
+          }
+        },
+        {
+          "label": "Green",
+          "set": {
+            "crosshair_color_p1": "28dc3c"
+          }
+        },
+        {
+          "label": "Yellow",
+          "set": {
+            "crosshair_color_p1": "ffdc28"
+          }
+        },
+        {
+          "label": "Orange",
+          "set": {
+            "crosshair_color_p1": "ff8c1e"
+          }
+        },
+        {
+          "label": "Purple",
+          "set": {
+            "crosshair_color_p1": "b450ff"
+          }
+        },
+        {
+          "label": "Pink",
+          "set": {
+            "crosshair_color_p1": "ff64c8"
+          }
+        },
+        {
+          "label": "Cyan",
+          "set": {
+            "crosshair_color_p1": "28e6e6"
+          }
+        },
+        {
+          "label": "White",
+          "set": {
+            "crosshair_color_p1": "ffffff"
+          }
+        }
+      ],
+      "defaults": {
+        "crosshair_color_p1": "ff2828"
+      }
+    },
+    {
+      "id": "crosshair_color_p2",
+      "label": "Player 2 Crosshair Color",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Red",
+          "set": {
+            "crosshair_color_p2": "ff2828"
+          }
+        },
+        {
+          "label": "Blue",
+          "set": {
+            "crosshair_color_p2": "288cff"
+          }
+        },
+        {
+          "label": "Green",
+          "set": {
+            "crosshair_color_p2": "28dc3c"
+          }
+        },
+        {
+          "label": "Yellow",
+          "set": {
+            "crosshair_color_p2": "ffdc28"
+          }
+        },
+        {
+          "label": "Orange",
+          "set": {
+            "crosshair_color_p2": "ff8c1e"
+          }
+        },
+        {
+          "label": "Purple",
+          "set": {
+            "crosshair_color_p2": "b450ff"
+          }
+        },
+        {
+          "label": "Pink",
+          "set": {
+            "crosshair_color_p2": "ff64c8"
+          }
+        },
+        {
+          "label": "Cyan",
+          "set": {
+            "crosshair_color_p2": "28e6e6"
+          }
+        },
+        {
+          "label": "White",
+          "set": {
+            "crosshair_color_p2": "ffffff"
+          }
+        }
+      ],
+      "defaults": {
+        "crosshair_color_p2": "288cff"
+      }
+    },
+    {
+      "id": "sinden_border",
+      "label": "Sinden Lightgun Border",
+      "group": "Display",
+      "help": "A white border that Sinden lightguns need. Play fullscreen and aim with the system mouse.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "sinden_border": "0"
+          }
+        },
+        {
+          "label": "1%",
+          "set": {
+            "sinden_border": "1"
+          }
+        },
+        {
+          "label": "1.5%",
+          "set": {
+            "sinden_border": "1.5"
+          }
+        },
+        {
+          "label": "2%",
+          "set": {
+            "sinden_border": "2"
+          }
+        },
+        {
+          "label": "3%",
+          "set": {
+            "sinden_border": "3"
+          }
+        },
+        {
+          "label": "4%",
+          "set": {
+            "sinden_border": "4"
+          }
+        },
+        {
+          "label": "5%",
+          "set": {
+            "sinden_border": "5"
+          }
+        },
+        {
+          "label": "7%",
+          "set": {
+            "sinden_border": "7"
+          }
+        }
+      ],
+      "defaults": {
+        "sinden_border": "0"
+      }
+    },
+    {
+      "id": "audio",
+      "label": "Sound",
+      "group": "Sound",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "audio": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "audio": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "audio": "1"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Master Volume",
+      "group": "Sound",
+      "help": "Loudness of everything the game plays.",
+      "when": {
+        "audio": "1"
+      },
+      "choices": [
+        {
+          "label": "100%",
+          "set": {
+            "volume": "1"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "volume": "0.9"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "volume": "0.8"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "volume": "0.7"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "volume": "0.6"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "volume": "0.5"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "volume": "0.4"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "volume": "0.3"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "volume": "0.2"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "volume": "0.1"
+          }
+        }
+      ],
+      "defaults": {
+        "volume": "1"
+      }
+    },
+    {
+      "id": "music_volume",
+      "label": "Music Volume",
+      "group": "Sound",
+      "help": "The music and the movies, relative to the master volume.",
+      "when": {
+        "audio": "1"
+      },
+      "choices": [
+        {
+          "label": "100%",
+          "set": {
+            "music_volume": "1"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "music_volume": "0.9"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "music_volume": "0.8"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "music_volume": "0.7"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "music_volume": "0.6"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "music_volume": "0.5"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "music_volume": "0.4"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "music_volume": "0.3"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "music_volume": "0.2"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "music_volume": "0.1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "music_volume": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "music_volume": "1"
+      }
+    },
+    {
+      "id": "sfx_volume",
+      "label": "Effects Volume",
+      "group": "Sound",
+      "help": "Sound effects and voices, relative to the master volume.",
+      "when": {
+        "audio": "1"
+      },
+      "choices": [
+        {
+          "label": "100%",
+          "set": {
+            "sfx_volume": "1"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "sfx_volume": "0.9"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "sfx_volume": "0.8"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "sfx_volume": "0.7"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "sfx_volume": "0.6"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "sfx_volume": "0.5"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "sfx_volume": "0.4"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "sfx_volume": "0.3"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "sfx_volume": "0.2"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "sfx_volume": "0.1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "sfx_volume": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "sfx_volume": "1"
+      }
+    },
+    {
+      "id": "difficulty",
+      "label": "Difficulty",
+      "group": "Game",
+      "help": "Sets enemy speed, lives, enemy size and aim forgiveness together. Normal is the game's factory setting.",
+      "choices": [
+        {
+          "label": "Very easy",
+          "set": {
+            "difficulty_preset": "very_easy",
+            "difficulty": "0",
+            "life": "5",
+            "collision": "5",
+            "gun_looseness": "9"
+          }
+        },
+        {
+          "label": "Easy",
+          "set": {
+            "difficulty_preset": "easy",
+            "difficulty": "1",
+            "life": "4",
+            "collision": "4",
+            "gun_looseness": "7"
+          }
+        },
+        {
+          "label": "Normal",
+          "set": {
+            "difficulty_preset": "normal",
+            "difficulty": "2",
+            "life": "3",
+            "collision": "3",
+            "gun_looseness": "5"
+          }
+        },
+        {
+          "label": "Hard",
+          "set": {
+            "difficulty_preset": "hard",
+            "difficulty": "3",
+            "life": "3",
+            "collision": "2",
+            "gun_looseness": "3"
+          }
+        },
+        {
+          "label": "Very hard",
+          "set": {
+            "difficulty_preset": "very_hard",
+            "difficulty": "4",
+            "life": "2",
+            "collision": "2",
+            "gun_looseness": "1"
+          }
+        },
+        {
+          "label": "Impossible",
+          "set": {
+            "difficulty_preset": "impossible",
+            "difficulty": "4",
+            "life": "1",
+            "collision": "1",
+            "gun_looseness": "0"
+          }
+        },
+        {
+          "label": "Custom (set in the recomp's own launcher)",
+          "set": {
+            "difficulty_preset": "custom"
+          }
+        }
+      ],
+      "defaults": {
+        "difficulty_preset": "normal",
+        "difficulty": "2",
+        "life": "3",
+        "collision": "3",
+        "gun_looseness": "5"
+      }
+    },
+    {
+      "id": "freeplay",
+      "label": "Free Play",
+      "group": "Game",
+      "help": "Start and continue without coins.",
+      "choices": [
+        {
+          "label": "Off (coins)",
+          "set": {
+            "freeplay": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "freeplay": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "freeplay": "0"
+      }
+    },
+    {
+      "id": "advertise_sound",
+      "label": "Attract Mode Sound",
+      "group": "Game",
+      "help": "Sound during the attract demo. Test menu selection: whatever the game's test menu says.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Test menu selection",
+          "set": {
+            "advertise_sound": "menu"
+          }
+        },
+        {
+          "label": "On (factory)",
+          "set": {
+            "advertise_sound": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "advertise_sound": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "advertise_sound": "menu"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "The menus' language. The game's subtitles and instructions need the language pack (in the recomp's own launcher). Japanese plays the original Japanese version of the game.",
+      "choices": [
+        {
+          "label": "System",
+          "set": {
+            "menu_language": "auto"
+          }
+        },
+        {
+          "label": "English",
+          "set": {
+            "menu_language": "en"
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "menu_language": "de"
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "menu_language": "fr"
+          }
+        },
+        {
+          "label": "Español",
+          "set": {
+            "menu_language": "es"
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "menu_language": "it"
+          }
+        },
+        {
+          "label": "日本語",
+          "set": {
+            "menu_language": "ja"
+          }
+        },
+        {
+          "label": "한국어",
+          "set": {
+            "menu_language": "ko"
+          }
+        },
+        {
+          "label": "Русский",
+          "set": {
+            "menu_language": "ru"
+          }
+        },
+        {
+          "label": "简体中文",
+          "set": {
+            "menu_language": "zh"
+          }
+        }
+      ],
+      "defaults": {
+        "menu_language": "auto"
+      }
+    },
+    {
+      "id": "cheat_ammo",
+      "label": "Infinite Ammo",
+      "group": "Cheats",
+      "help": "The magazine never runs out; special weapons keep their ammo.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_ammo": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "cheat_ammo": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_ammo": "0"
+      }
+    },
+    {
+      "id": "cheat_lives",
+      "label": "Infinite Lives",
+      "group": "Cheats",
+      "help": "Getting hit doesn't cost a life.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_lives": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "cheat_lives": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_lives": "0"
+      }
+    },
+    {
+      "id": "cheat_slowmo",
+      "label": "Infinite E.S. Slow Motion",
+      "group": "Cheats",
+      "help": "The E.S. gauge (pedal slow motion) never runs down.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_slowmo": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "cheat_slowmo": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_slowmo": "0"
+      }
+    },
+    {
+      "id": "cheat_final",
+      "label": "Start at the Final Stage",
+      "group": "Cheats",
+      "help": "After you press Start, the game goes straight to the final stage.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_final": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "cheat_final": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_final": "0"
+      }
+    },
+    {
+      "id": "cheat_turbo",
+      "label": "Turbo Fire",
+      "group": "Cheats",
+      "help": "Rapid fire with the guns that fire once per pull. Turbo button: hold RB (right shoulder) to keep firing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_turbo": "0"
+          }
+        },
+        {
+          "label": "Hold the trigger",
+          "set": {
+            "cheat_turbo": "1"
+          }
+        },
+        {
+          "label": "Turbo button",
+          "set": {
+            "cheat_turbo": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_turbo": "0"
+      }
+    },
+    {
+      "id": "cheat_fast_forward",
+      "label": "Fast-Forward",
+      "group": "Cheats",
+      "help": "While Tab is held, the game runs this many times as fast.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_fast_forward": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "cheat_fast_forward": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "cheat_fast_forward": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "cheat_fast_forward": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_fast_forward": "0"
+      }
+    },
+    {
+      "id": "cheat_weapon",
+      "label": "Weapon",
+      "group": "Cheats",
+      "help": "Start every mission with this weapon. Change weapon switches to the handgun and back. All weapons: Change weapon steps through every weapon.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "cheat_weapon": "0"
+          }
+        },
+        {
+          "label": "G36C assault rifle",
+          "set": {
+            "cheat_weapon": "3"
+          }
+        },
+        {
+          "label": "MP7 machine gun",
+          "set": {
+            "cheat_weapon": "4"
+          }
+        },
+        {
+          "label": "M4 shotgun",
+          "set": {
+            "cheat_weapon": "5"
+          }
+        },
+        {
+          "label": "M629 magnum",
+          "set": {
+            "cheat_weapon": "6"
+          }
+        },
+        {
+          "label": "LMG249 machine gun",
+          "set": {
+            "cheat_weapon": "11"
+          }
+        },
+        {
+          "label": "SAM-92A missile launcher",
+          "set": {
+            "cheat_weapon": "10"
+          }
+        },
+        {
+          "label": "All weapons",
+          "set": {
+            "cheat_weapon": "99"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_weapon": "0"
+      }
+    },
+    {
+      "id": "p1_aim",
+      "label": "Player 1 Aiming Device",
+      "group": "Controls",
+      "help": "Automatic: the mouse and your gamepad both aim. Light guns and more are in the recomp's own launcher.",
+      "choices": [
+        {
+          "label": "Automatic (mouse or gamepad)",
+          "set": {
+            "p1_aim": "mouse"
+          }
+        },
+        {
+          "label": "Gamepad (left stick)",
+          "set": {
+            "p1_aim": "pad_left"
+          }
+        },
+        {
+          "label": "Gamepad (right stick)",
+          "set": {
+            "p1_aim": "pad"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_aim": "mouse"
+      }
+    },
+    {
+      "id": "p2_aim",
+      "label": "Player 2 Aiming Device",
+      "group": "Controls",
+      "help": "A second gamepad, or the mouse while player 1 uses a gamepad.",
+      "choices": [
+        {
+          "label": "System mouse",
+          "set": {
+            "p2_aim": "mouse"
+          }
+        },
+        {
+          "label": "Gamepad (left stick)",
+          "set": {
+            "p2_aim": "pad_left"
+          }
+        },
+        {
+          "label": "Gamepad (right stick)",
+          "set": {
+            "p2_aim": "pad"
+          }
+        },
+        {
+          "label": "None (player off)",
+          "set": {
+            "p2_aim": "none"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_aim": "pad"
+      }
+    },
+    {
+      "id": "p1_pad_sensitivity",
+      "label": "Player 1 Gamepad Aim Speed",
+      "group": "Controls",
+      "help": "How fast the gamepad stick moves the crosshair.",
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p1_pad_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p1_pad_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p1_pad_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p1_pad_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p1_pad_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p1_pad_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p1_pad_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p1_pad_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p1_pad_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_pad_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p2_pad_sensitivity",
+      "label": "Player 2 Gamepad Aim Speed",
+      "group": "Controls",
+      "help": "How fast the gamepad stick moves the crosshair.",
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p2_pad_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p2_pad_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p2_pad_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p2_pad_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p2_pad_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p2_pad_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p2_pad_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p2_pad_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p2_pad_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_pad_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p1_mouse_sensitivity",
+      "label": "Player 1 Mouse Sensitivity",
+      "group": "Controls",
+      "help": "At 100% the crosshair follows the mouse cursor.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p1_mouse_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p1_mouse_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p1_mouse_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p1_mouse_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p1_mouse_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p1_mouse_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p1_mouse_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p1_mouse_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p1_mouse_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_mouse_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p2_mouse_sensitivity",
+      "label": "Player 2 Mouse Sensitivity",
+      "group": "Controls",
+      "help": "At 100% the crosshair follows the mouse cursor.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p2_mouse_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p2_mouse_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p2_mouse_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p2_mouse_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p2_mouse_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p2_mouse_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p2_mouse_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p2_mouse_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p2_mouse_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_mouse_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p1_gyro",
+      "label": "Player 1 Gyro Aim",
+      "group": "Controls",
+      "help": "Turning and tilting the gamepad moves the crosshair. DualSense, DualShock 4, Switch Pro Controller, Joy-Con, Steam Deck.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p1_gyro": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p1_gyro": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_gyro": "0"
+      }
+    },
+    {
+      "id": "p2_gyro",
+      "label": "Player 2 Gyro Aim",
+      "group": "Controls",
+      "help": "Turning and tilting the gamepad moves the crosshair. DualSense, DualShock 4, Switch Pro Controller, Joy-Con, Steam Deck.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p2_gyro": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p2_gyro": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_gyro": "0"
+      }
+    },
+    {
+      "id": "p1_gyro_sensitivity",
+      "label": "Player 1 Gyro Speed",
+      "group": "Controls",
+      "help": "At 100% a turn of about 30 degrees crosses the screen.",
+      "advanced": true,
+      "when": {
+        "p1_gyro": "1"
+      },
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p1_gyro_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p1_gyro_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p1_gyro_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p1_gyro_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p1_gyro_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p1_gyro_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p1_gyro_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p1_gyro_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p1_gyro_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_gyro_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p2_gyro_sensitivity",
+      "label": "Player 2 Gyro Speed",
+      "group": "Controls",
+      "help": "At 100% a turn of about 30 degrees crosses the screen.",
+      "advanced": true,
+      "when": {
+        "p2_gyro": "1"
+      },
+      "choices": [
+        {
+          "label": "25%",
+          "set": {
+            "p2_gyro_sensitivity": "0.25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "p2_gyro_sensitivity": "0.5"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "p2_gyro_sensitivity": "0.75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "p2_gyro_sensitivity": "1"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "p2_gyro_sensitivity": "1.25"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "p2_gyro_sensitivity": "1.5"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "p2_gyro_sensitivity": "2"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "p2_gyro_sensitivity": "3"
+          }
+        },
+        {
+          "label": "400%",
+          "set": {
+            "p2_gyro_sensitivity": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_gyro_sensitivity": "1"
+      }
+    },
+    {
+      "id": "p1_rumble",
+      "label": "Player 1 Rumble",
+      "group": "Controls",
+      "help": "A short pulse at each shot and a stronger one when you're hit.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p1_rumble": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p1_rumble": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_rumble": "0"
+      }
+    },
+    {
+      "id": "p2_rumble",
+      "label": "Player 2 Rumble",
+      "group": "Controls",
+      "help": "A short pulse at each shot and a stronger one when you're hit.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p2_rumble": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p2_rumble": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_rumble": "0"
+      }
+    },
+    {
+      "id": "p1_adaptive_triggers",
+      "label": "Player 1 Adaptive Triggers",
+      "group": "Controls",
+      "help": "On a DualSense, the triggers resist like the weapon in hand.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p1_adaptive_triggers": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p1_adaptive_triggers": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p1_adaptive_triggers": "0"
+      }
+    },
+    {
+      "id": "p2_adaptive_triggers",
+      "label": "Player 2 Adaptive Triggers",
+      "group": "Controls",
+      "help": "On a DualSense, the triggers resist like the weapon in hand.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "p2_adaptive_triggers": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "p2_adaptive_triggers": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "p2_adaptive_triggers": "0"
+      }
+    },
+    {
+      "id": "pad_join",
+      "label": "Press Start to Join",
+      "group": "Controls",
+      "help": "A second gamepad joins as player 2 when its Start is pressed.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "pad_join": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "pad_join": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "pad_join": "1"
+      }
+    },
+    {
+      "id": "offscreen_reload",
+      "label": "Off-Screen Reload",
+      "group": "Controls",
+      "help": "Pulling the trigger with the aim off the screen reloads, as on the arcade cabinet.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "offscreen_reload": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "offscreen_reload": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "offscreen_reload": "1"
+      }
+    },
+    {
+      "id": "calibration",
+      "label": "Aim Calibration at Game Start",
+      "group": "Controls",
+      "help": "Shows the game's aim calibration screen when a game starts. Generally not needed.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "No",
+          "set": {
+            "calibration": "0"
+          }
+        },
+        {
+          "label": "Yes",
+          "set": {
+            "calibration": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "calibration": "0"
+      }
+    },
+    {
+      "id": "outputs",
+      "label": "Recoil / Force Feedback",
+      "group": "Controls",
+      "help": "Gun recoil, rumble and lamps from the game, for MAMEHooker-style tools and RS3 Reaper guns.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "outputs": "auto"
+          }
+        },
+        {
+          "label": "MAME outputs (MAMEHooker, ...)",
+          "set": {
+            "outputs": "mame"
+          }
+        },
+        {
+          "label": "RS3 Reaper",
+          "set": {
+            "outputs": "reaper"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "outputs": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "outputs": "auto"
+      }
+    },
+    {
+      "id": "recoil_ms",
+      "label": "Recoil Pulse Length",
+      "group": "Controls",
+      "help": "How long the recoil output stays on at each shot.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "17 ms (1 frame)",
+          "set": {
+            "recoil_ms": "17"
+          }
+        },
+        {
+          "label": "33 ms",
+          "set": {
+            "recoil_ms": "33"
+          }
+        },
+        {
+          "label": "50 ms (default)",
+          "set": {
+            "recoil_ms": "50"
+          }
+        },
+        {
+          "label": "67 ms",
+          "set": {
+            "recoil_ms": "67"
+          }
+        },
+        {
+          "label": "83 ms",
+          "set": {
+            "recoil_ms": "83"
+          }
+        },
+        {
+          "label": "100 ms",
+          "set": {
+            "recoil_ms": "100"
+          }
+        },
+        {
+          "label": "150 ms",
+          "set": {
+            "recoil_ms": "150"
+          }
+        },
+        {
+          "label": "200 ms",
+          "set": {
+            "recoil_ms": "200"
+          }
+        }
+      ],
+      "defaults": {
+        "recoil_ms": "50"
+      }
+    },
+    {
+      "id": "damage_ms",
+      "label": "Damage Pulse Length",
+      "group": "Controls",
+      "help": "How long the damage output stays on when you're hit.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "100 ms",
+          "set": {
+            "damage_ms": "100"
+          }
+        },
+        {
+          "label": "167 ms",
+          "set": {
+            "damage_ms": "167"
+          }
+        },
+        {
+          "label": "250 ms (default)",
+          "set": {
+            "damage_ms": "250"
+          }
+        },
+        {
+          "label": "500 ms",
+          "set": {
+            "damage_ms": "500"
+          }
+        },
+        {
+          "label": "750 ms",
+          "set": {
+            "damage_ms": "750"
+          }
+        },
+        {
+          "label": "1 s",
+          "set": {
+            "damage_ms": "1000"
+          }
+        },
+        {
+          "label": "1.5 s",
+          "set": {
+            "damage_ms": "1500"
+          }
+        },
+        {
+          "label": "2 s",
+          "set": {
+            "damage_ms": "2000"
+          }
+        }
+      ],
+      "defaults": {
+        "damage_ms": "250"
+      }
+    },
+    {
+      "id": "input_api",
+      "label": "Controller API",
+      "group": "Controls",
+      "help": "Windows only. Try another one if your controller isn't seen.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "input_api": "auto"
+          }
+        },
+        {
+          "label": "XInput",
+          "set": {
+            "input_api": "xinput"
+          }
+        },
+        {
+          "label": "DirectInput",
+          "set": {
+            "input_api": "dinput"
+          }
+        },
+        {
+          "label": "Raw Input",
+          "set": {
+            "input_api": "rawinput"
+          }
+        }
+      ],
+      "defaults": {
+        "input_api": "auto"
+      }
+    },
+    {
+      "id": "start_with",
+      "label": "Start With",
+      "group": "Launcher",
+      "in": "args",
+      "help": "The recomp's own launcher has netplay, controls and every other setting.",
+      "choices": [
+        {
+          "label": "The game",
+          "args": []
+        },
+        {
+          "label": "The recomp's own launcher",
+          "args": [
+            "--launcher"
+          ]
+        }
+      ]
+    }
+  ],
+  "saves": [
+    "{data}/work/hdd",
+    "{data}/settings.ini"
+  ],
   "folders": {
-    "game": [{ "path": "{data}/work/fs" }],
-    "logs": [{ "path": "{data}" }]
+    "game": [
+      {
+        "path": "{data}/work/fs"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
   },
   "actions": [
-    { "id": "logs", "label": "Open Log Folder", "open": "logs" }
+    {
+      "id": "logs",
+      "label": "Open Log Folder",
+      "open": "logs"
+    }
   ],
-  "looks": { "graphics_key": "renderer", "in": "main" },
+  "looks": {
+    "graphics_key": "renderer",
+    "in": "main"
+  },
   "system": {
-    "windows": { "version": "10.0.17134", "graphics": { "opengl": "4.5" } },
-    "linux": { "glibc": "2.35", "graphics": { "opengl": "4.5" } },
+    "windows": {
+      "version": "10.0.17134",
+      "graphics": {
+        "opengl": "4.5"
+      }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": {
+        "opengl": "4.5"
+      }
+    },
     "minimum": {
       "os": "Windows 10 version 1803 (64-bit), or Linux x86-64 with glibc 2.35+ (e.g. Ubuntu 22.04, SteamOS 3)",
       "cpu": "x86-64 with SSE4.2 (Intel Core 2009+, AMD FX / Ryzen), 4 threads",
