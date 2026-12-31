@@ -139,9 +139,9 @@
     },
     {
       "id": "p1_aim", "label": "Player 1 Aiming Device", "group": "Controls",
-      "help": "On a handheld or with only a gamepad, pick a stick. Light guns and more are in the recomp's own launcher.",
+      "help": "Automatic: the mouse and your gamepad both aim. Light guns and more are in the recomp's own launcher.",
       "choices": [
-        { "label": "System mouse", "set": { "p1_aim": "mouse" } },
+        { "label": "Automatic (mouse or gamepad)", "set": { "p1_aim": "mouse" } },
         { "label": "Gamepad (left stick)", "set": { "p1_aim": "pad_left" } },
         { "label": "Gamepad (right stick)", "set": { "p1_aim": "pad" } }
       ],
