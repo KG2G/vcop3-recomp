@@ -84,6 +84,7 @@
     {"Loudness of the sound effects and voices, relative to the master volume.", "효과음과 음성의 크기이며, 마스터 볼륨에 대한 비율입니다."},
     {"Updates", "업데이트"},
     {"Check for updates", "업데이트 확인"},
+    {"RecompLauncher keeps the program up to date.", "RecompLauncher가 프로그램을 업데이트합니다."},
     {"When the program starts, look on GitHub for a newer version. If there is one, its changes are shown and you choose whether to update (only the program is replaced: the installed game, settings and saves stay as they are).", "프로그램을 시작할 때 GitHub에서 새 버전을 찾습니다. 새 버전이 있으면 변경 사항을 보여 주고 업데이트할지 선택합니다 (프로그램만 교체되며, 설치된 게임, 설정, 세이브는 그대로 남습니다)."},
     {"Game", "게임"},
     {"Free play", "프리 플레이"},

@@ -84,6 +84,7 @@
     {"Loudness of the sound effects and voices, relative to the master volume.", "Громкость звуковых эффектов и голосов относительно общей громкости."},
     {"Updates", "Обновления"},
     {"Check for updates", "Проверять обновления"},
+    {"RecompLauncher keeps the program up to date.", "RecompLauncher сам обновляет программу."},
     {"When the program starts, look on GitHub for a newer version. If there is one, its changes are shown and you choose whether to update (only the program is replaced: the installed game, settings and saves stay as they are).", "При запуске программы искать новую версию на GitHub. Если она есть, показываются изменения, и вы решаете, обновляться ли (заменяется только программа: установленная игра, настройки и сохранения остаются как есть)."},
     {"Game", "Игра"},
     {"Free play", "Бесплатная игра"},

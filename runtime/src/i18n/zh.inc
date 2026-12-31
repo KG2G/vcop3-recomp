@@ -84,6 +84,7 @@
     {"Loudness of the sound effects and voices, relative to the master volume.", "音效和语音的音量，相对于主音量。"},
     {"Updates", "更新"},
     {"Check for updates", "检查更新"},
+    {"RecompLauncher keeps the program up to date.", "RecompLauncher 会让程序保持最新。"},
     {"When the program starts, look on GitHub for a newer version. If there is one, its changes are shown and you choose whether to update (only the program is replaced: the installed game, settings and saves stay as they are).", "程序启动时在 GitHub 上查找新版本。如果有，会显示更新内容，由你选择是否更新（只替换程序：已安装的游戏、设置和存档保持不变）。"},
     {"Game", "游戏"},
     {"Free play", "免费游戏"},
