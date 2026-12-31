@@ -110,7 +110,7 @@
         { "label": "Hard", "set": { "difficulty_preset": "hard", "difficulty": "3", "life": "3", "collision": "2", "gun_looseness": "3" } },
         { "label": "Very hard", "set": { "difficulty_preset": "very_hard", "difficulty": "4", "life": "2", "collision": "2", "gun_looseness": "1" } },
         { "label": "Impossible", "set": { "difficulty_preset": "impossible", "difficulty": "4", "life": "1", "collision": "1", "gun_looseness": "0" } },
-        { "label": "Custom (set in the game's menu)", "set": { "difficulty_preset": "custom" } }
+        { "label": "Custom (set in the recomp's own launcher)", "set": { "difficulty_preset": "custom" } }
       ],
       "defaults": { "difficulty_preset": "normal", "difficulty": "2", "life": "3", "collision": "3", "gun_looseness": "5" }
     },
