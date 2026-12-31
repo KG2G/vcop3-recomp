@@ -34,6 +34,7 @@ extern "C" __declspec(dllimport) BOOLEAN __stdcall HidD_GetProductString(HANDLE,
 
 #include "gpu/nv2a.h"
 #include "io/jvs.h"
+#include "platform.h"
 #include "settings.h"
 #include "pause.h"
 
@@ -893,6 +894,7 @@ Uint64 g_last_tick = 0;
 Uint64 g_loop_gap_max_ns = 0;  // longest time between update() calls since the last report
 
 bool pad_aim(const Player& p) { return p.aim == "pad" || p.aim == "pad_left"; }
+bool started_by_recomplauncher() { static const bool on = vc3::platform::recomplauncher(); return on; }
 // The system mouse drives the players aiming with it; when none does, it also moves (and its
 // buttons fire for) the first player aiming with a gamepad, so mouse and stick both work.
 std::string setting(int p, const char* what);
@@ -1063,8 +1065,27 @@ void apply_api_hints() {
     }
 }
 
+SDL_Joystick* g_vpad = nullptr;  // VC3_TEST_VPAD (below): its sticks, set again every update
+Sint16 g_vpad_axes[4] = {};
+
 void init() {
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    // VC3_TEST_VPAD=lx,ly,rx,ry (testing, -1..1): a virtual gamepad with its sticks held there, as gamepad 1.
+    if (const char* vp = std::getenv("VC3_TEST_VPAD")) {
+        float a[4] = {0, 0, 0, 0};
+        std::sscanf(vp, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]);
+        SDL_VirtualJoystickDesc d;
+        SDL_INIT_INTERFACE(&d);
+        d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        d.name = "VC3 test gamepad";
+        if (const SDL_JoystickID id = SDL_AttachVirtualJoystick(&d))
+            if ((g_vpad = SDL_OpenJoystick(id))) {
+                for (int k = 0; k < 4; ++k) g_vpad_axes[k] = Sint16(std::clamp(a[k], -1.0f, 1.0f) * 32767);
+                std::fprintf(stderr, "[input] test gamepad attached (sticks %s)\n", vp);
+            }
+    }
     int n = 0;
     if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
         for (int i = 0; i < n; ++i)
@@ -1506,6 +1527,11 @@ void update() {
                 if (SDL_GetJoystickButton(js, k)) b |= 1u << k;
             p.raw->buttons = b;
         }
+    if (g_vpad) {  // (testing: VC3_TEST_VPAD)
+        const SDL_GamepadAxis ax[4] = {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY};
+        for (int k = 0; k < 4; ++k) SDL_SetJoystickVirtualAxis(g_vpad, ax[k], g_vpad_axes[k]);
+        SDL_UpdateJoysticks();
+    }
     // Presses on raw devices (counted by their reader threads), taken once per device.
     int raw_presses[2][32] = {};
     for (int i = 0; i < 2; ++i)
@@ -1599,6 +1625,33 @@ void update() {
                         p.y = std::clamp(p.y - float(gy.pitch) * kPerRad, 0.0f, 480.0f);
                     }
                     if (auto it = g_gyro.find(SDL_GetGamepadID(g)); it != g_gyro.end()) it->second.yaw = it->second.pitch = 0;
+                }
+            }
+        } else if (p.aim == "mouse" && started_by_recomplauncher()) {
+            // Started from RecompLauncher (often a handheld or a TV with only a gamepad, and no launcher of ours
+            // to pick the aiming device in first): a player aiming with the mouse who picks up their gamepad (the
+            // one in their slot) aims with either stick too, the way a relative stick does (dead zone, curve and
+            // speed from the gamepad settings). The mouse still sets the aim whenever it moves. Not when the other
+            // player aims with that same gamepad. Started any other way, the mouse alone aims, as always.
+            SDL_Gamepad* g = player_pad(p);
+            const Player& o = g_p[1 - i];
+            if (g && !(pad_aim(o) && player_pad(o) == g)) {
+                const float dz = std::clamp(float(std::atof(setting(i, "pad_deadzone").c_str())), 0.0f, 0.5f);
+                const bool precise = setting(i, "pad_curve") == "precise";
+                auto axis = [&](SDL_GamepadAxis a) {
+                    const float v = float(SDL_GetGamepadAxis(g, a)) / 32767.0f;
+                    if (std::fabs(v) < dz) return 0.0f;
+                    float m = std::min(1.0f, (std::fabs(v) - dz) / (1.0f - dz));
+                    if (precise) m = m * m;
+                    return std::copysign(m, v);
+                };
+                const float ax = std::clamp(axis(SDL_GAMEPAD_AXIS_LEFTX) + axis(SDL_GAMEPAD_AXIS_RIGHTX), -1.0f, 1.0f);
+                const float ay = std::clamp(axis(SDL_GAMEPAD_AXIS_LEFTY) + axis(SDL_GAMEPAD_AXIS_RIGHTY), -1.0f, 1.0f);
+                if (ax != 0 || ay != 0) {
+                    const float v = float(std::atof(setting(i, "pad_sensitivity").c_str()));
+                    const float kSpeed = 700.0f * (v > 0.05f ? v : 1.0f);  // as a relative stick
+                    p.x = std::clamp(p.x + ax * kSpeed * dt, -io::aim_extent(), 640.0f + io::aim_extent());
+                    p.y = std::clamp(p.y + ay * kSpeed * dt, 0.0f, 480.0f);
                 }
             }
         }
