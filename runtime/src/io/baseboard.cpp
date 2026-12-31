@@ -94,9 +94,9 @@ void save_file(const char* path, const std::vector<uint8_t>& data) {
 }
 
 // ------------------------------------------------------------------ JVS I/O board
-// Sega 837-13551. message() takes a packet body (commands, no sync/len/sum) and
+// The JVS I/O board behind the bridge. message() takes a packet body (commands, no sync/len/sum) and
 // produces the raw reply in MAME's jvs_host format: {0x00, len, status, reports...}.
-class Jvs13551 {
+class JvsIoBoard {
 public:
     bool address_set() const { return address_ >= 0; }
 
@@ -144,7 +144,7 @@ private:
                 if (n < 2) return 0;
                 address_ = -1;
                 return 2;
-            case 0x10: r.push_back(1); str("SEGA ENTERPRISES,LTD.;I/O BD JVS;837-13551"); return 1;
+            case 0x10: r.push_back(1); str("vcop3-recomp;JVS I/O board;1.0");  // (the ID text: maker;board;version) return 1;
             case 0x11: r.push_back(1); r.push_back(0x11); return 1;  // command format version
             case 0x12: r.push_back(1); r.push_back(0x20); return 1;  // JVS version
             case 0x13: r.push_back(1); r.push_back(0x10); return 1;  // communication version
@@ -233,7 +233,7 @@ private:
     }
 };
 
-Jvs13551 g_jvs;
+JvsIoBoard g_jvs;
 std::mutex g_jvs_m;
 
 // Simple bulk endpoint: a read cursor into a byte buffer (IN) or a write cursor (OUT).

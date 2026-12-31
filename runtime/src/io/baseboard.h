@@ -2,7 +2,7 @@
 // on USB0 (Cypress AN2131 microcontrollers running Sega firmware).
 //   port 0: AN2131QC  (class 0x60/0) - JVS bus bridge + EEPROMs
 //   port 1: AN2131SC  (class 0x60/1) - serial/MIDI ports
-// Behind the JVS bridge sits a Sega 837-13551 JVS I/O board.
+// Behind the JVS bridge sits a JVS I/O board (the cabinet's guns, buttons and coins).
 // Protocol details follow MAME's chihiro driver (src/mame/sega/chihiro.cpp).
 #pragma once
 
