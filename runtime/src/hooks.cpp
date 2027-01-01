@@ -252,6 +252,35 @@ void usb_td_walk_guard(const Cpu& c) {
     const uint32_t ed = rd<uint32_t>(c.edx + 0x14);
     if (!ok(ed)) return;
     const uint32_t tail = rd<uint32_t>(ed + 4) & ~0xFu;
+    static const bool off = std::getenv("VC3_USB_GUARD") && !std::strcmp(std::getenv("VC3_USB_GUARD"), "0");  // (testing)
+    // The routine frees the finished TD first (its NextTD becomes 0xFFFFFFFF), then walks from the ED's HeadP. When a
+    // cancel hands it a TD the controller never retired, that TD is still the HeadP: the walk comes back to it and
+    // follows the freed NextTD (the same crash; seen in Ghost Squad, which shares this driver, after a 2 s file-read
+    // stall made transfers time out and get cancelled). The HeadP is moved past it first, as the controller would have
+    // on retiring it.
+    const uint32_t done_phys = c.edx - base;
+    // VC3_TEST_USB_HEAD=S (testing): once, after S seconds, the cancel's state made on purpose (finished TD = HeadP).
+    if (static const double th = std::getenv("VC3_TEST_USB_HEAD") ? std::atof(std::getenv("VC3_TEST_USB_HEAD")) : 0;
+        th > 0 && log::uptime() > th && !(rd<uint8_t>(c.edx + 0x1C) & 2)) {
+        static bool done = false;
+        if (!done) {
+            done = true;
+            const uint32_t h = rd<uint32_t>(ed + 8);
+            wr<uint32_t>(c.edx + 8, h & ~0xFu);  // (never retired: it still links to the rest of the list)
+            wr<uint32_t>(ed + 8, done_phys | (h & 0xFu));
+            std::fprintf(stderr, "[usb] test: TD %08x made its list's head\n", done_phys);
+        }
+    }
+    const uint32_t head = rd<uint32_t>(ed + 8);
+    if ((head & ~0xFu) == done_phys && !off) {
+        const uint32_t next = rd<uint32_t>(c.edx + 8) & ~0xFu;
+        const uint32_t to = next && next < mem::kRamSize - 0x40 ? next : tail;
+        wr<uint32_t>(ed + 8, to | (head & 0xFu));
+        static int logged = 0;
+        if (logged++ < 10)
+            std::fprintf(stderr, "[usb] %.2f s: a cancelled transfer's TD %08x was still its list's head: moved on to %08x (crash avoided)\n",
+                         log::uptime(), done_phys, to);
+    }
     uint32_t phys = rd<uint32_t>(ed + 8) & ~0xFu;
     for (int i = 0; i < 64 && phys < mem::kRamSize - 0x40; ++i) {
         const uint32_t td = base + phys;
@@ -269,8 +298,8 @@ void usb_td_walk_guard(const Cpu& c) {
         }
         const bool last = rd<uint8_t>(td + 0x1C) & 2;
         const uint32_t next = rd<uint32_t>(td + 8);
-        static const bool off = std::getenv("VC3_USB_GUARD") && !std::strcmp(std::getenv("VC3_USB_GUARD"), "0");  // (testing)
-        if ((next & ~0xFu) >= mem::kRamSize - 0x40 && !off) {
+        // (a NextTD back to the finished TD: freed before the walk gets there -- treated as broken too)
+        if (((next & ~0xFu) >= mem::kRamSize - 0x40 || (!last && (next & ~0xFu) == done_phys)) && !off) {
             wr<uint32_t>(td + 8, tail);
             wr<uint8_t>(td + 0x1C, uint8_t(rd<uint8_t>(td + 0x1C) | 2));
             static int logged = 0;
