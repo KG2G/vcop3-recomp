@@ -75,7 +75,7 @@ constexpr uint32_t kKernelThunkBase = 0xFFFF0000;  // + ordinal
 // Call the guest function at `target` as if by `call target` from `ret_addr`.
 void call_indirect(Cpu& c, uint32_t target, uint32_t ret_addr);
 // Called at the start of functions listed in config/vc3_hooks.txt (runtime/src/hooks.cpp).
-void guest_hook(Cpu& c, uint32_t entry);
+bool guest_hook(Cpu& c, uint32_t entry);  // true: the function is done (skipped; entry hooks only)
 // Once per guest vblank (video timing thread): cabinet settings applied to game state.
 void per_vblank();
 void request_scene_skip();  // testing: end the current section (see hooks.cpp)

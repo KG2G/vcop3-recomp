@@ -4,6 +4,7 @@
 // are resolved through a symbolic-link table to a device, and devices map to
 // host directories. Lookups are case-insensitive like FATX.
 #include <chrono>
+#include <thread>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -442,6 +443,20 @@ KEXPORT(NtReadFile) {
         return (f->raw_device && f->raw_device->rd) ? ssize_t(f->raw_device->rd(off, host_ptr(a[5]), a[6]))
                                                     : pread(f->fd, host_ptr(a[5]), a[6], int64_t(off));
     };
+    // VC3_TEST_IO_STALL=S[:MS] (testing): after S seconds, every 7 s, a small read takes MS ms (default 2300) with the
+    // lock held, as a slow drive or a long hold does: the game's USB transfers time out and get cancelled (hooks.cpp).
+    if (static const char* ev = std::getenv("VC3_TEST_IO_STALL"); ev && a[6] < 32768) {
+        static const auto start = std::chrono::steady_clock::now();
+        static const double stall = std::atof(ev);
+        static const int ms = std::strchr(ev, ':') ? std::atoi(std::strchr(ev, ':') + 1) : 2300;
+        static double next = stall;
+        const double t = std::chrono::duration<double>(t0 - start).count();
+        if (stall > 0 && t >= next) {
+            next = t + 7;
+            std::fprintf(stderr, "[io] test: a %d ms stall in a read at %.2f s\n", ms, t);
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
+    }
     if (unlock && a[6] >= 32768) {
         sched::Unlocked unlocked;
         n = do_read();

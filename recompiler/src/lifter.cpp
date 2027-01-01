@@ -127,7 +127,7 @@ public:
         }
 
         std::string s = "void " + fn_name(f_.entry) + "(vc3::Cpu& c) {\n";
-        if (g_hook_entries.count(f_.entry)) s += "    vc3::guest_hook(c, " + hex(f_.entry) + ");\n";
+        if (g_hook_entries.count(f_.entry)) s += "    if (vc3::guest_hook(c, " + hex(f_.entry) + ")) return;\n";
         if (f_.insns.empty() || f_.insns.begin()->first != f_.entry) {
             labels_.insert(f_.entry);
             s += "    goto " + label(f_.entry) + ";\n";
