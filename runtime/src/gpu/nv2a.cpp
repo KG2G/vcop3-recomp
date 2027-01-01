@@ -1969,7 +1969,7 @@ void toggle_fullscreen() {
     // a window to the drivers and to Windows, and F11 just resizes it (issue #12).
     // VC3_FULLSCREEN_MODE=exclusive (or VC3_GL_FULLSCREEN=exclusive): real fullscreen. (Only where the
     // desktop's refresh suits 60 fps; else real fullscreen at a mode that does, as below.)
-    static bool borderless = false;
+    static bool borderless = false, was_maximized = false;
     static SDL_Rect saved{};
     if (borderless) {
         borderless = false;
@@ -1977,6 +1977,7 @@ void toggle_fullscreen() {
         SDL_SetWindowBordered(g_window, true);
         SDL_SetWindowPosition(g_window, saved.x, saved.y);
         SDL_SetWindowSize(g_window, saved.w, saved.h);
+        if (was_maximized) SDL_MaximizeWindow(g_window);
         return;
     }
 #endif
@@ -2002,7 +2003,20 @@ void toggle_fullscreen() {
         return (a && !std::strcmp(a, "exclusive")) || (b && !std::strcmp(b, "exclusive"));
     }();
     SDL_Rect b{};
-    if (!exclusive && desk && lockable(desk->refresh_rate) && SDL_GetDisplayBounds(d, &b)) {
+    static const bool force_bl = std::getenv("VC3_TEST_BORDERLESS") != nullptr;  // (testing) whatever the refresh rate
+    if (!exclusive && desk && (lockable(desk->refresh_rate) || force_bl) && SDL_GetDisplayBounds(d, &b)) {
+        // A maximized window keeps the work area's size whatever it's given (the taskbar stayed in view: seen in Ghost
+        // Squad on a ROG Ally, whose Windows full screen experience maximizes windows): restored first, maximized again after.
+        if (std::getenv("VC3_TEST_MAXIMIZED")) {  // (testing) a window the system has maximized, as on the Ally
+            SDL_MaximizeWindow(g_window);
+            SDL_SyncWindow(g_window);
+        }
+        was_maximized = SDL_GetWindowFlags(g_window) & SDL_WINDOW_MAXIMIZED;
+        if (std::getenv("VC3_TEST_NO_RESTORE")) was_maximized = false;  // (testing) the old way
+        if (was_maximized) {
+            SDL_RestoreWindow(g_window);
+            SDL_SyncWindow(g_window);
+        }
         SDL_GetWindowPosition(g_window, &saved.x, &saved.y);
         SDL_GetWindowSize(g_window, &saved.w, &saved.h);
         borderless = true;
@@ -2014,8 +2028,26 @@ void toggle_fullscreen() {
         const char* ex = std::getenv("VC3_BORDERLESS_EXACT");
         const bool exact = ex ? std::strcmp(ex, "0") != 0 : g_kmt;
         SDL_SetWindowSize(g_window, b.w, b.h + (exact ? 0 : 1));
-        std::fprintf(stderr, "[present] fullscreen: borderless window %dx%d (%s; shown by the desktop compositor)\n", b.w, b.h,
-                     g_vulkan ? "Vulkan" : "OpenGL");
+        SDL_SyncWindow(g_window);
+        int gw = 0, gh = 0;
+        SDL_GetWindowSize(g_window, &gw, &gh);
+        if (gw >= b.w && gh >= b.h) {
+            std::fprintf(stderr, "[present] fullscreen: borderless window %dx%d (%s; shown by the desktop compositor)\n", b.w, b.h,
+                         g_vulkan ? "Vulkan" : "OpenGL");
+            return;
+        }
+        // Still short of the screen (the system holds the window to the work area): real fullscreen at the desktop mode,
+        // which covers the taskbar too.
+        std::fprintf(stderr, "[present] fullscreen: the window stayed %dx%d of %dx%d: fullscreen at the desktop mode instead\n", gw, gh,
+                     b.w, b.h);
+        borderless = false;
+        g_borderless_fs = false;
+        SDL_SetWindowBordered(g_window, true);
+        SDL_SetWindowPosition(g_window, saved.x, saved.y);
+        SDL_SetWindowSize(g_window, saved.w, saved.h);
+        SDL_SetWindowFullscreenMode(g_window, nullptr);
+        SDL_SetWindowFullscreen(g_window, true);
+        reset_surface_soon();
         return;
     }
 #endif
