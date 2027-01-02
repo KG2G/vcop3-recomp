@@ -113,7 +113,7 @@ bool toggle_no_alpha_test();
 bool toggle_no_depth_test();
 // HUD in widescreen (VC3_WIDE_HUD) while playing (the pause menu).
 void set_wide_hud(bool on);
-// Videos in widescreen (VC3_MOVIE_WIDE: "black", "zoom") while playing (the pause menu).
+// Video aspect ratio (VC3_MOVIE_WIDE: "black" = Original 4:3, "zoom" = Match display) while playing (the pause menu).
 void set_movie_wide(const char* v);
 // The "Haze / blur effect" setting (VC3_HAZE=1: on, as on the arcade) and the mission being played (set-stage hook).
 void set_haze(bool on);

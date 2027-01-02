@@ -207,18 +207,18 @@
     },
     {
       "id": "movie_wide",
-      "label": "Videos in Widescreen",
+      "label": "Video Aspect Ratio",
       "group": "Graphics",
-      "help": "The videos in widescreen: 4:3 with black sides, or zoomed to fill the width (up to 16:9).",
+      "help": "Aspect ratio of the videos and title screens: match the display (up to 16:9, slightly cropped) or the original 4:3 with black side bars.",
       "choices": [
         {
-          "label": "Zoom to fill",
+          "label": "Match display",
           "set": {
             "movie_wide": "zoom"
           }
         },
         {
-          "label": "4:3",
+          "label": "Original",
           "set": {
             "movie_wide": "black"
           }
