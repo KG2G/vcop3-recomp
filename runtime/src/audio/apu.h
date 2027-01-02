@@ -28,8 +28,6 @@ void set_music_volume(float v);
 void set_sfx_volume(float v);
 // The sound request the game's sound thread is running (hooks.cpp), for VC3_DUMP_VOICES (testing).
 void set_request_tag(uint32_t cmd);
-// Seconds left of the voice line playing (a line request's voice; 0: none), for pacing the lines (hooks.cpp).
-double voice_line_left();
 // The sound sequence being started and the game frame its request was posted at (VC3_DUMP_VOICES).
 void set_sequence_tag(uint32_t cmd, int posted_frame);
 
