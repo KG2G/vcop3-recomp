@@ -1453,6 +1453,13 @@ int zone_side(float x0, float y0, float x1, float y1) {
 // Per-vertex sides for the draw being set up (GPU path: from pgraph; CPU path: here),
 // read by the vertex shader from an SSBO at gl_VertexID - uHudBase.
 u64 g_draw_tex0_hash = 0;  // content hash of stage 0's texture for the draw being set up
+constexpr u64 kEndPlate = 0xfe15ef36fde2737cull;  // the ending's VC plate (see draw())
+u64 g_plate_first = 0;      // the first frame of its current showing
+u64 g_plate_epoch = ~0ull;  // the frame the ending's VC plate was last drawn in (draw(): kEndPlate)
+u32 g_plate_rt = 0;           // ...into this target (the 3D scene)
+// Where the plate rests once it has flown in (game pixels; 3D draws' screen bounds aren't measured outside traces).
+constexpr float kPlateEaseIn = 24.0f, kPlateEaseOut = 20.0f;  // frames
+constexpr float kPlateX0 = -45.0f, kPlateX1 = 697.0f;  // (its visible edges: its 3D bounds are a little wider)
 // Per-vertex sides for the draw being set up, read by the vertex shader from an SSBO at
 // gl_VertexID - uHudBase.
 std::vector<float> g_hud_sides;
@@ -1798,6 +1805,10 @@ void setup_draw(const DrawState& d, dev::Program prog) {
             scale[2 * i + 1] = 1.0f / float(t.h);
         }
     }
+    if (g_draw_tex0_hash == kEndPlate && g_cur_wide < 1.0f) {  // the ending's VC plate (draw() zooms the scene copy)
+        if (g_epoch - g_plate_epoch > 30) g_plate_first = g_epoch;  // (a new showing)
+        g_plate_epoch = g_epoch, g_plate_rt = d.surf.color_base;
+    }
 
     ps.emplace(g_prof_state);
     // Uniforms (uploaded by the draw, once it knows uHudBase)
@@ -2139,7 +2150,7 @@ void trace_draw() {
         for (float sd : g_hud_sides) l += sd < -0.5f, r += sd > 0.5f && sd < 1.5f, c += sd > 1.5f;
         std::fprintf(log, " hud L%d R%d clip%d", l, r, c);
     }
-    std::fprintf(log, " vb %08x", g_trace_vb);
+    std::fprintf(log, " vb %08x h%016llx", g_trace_vb, (unsigned long long)g_draw_tex0_hash);
     if (static const bool nr = std::getenv("VC3_DRAW_TRACE_LITE") && std::getenv("VC3_DRAW_TRACE_LITE")[0] == '2'; nr && trace_lite()) {
         std::fprintf(log, "\n");  // VC3_DRAW_TRACE_LITE=2: the draw list only (no readbacks: full speed)
         ++n;
@@ -2392,6 +2403,15 @@ constexpr u64 kTitleArt = 0xc1b79aa762e9d069ull;  // the attract's silver title 
 // (PRESS START, credits) keep their place as over the video.
 constexpr u64 kTitleBackground = 0x3b0046454960eab7ull, kTitleScroll = 0x6136695bf3471378ull,
               kTitleLogo = 0x53c1ff352234af86ull, kTitleFlare = 0xc207c601e32c0221ull;
+// The ending (after the final mission's last talk): the VC emblem plate (a 3D model, two halves) the camera stops in
+// front of -- narrower than a widescreen picture, so the level showed at its sides. While it is drawn, the copy of the 3D
+// scene to the screen is zoomed just enough that the plate fills the width (at most to 16:9; wider screens: black
+// sides); the bars and texts drawn after it keep their place. setup_draw() notes the frames it is drawn in.
+// (kEndPlate: with g_plate_epoch above)
+// The end credits: a glowing bar (35 px, with a trail of copies) sweeps across the 4:3 picture, a dark layer (the
+// plain 8x8 texture, full height, from one edge to the bar) covering the text behind it. In widescreen the bar sweeps
+// the whole width (its position spread out, its width kept) and the layer follows it; the text keeps its place.
+constexpr u64 kCreditBar = 0x0311e39912ef4088ull, kPlainTex = 0x3e6a18c8fb40f542ull;
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
     kGridBackground,
@@ -2839,11 +2859,49 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
         g_dc.rs.scissor = true;
         g_dc.rs.sx = rx, g_dc.rs.sw = rw, g_dc.rs.sy = 0, g_dc.rs.sh = g_cur_gh;
     }
-    const float movie_ky = movie == 2 || art ? share / g_cur_wide : 1.0f;
+    float movie_ky = movie == 2 || art ? share / g_cur_wide : 1.0f, kx = 1.0f;
+    const float W = float(d.surf.width), H = float(d.surf.height);
+    // The ending's VC plate (kEndPlate): the 3D scene's copy to the screen zoomed about the middle until the plate
+    // covers the width (at most 16:9).
+    // It is drawn from ~20 frames before it comes into view (flying in while the camera is still in the briefing
+    // room): the zoom (and the black past 16:9) eases in over those frames and out again after its last one.
+    int plate_black = 0;  // each black side's width (target pixels)
+    if (g_epoch - g_plate_epoch <= kPlateEaseOut && g_cur_wide < 1.0f && d.full_screen_2d && d.tex_used &&
+        d.tex[0].base == g_plate_rt && d.surf.color_base != g_plate_rt && W == 640.0f) {
+        const float half = W * 0.5f / std::max(g_cur_wide, 0.75f);  // half the shown width, in game pixels
+        const float k = std::min(std::max(half / (W * 0.5f - kPlateX0), half / (kPlateX1 - W * 0.5f)) * 1.01f, 1.4f);
+        const float in = std::min(1.0f, float(g_epoch - g_plate_first) / kPlateEaseIn);
+        const float out = 1.0f - float(g_epoch - g_plate_epoch) / kPlateEaseOut;
+        float t = std::clamp(std::min(in, out), 0.0f, 1.0f);
+        t = t * t * (3.0f - 2.0f * t);  // (smooth start and end)
+        if (k > 1.0f) kx = movie_ky = 1.0f + (k - 1.0f) * t;
+        int rx, rw;
+        region_16x9(rx, rw);
+        plate_black = int(std::lround(rx * t));
+        g_dc.rs.scissor = true;
+        g_dc.rs.sx = 0, g_dc.rs.sw = g_cur_gw, g_dc.rs.sy = 0, g_dc.rs.sh = g_cur_gh;
+    }
+    // The end credits' bar (kCreditBar) sweeps the whole width; the dark layer behind it (kPlainTex, from an edge to the
+    // bar, in the frames with the bar) is spread the same way.
+    static u64 bar_epoch = 0;
+    float bar_dx = 0.0f;
+    bool spread = false;
+    const bool full_height = d.by0 <= 1.0f && d.by1 >= H - 1.0f;
+    if (g_cur_wide < 1.0f && d.flat2d && g_draw_ubo.wide > 0.0f && g_draw_ubo.wide < 1.0f && full_height) {
+        if (g_draw_tex0_hash == kCreditBar && d.bx1 - d.bx0 < W * 0.25f) {
+            bar_dx = ((d.bx0 + d.bx1) * 0.5f - W * 0.5f) * (1.0f / g_draw_ubo.wide - 1.0f);
+            bar_epoch = g_epoch;
+        } else if (g_draw_tex0_hash == kPlainTex && g_epoch - bar_epoch <= 2 && ((d.bx0 <= 1.0f) != (d.bx1 >= W - 1.0f))) {
+            spread = true;
+        }
+        if (bar_dx != 0.0f || spread) {
+            g_dc.rs.scissor = true;
+            g_dc.rs.sx = 0, g_dc.rs.sw = g_cur_gw, g_dc.rs.sy = 0, g_dc.rs.sh = g_cur_gh;
+        }
+    }
 
     ps.emplace(g_prof_vbo);
     // Vertices: screen space -> clip space (keeping w for perspective-correct interpolation)
-    const float W = float(d.surf.width), H = float(d.surf.height);
     const float zmax = d.surf.zeta_fmt == 1 ? 65535.0f : 16777215.0f;
     dev::Slice vs;
     GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
@@ -2853,7 +2911,8 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
         const Vertex& v = tris[i];
         GpuVertex& g = vb[i];
         const float w = v.w;
-        g.pos[0] = (2.0f * v.x / W - 1.0f) * w;
+        const float x = (spread ? W * 0.5f + (v.x - W * 0.5f) / g_draw_ubo.wide : v.x) + bar_dx;
+        g.pos[0] = (2.0f * x / W - 1.0f) * kx * w;
         g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
         g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
         g.pos[3] = w;
@@ -2890,6 +2949,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
                          d.bx1 - d.bx0, d.by1 - d.by0, d.bx0, d.by0);
         last = g_epoch;
     }
+    if (plate_black > 0) outside_black(plate_black, false);  // (past 16:9)
     if (movie && share < 1.0f) outside_black(int(std::floor(g_cur_gw * (1.0f - share) / 2)), true);
     side_fill(d, tris);
     if (art && g_draw_tex0_hash == kTitleBackground) {  // the title screen zoomed: black past 16:9
