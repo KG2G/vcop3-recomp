@@ -47,6 +47,9 @@ const std::vector<Option> kOptions = {
     {"wide_hud", "VC3_WIDE_HUD", "Graphics", "HUD in widescreen",
      "Move the score, ammo and lives panels out to the screen edges in widescreen.",
      {{"1", "At the edges"}, {"0", "In the 4:3 area"}}, "1"},
+    {"movie_wide", "VC3_MOVIE_WIDE", "Graphics", "Videos in widescreen",
+     "The videos: kept 4:3 with black side bars, or zoomed to fill the width, up to 16:9 (a little of the top and bottom cut).",
+     {{"zoom", "Zoom to fill"}, {"black", "4:3"}}, "zoom"},
     // (Aiming covers the whole widescreen picture, side areas included. VC3_WIDE_AIM=0, testing: only the
     // 4:3 area, as on the arcade -- io/jvs.cpp.)
     {"anisotropic", "VC3_ANISOTROPIC", "Graphics", "Anisotropic filtering",

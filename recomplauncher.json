@@ -206,6 +206,29 @@
       }
     },
     {
+      "id": "movie_wide",
+      "label": "Videos in Widescreen",
+      "group": "Graphics",
+      "help": "The videos in widescreen: 4:3 with black sides, or zoomed to fill the width (up to 16:9).",
+      "choices": [
+        {
+          "label": "Zoom to fill",
+          "set": {
+            "movie_wide": "zoom"
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "movie_wide": "black"
+          }
+        }
+      ],
+      "defaults": {
+        "movie_wide": "zoom"
+      }
+    },
+    {
       "id": "anisotropic",
       "label": "Anisotropic Filtering",
       "group": "Graphics",

@@ -190,6 +190,10 @@ void stream_trace_tick() {
     for (u64& v : g_sb) v = 0;
 }
 u64 g_3d_epoch = ~0ull;  // last frame with a 3D draw (any target)
+int g_movie_wide = 2;  // videos in widescreen (movie_wide): 1 4:3 with black sides, 2 zoomed to fill (the default)
+int movie_wide_mode(const char* v) { return v && !std::strcmp(v, "black") ? 1 : 2; }
+// The part of a widened target's width a movie frame takes: kept 4:3 (the 4:3 share), or zoomed -- at most to 16:9.
+float movie_share(int mode, float wide) { return mode == 2 ? std::min(1.0f, wide * 4.0f / 3.0f) : wide; }
 std::atomic<bool> g_no_cull{false};   // F8 (developer)
 std::atomic<bool> g_no_atest{std::getenv("VC3_DBG_NOATEST") != nullptr};  // F7 (developer)
 std::atomic<bool> g_no_depth{false};  // F6 (developer)
@@ -2377,6 +2381,7 @@ uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 // where that column is a line (bright against its neighbours in most rows), the row colour elsewhere -- so the
 // lines continue at the picture's spacing, width and brightness. (Made per widescreen shape.)
 constexpr u64 kGridBackground = 0x92ff96da2ab7463dull;  // the aim calibration screen at game start (512x512, stretched)
+constexpr u64 kTitleArt = 0xc1b79aa762e9d069ull;  // the attract's silver title art (1024x512; draw(): zoomed with the videos)
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
     kGridBackground,
@@ -2426,6 +2431,41 @@ float grid_lines(const std::vector<u32>& px, int tw, int th, int lo, int hi, std
     const float pl = even(0), pr = even(centres.size() - kOuter);
     if (pl > 0.0f && pr > 0.0f) return std::fabs(pl - pr) <= 0.05f * pl ? (pl + pr) / 2 : 0.0f;
     return std::max(pl, pr);  // (one side's outer lines may have the art's other bright columns among them)
+}
+// Movie frames in widescreen (see draw()): 0 none / not a movie, 1 kept 4:3 with black side bars, 2 zoomed to fill
+// (the setting: g_movie_wide).
+int movie_mode(const DrawState& d) {
+    if (g_cur_wide >= 1.0f || !d.full_screen_2d || d.surf.width != 640 || d.surf.height != 480 || !d.tex_used ||
+        d.tex[0].w != 640 || d.tex[0].h != 480 || !d.tex[0].linear || rendered_texture(d.tex[0]) ||
+        !(g_draw_ubo.wide > 0.0f && g_draw_ubo.wide < 1.0f))
+        return 0;
+    return g_movie_wide;
+}
+// The black side bars of a movie frame kept 4:3: the frame's own draw again (same blending and fade), a black texture
+// in place of the picture, over the whole width, cut to the sides by the scissor.
+void movie_black(float share) {  // share: the picture's part of the width
+    const int gw = g_cur_gw, gh = g_cur_gh;
+    const int side_w = int(std::floor(gw * (1.0f - share) / 2));
+    if (side_w <= 0) return;
+    const int rects[2][4] = {{0, 0, side_w, gh}, {gw - side_w, 0, side_w, gh}};  // x, y, w, h
+    static dev::Tex black;
+    if (!black) {
+        const u32 px = 0xFF000000u;
+        black = g_dev->create_texture(1, 1, 1, dev::Fmt::BGRA8);
+        g_dev->upload(black, 0, 0, 0, 0, 1, 1, &px, 4);
+    }
+    const dev::DrawCall saved = g_dc;
+    const float saved_wide = g_draw_ubo.wide;
+    g_dc.tex[0] = black;
+    g_dc.rs.depth_test = g_dc.rs.depth_write = false;
+    g_dc.rs.scissor = true;
+    g_draw_ubo.wide = 1.0f;  // (the frame's quad over the whole width)
+    for (const auto& r : rects) {
+        g_dc.rs.sx = r[0], g_dc.rs.sy = r[1], g_dc.rs.sw = r[2], g_dc.rs.sh = r[3];
+        submit_draw();
+    }
+    g_dc = saved;
+    g_draw_ubo.wide = saved_wide;
 }
 void side_fill(const DrawState& d, const std::vector<Vertex>& tris) {
     if (g_cur_wide >= 1.0f || !d.full_screen_2d || tris.size() < 3 || !g_dc.tex[0] || d.tex[0].linear) return;
@@ -2757,6 +2797,23 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     g_trace_path = "cpu";
     note_bar(d, tris);
     setup_draw(d, program_for(d));  // culled on the CPU: no face culling here
+    // A movie frame in widescreen (the attract video, the opening: a full-screen 640x480 picture the CPU writes each frame,
+    // kept 4:3). Option movie_wide (VC3_MOVIE_WIDE): "black" keeps it 4:3 with black side bars (whatever the game drew
+    // before -- a 3D scene behind the attract's title video -- showed there); "zoom" fills the width (zoomed, a little of
+    // the top and bottom cut; the intro video's own black bands stay), at most 16:9 (ultrawide: black sides too). Texts
+    // the game draws over the video stay where it put them. The black drawn with the movie's own blending: it fades with it.
+    const int movie = movie_mode(d);
+    // The attract's title art (the two silver halves closing before START THE MISSION, full-width pieces of one texture;
+    // its lettering keeps its place) zooms with the videos: it belongs to the title video's look.
+    const bool art = !movie && g_movie_wide == 2 && g_cur_wide < 1.0f && g_draw_tex0_hash == kTitleArt && d.flat2d &&
+                     d.bx0 <= 2.0f && d.bx1 >= float(d.surf.width) - 2.0f && g_draw_ubo.wide > 0.0f && g_draw_ubo.wide < 1.0f;
+    // Zoomed: at most to 16:9 (wider screens: a 16:9 picture in the middle, black sides).
+    const float share = movie_share(art ? 2 : movie, g_cur_wide);
+    if (movie == 2 || art) {
+        g_draw_ubo.wide = share;  // (the height scaled the same below)
+        g_dc.rs.scissor = false;  // (the game's scissor is the 4:3 middle)
+    }
+    const float movie_ky = movie == 2 || art ? share / g_cur_wide : 1.0f;
 
     ps.emplace(g_prof_vbo);
     // Vertices: screen space -> clip space (keeping w for perspective-correct interpolation)
@@ -2771,7 +2828,7 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
         GpuVertex& g = vb[i];
         const float w = v.w;
         g.pos[0] = (2.0f * v.x / W - 1.0f) * w;
-        g.pos[1] = (2.0f * v.y / H - 1.0f) * w;
+        g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
         g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
         g.pos[3] = w;
         std::memcpy(g.d0, v.d0.data(), 16);
@@ -2797,6 +2854,17 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     g_dc.count = u32(tris.size());
     g_draw_ubo.hud_base = 0;  // vertex ids start at 0 in this draw's own slice
     submit_draw();
+    if (static const bool tf = std::getenv("VC3_TRACE_FS2D") != nullptr; tf && d.full_screen_2d && d.textured()) {  // (testing)
+        static std::map<u64, u64> seen;
+        u64& last = seen[g_draw_tex0_hash];
+        if (!last || g_epoch - last > 300)
+            std::fprintf(stderr, "[fs2d] epoch %llu: tex %016llx %ux%u%s blend %d %x/%x wide %.3f (draw %.3f) size %.0fx%.0f at %.0f,%.0f\n",
+                         (unsigned long long)g_epoch, (unsigned long long)g_draw_tex0_hash, d.tex[0].w, d.tex[0].h,
+                         d.tex[0].linear ? " linear" : "", int(d.blend), d.sfactor, d.dfactor, g_cur_wide, g_draw_ubo.wide,
+                         d.bx1 - d.bx0, d.by1 - d.by0, d.bx0, d.by0);
+        last = g_epoch;
+    }
+    if (movie && share < 1.0f) movie_black(share);
     side_fill(d, tris);
     map_title_fill(d, tris);
     if (d.color_mask_bits) cs->gl_dirty = true;
@@ -3693,6 +3761,7 @@ void configure() {
     }
     g_wide_hud = !(std::getenv("VC3_WIDE_HUD") && !std::strcmp(std::getenv("VC3_WIDE_HUD"), "0"));
     g_haze = std::getenv("VC3_HAZE") && !std::strcmp(std::getenv("VC3_HAZE"), "1");
+    g_movie_wide = movie_wide_mode(std::getenv("VC3_MOVIE_WIDE"));
 }
 bool shared() { return g_shared; }
 bool widescreen() { return g_wide_k < 1.0; }
@@ -3772,6 +3841,7 @@ void shader_warmup_progress(int& done, int& total) { done = dev::shader_store::w
 void shader_stats(u64& n, u64& ns) { n = dev::shader_store::compile_n.load(); ns = dev::shader_store::compile_ns.load(); }
 
 void set_wide_hud(bool on) { g_wide_hud = on; }
+void set_movie_wide(const char* v) { g_movie_wide = movie_wide_mode(v); }
 void set_haze(bool on) { g_haze = on; }
 void set_stage(int stage) { g_stage = stage; }
 void set_trace_vb(uint32_t base) { g_trace_vb = base; }
