@@ -192,6 +192,11 @@ void stream_trace_tick() {
 u64 g_3d_epoch = ~0ull;  // last frame with a 3D draw (any target)
 int g_movie_wide = 2;  // videos in widescreen (movie_wide): 1 4:3 with black sides, 2 zoomed to fill (the default)
 int movie_wide_mode(const char* v) { return v && !std::strcmp(v, "black") ? 1 : 2; }
+// The 16:9 part of the bound widened target (x, width in target pixels; all of it when not wider than 16:9).
+void region_16x9(int& x, int& w) {
+    w = std::min(g_cur_gw, int(std::lround(g_cur_gh * 16.0 / 9.0 / 2.0)) * 2);
+    x = (g_cur_gw - w) / 2;
+}
 // The part of a widened target's width a movie frame takes: kept 4:3 (the 4:3 share), or zoomed -- at most to 16:9.
 float movie_share(int mode, float wide) { return mode == 2 ? std::min(1.0f, wide * 4.0f / 3.0f) : wide; }
 std::atomic<bool> g_no_cull{false};   // F8 (developer)
@@ -2382,15 +2387,13 @@ uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 // lines continue at the picture's spacing, width and brightness. (Made per widescreen shape.)
 constexpr u64 kGridBackground = 0x92ff96da2ab7463dull;  // the aim calibration screen at game start (512x512, stretched)
 constexpr u64 kTitleArt = 0xc1b79aa762e9d069ull;  // the attract's silver title art (1024x512; draw(): zoomed with the videos)
-// The live title screen (after the logo video; widescreen: extended to the sides, not zoomed -- draw()): its
-// background picture (side fill), the scrolling text columns (repeated outward), the light band (stretched) and the
-// flares (free to cross the 4:3 edges). Its logo and texts keep their place.
+// The live title screen (after the logo video, which it continues seamlessly): its background picture, scrolling text
+// columns, logo and flares. Zoomed with the videos (draw()), so nothing moves or changes size at the switch; its texts
+// (PRESS START, credits) keep their place as over the video.
 constexpr u64 kTitleBackground = 0x3b0046454960eab7ull, kTitleScroll = 0x6136695bf3471378ull,
-              kTitleBand = 0x53c1ff352234af86ull, kTitleFlare = 0xc207c601e32c0221ull;
-constexpr float kTitleScrollPeriod = 402.0f;  // the columns' spacing (x 32 and 434, 256 wide)
+              kTitleLogo = 0x53c1ff352234af86ull, kTitleFlare = 0xc207c601e32c0221ull;
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
-    kTitleBackground,
     kGridBackground,
 };
 // The grid's vertical lines in a picture (tw x th texels; columns lo..hi are the 4:3 part): per column, whether it
@@ -2448,11 +2451,11 @@ int movie_mode(const DrawState& d) {
         return 0;
     return g_movie_wide;
 }
-// The black side bars of a movie frame kept 4:3: the frame's own draw again (same blending and fade), a black texture
-// in place of the picture, over the whole width, cut to the sides by the scissor.
-void movie_black(float share) {  // share: the picture's part of the width
+// Black at both sides of the target: the current draw again with a black texture in place of its picture, over the
+// whole width, cut to the sides by the scissor. blended: with the draw's own blending (a movie frame's bars fade with
+// it); otherwise opaque (the title screen past 16:9).
+void outside_black(int side_w, bool blended) {  // side_w: each side's width in target pixels
     const int gw = g_cur_gw, gh = g_cur_gh;
-    const int side_w = int(std::floor(gw * (1.0f - share) / 2));
     if (side_w <= 0) return;
     const int rects[2][4] = {{0, 0, side_w, gh}, {gw - side_w, 0, side_w, gh}};  // x, y, w, h
     static dev::Tex black;
@@ -2466,6 +2469,7 @@ void movie_black(float share) {  // share: the picture's part of the width
     g_dc.tex[0] = black;
     g_dc.rs.depth_test = g_dc.rs.depth_write = false;
     g_dc.rs.scissor = true;
+    if (!blended) g_dc.rs.blend = false;
     g_draw_ubo.wide = 1.0f;  // (the frame's quad over the whole width)
     for (const auto& r : rects) {
         g_dc.rs.sx = r[0], g_dc.rs.sy = r[1], g_dc.rs.sw = r[2], g_dc.rs.sh = r[3];
@@ -2812,19 +2816,28 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     const int movie = movie_mode(d);
     // The attract's title art (the two silver halves closing before START THE MISSION, full-width pieces of one texture;
     // its lettering keeps its place) zooms with the videos: it belongs to the title video's look.
-    const bool art = !movie && g_movie_wide == 2 && g_cur_wide < 1.0f && g_draw_tex0_hash == kTitleArt && d.flat2d &&
-                     d.bx0 <= 2.0f && d.bx1 >= float(d.surf.width) - 2.0f && g_draw_ubo.wide > 0.0f && g_draw_ubo.wide < 1.0f;
+    // The live title screen's layers too (after its logo video: they continue it 1:1).
+    const bool title = g_draw_tex0_hash == kTitleBackground || g_draw_tex0_hash == kTitleScroll ||
+                       g_draw_tex0_hash == kTitleLogo || g_draw_tex0_hash == kTitleFlare;
+    // (The game also keeps each video frame in a 512x512 target; as the title screen fades in, that copy is drawn over
+    // it, fading out: it zooms as the video does.)
+    static u32 video_rt = 0;  // the target holding a video frame (0: none; forgotten once anything else is drawn into it)
+    if (g_cur_wide >= 1.0f && d.full_screen_2d && d.tex_used && d.tex[0].w == 640 && d.tex[0].h == 480 && d.tex[0].linear &&
+        !rendered_texture(d.tex[0]))
+        video_rt = d.surf.color_base;
+    else if (d.surf.color_base == video_rt)
+        video_rt = 0;
+    const bool title_copy = video_rt && d.full_screen_2d && d.tex_used && d.tex[0].base == video_rt && rendered_texture(d.tex[0]);
+    const bool art = !movie && g_movie_wide == 2 && g_cur_wide < 1.0f && d.flat2d && g_draw_ubo.wide > 0.0f && g_draw_ubo.wide < 1.0f &&
+                     (title || title_copy || (g_draw_tex0_hash == kTitleArt && d.bx0 <= 2.0f && d.bx1 >= float(d.surf.width) - 2.0f));
     // Zoomed: at most to 16:9 (wider screens: a 16:9 picture in the middle, black sides).
     const float share = movie_share(art ? 2 : movie, g_cur_wide);
     if (movie == 2 || art) {
         g_draw_ubo.wide = share;  // (the height scaled the same below)
-        g_dc.rs.scissor = false;  // (the game's scissor is the 4:3 middle)
-    }
-    const bool title_layer = g_cur_wide < 1.0f && d.flat2d && !d.full_screen_2d &&
-                             (g_draw_tex0_hash == kTitleScroll || g_draw_tex0_hash == kTitleBand || g_draw_tex0_hash == kTitleFlare);
-    if (title_layer) {
-        g_dc.rs.scissor = false;  // (past the 4:3 edges)
-        if (g_draw_tex0_hash == kTitleBand && g_draw_ubo.wide > 0.0f) g_draw_ubo.wide = -1.0f;  // the band: the full width
+        int rx, rw;  // (the game's scissor is the 4:3 middle: the 16:9 part instead)
+        region_16x9(rx, rw);
+        g_dc.rs.scissor = true;
+        g_dc.rs.sx = rx, g_dc.rs.sw = rw, g_dc.rs.sy = 0, g_dc.rs.sh = g_cur_gh;
     }
     const float movie_ky = movie == 2 || art ? share / g_cur_wide : 1.0f;
 
@@ -2833,26 +2846,21 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     const float W = float(d.surf.width), H = float(d.surf.height);
     const float zmax = d.surf.zeta_fmt == 1 ? 65535.0f : 16777215.0f;
     dev::Slice vs;
-    auto fill_vertices = [&](GpuVertex* vb, float dx) {  // dx: moved right by that many 4:3 pixels
-        for (size_t i = 0; i < tris.size(); ++i) {
-            const Vertex& v = tris[i];
-            GpuVertex& g = vb[i];
-            const float w = v.w;
-            g.pos[0] = (2.0f * (v.x + dx) / W - 1.0f) * w;
-            g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
-            g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
-            g.pos[3] = w;
-            std::memcpy(g.d0, v.d0.data(), 16);
-            std::memcpy(g.d1, v.d1.data(), 16);
-            for (int t = 0; t < 4; ++t) std::memcpy(g.t[t], v.t[t].data(), 16);
-            g.fog = v.fog;
-        }
-    };
-    {
-        GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
-        dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
-        g_sb[3] += tris.size() * sizeof(GpuVertex);
-        fill_vertices(vb, 0.0f);
+    GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
+    dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
+    g_sb[3] += tris.size() * sizeof(GpuVertex);
+    for (size_t i = 0; i < tris.size(); ++i) {
+        const Vertex& v = tris[i];
+        GpuVertex& g = vb[i];
+        const float w = v.w;
+        g.pos[0] = (2.0f * v.x / W - 1.0f) * w;
+        g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
+        g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
+        g.pos[3] = w;
+        std::memcpy(g.d0, v.d0.data(), 16);
+        std::memcpy(g.d1, v.d1.data(), 16);
+        for (int t = 0; t < 4; ++t) std::memcpy(g.t[t], v.t[t].data(), 16);
+        g.fog = v.fog;
     }
     g_dc.nbind = 1;
     g_dc.vbuf[0] = vs;
@@ -2882,17 +2890,13 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
                          d.bx1 - d.bx0, d.by1 - d.by0, d.bx0, d.by0);
         last = g_epoch;
     }
-    if (movie && share < 1.0f) movie_black(share);
-    if (title_layer && g_draw_tex0_hash == kTitleScroll) {  // the text columns repeated outward, same spacing
-        for (const float dx : {-kTitleScrollPeriod, kTitleScrollPeriod}) {
-            dev::Slice vs2;
-            fill_vertices(reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs2)), dx);
-            g_dc.vbuf[0] = vs2;
-            submit_draw();
-        }
-        g_dc.vbuf[0] = vs;
-    }
+    if (movie && share < 1.0f) outside_black(int(std::floor(g_cur_gw * (1.0f - share) / 2)), true);
     side_fill(d, tris);
+    if (art && g_draw_tex0_hash == kTitleBackground) {  // the title screen zoomed: black past 16:9
+        int rx, rw;
+        region_16x9(rx, rw);
+        if (rx > 0) outside_black(rx, false);
+    }
     map_title_fill(d, tris);
     if (d.color_mask_bits) cs->gl_dirty = true;
 }
