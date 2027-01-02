@@ -2382,8 +2382,15 @@ uint64_t draw_count() { return g_draw_n.load(std::memory_order_relaxed); }
 // lines continue at the picture's spacing, width and brightness. (Made per widescreen shape.)
 constexpr u64 kGridBackground = 0x92ff96da2ab7463dull;  // the aim calibration screen at game start (512x512, stretched)
 constexpr u64 kTitleArt = 0xc1b79aa762e9d069ull;  // the attract's silver title art (1024x512; draw(): zoomed with the videos)
+// The live title screen (after the logo video; widescreen: extended to the sides, not zoomed -- draw()): its
+// background picture (side fill), the scrolling text columns (repeated outward), the light band (stretched) and the
+// flares (free to cross the 4:3 edges). Its logo and texts keep their place.
+constexpr u64 kTitleBackground = 0x3b0046454960eab7ull, kTitleScroll = 0x6136695bf3471378ull,
+              kTitleBand = 0x53c1ff352234af86ull, kTitleFlare = 0xc207c601e32c0221ull;
+constexpr float kTitleScrollPeriod = 402.0f;  // the columns' spacing (x 32 and 434, 256 wide)
 constexpr u64 kSideFillBackgrounds[] = {
     0xb395034df3d3f327ull,  // MISSION SELECT (1024x512, the picture in its top-left 640x480)
+    kTitleBackground,
     kGridBackground,
 };
 // The grid's vertical lines in a picture (tw x th texels; columns lo..hi are the 4:3 part): per column, whether it
@@ -2813,6 +2820,12 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
         g_draw_ubo.wide = share;  // (the height scaled the same below)
         g_dc.rs.scissor = false;  // (the game's scissor is the 4:3 middle)
     }
+    const bool title_layer = g_cur_wide < 1.0f && d.flat2d && !d.full_screen_2d &&
+                             (g_draw_tex0_hash == kTitleScroll || g_draw_tex0_hash == kTitleBand || g_draw_tex0_hash == kTitleFlare);
+    if (title_layer) {
+        g_dc.rs.scissor = false;  // (past the 4:3 edges)
+        if (g_draw_tex0_hash == kTitleBand && g_draw_ubo.wide > 0.0f) g_draw_ubo.wide = -1.0f;  // the band: the full width
+    }
     const float movie_ky = movie == 2 || art ? share / g_cur_wide : 1.0f;
 
     ps.emplace(g_prof_vbo);
@@ -2820,21 +2833,26 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
     const float W = float(d.surf.width), H = float(d.surf.height);
     const float zmax = d.surf.zeta_fmt == 1 ? 65535.0f : 16777215.0f;
     dev::Slice vs;
-    GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
-    dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
-    g_sb[3] += tris.size() * sizeof(GpuVertex);
-    for (size_t i = 0; i < tris.size(); ++i) {
-        const Vertex& v = tris[i];
-        GpuVertex& g = vb[i];
-        const float w = v.w;
-        g.pos[0] = (2.0f * v.x / W - 1.0f) * w;
-        g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
-        g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
-        g.pos[3] = w;
-        std::memcpy(g.d0, v.d0.data(), 16);
-        std::memcpy(g.d1, v.d1.data(), 16);
-        for (int t = 0; t < 4; ++t) std::memcpy(g.t[t], v.t[t].data(), 16);
-        g.fog = v.fog;
+    auto fill_vertices = [&](GpuVertex* vb, float dx) {  // dx: moved right by that many 4:3 pixels
+        for (size_t i = 0; i < tris.size(); ++i) {
+            const Vertex& v = tris[i];
+            GpuVertex& g = vb[i];
+            const float w = v.w;
+            g.pos[0] = (2.0f * (v.x + dx) / W - 1.0f) * w;
+            g.pos[1] = (2.0f * v.y / H - 1.0f) * movie_ky * w;
+            g.pos[2] = std::clamp(v.z / zmax, 0.0f, 1.0f) * w;
+            g.pos[3] = w;
+            std::memcpy(g.d0, v.d0.data(), 16);
+            std::memcpy(g.d1, v.d1.data(), 16);
+            for (int t = 0; t < 4; ++t) std::memcpy(g.t[t], v.t[t].data(), 16);
+            g.fog = v.fog;
+        }
+    };
+    {
+        GpuVertex* vb = reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs));
+        dev::StreamWriteTimer swt(tris.size() * sizeof(GpuVertex));
+        g_sb[3] += tris.size() * sizeof(GpuVertex);
+        fill_vertices(vb, 0.0f);
     }
     g_dc.nbind = 1;
     g_dc.vbuf[0] = vs;
@@ -2865,6 +2883,15 @@ void draw(const DrawState& d_in, const std::vector<Vertex>& tris) {
         last = g_epoch;
     }
     if (movie && share < 1.0f) movie_black(share);
+    if (title_layer && g_draw_tex0_hash == kTitleScroll) {  // the text columns repeated outward, same spacing
+        for (const float dx : {-kTitleScrollPeriod, kTitleScrollPeriod}) {
+            dev::Slice vs2;
+            fill_vertices(reinterpret_cast<GpuVertex*>(g_dev->stream(tris.size() * sizeof(GpuVertex), 16, vs2)), dx);
+            g_dc.vbuf[0] = vs2;
+            submit_draw();
+        }
+        g_dc.vbuf[0] = vs;
+    }
     side_fill(d, tris);
     map_title_fill(d, tris);
     if (d.color_mask_bits) cs->gl_dirty = true;
