@@ -183,29 +183,6 @@
       }
     },
     {
-      "id": "wide_hud",
-      "label": "HUD in Widescreen",
-      "group": "Graphics",
-      "help": "Where the score, ammo and lives panels sit in widescreen.",
-      "choices": [
-        {
-          "label": "At the edges",
-          "set": {
-            "wide_hud": "1"
-          }
-        },
-        {
-          "label": "In the 4:3 area",
-          "set": {
-            "wide_hud": "0"
-          }
-        }
-      ],
-      "defaults": {
-        "wide_hud": "1"
-      }
-    },
-    {
       "id": "movie_wide",
       "label": "Video Aspect Ratio",
       "group": "Graphics",
@@ -226,6 +203,29 @@
       ],
       "defaults": {
         "movie_wide": "zoom"
+      }
+    },
+    {
+      "id": "wide_hud",
+      "label": "HUD in Widescreen",
+      "group": "Graphics",
+      "help": "Where the score, ammo and lives panels sit in widescreen.",
+      "choices": [
+        {
+          "label": "At the edges",
+          "set": {
+            "wide_hud": "1"
+          }
+        },
+        {
+          "label": "In the 4:3 area",
+          "set": {
+            "wide_hud": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "wide_hud": "1"
       }
     },
     {
