@@ -235,11 +235,26 @@ void dump_voice(uint16_t v) {
     }
 }
 
+// The voice line playing (hooks.cpp paces them): when the last one started by a line request ends, from its
+// sample count and pitch (one-shot voices only).
+std::atomic<int64_t> g_line_end_ns{0};
+void note_voice_line(uint16_t v) {
+    const uint32_t cmd = g_request_tag.load(std::memory_order_relaxed);
+    if ((cmd >> 28) != 0x9 || (cmd & 0xFF) != 0x0F || !(cmd & 0x7F00)) return;
+    if (vget(v, V_FMT) & (FMT_STREAM | FMT_LOOP)) return;
+    const double samples = double((vget(v, V_NEXT) & 0xFFFFFF) + 1);
+    const double rate = 48000.0 * std::exp2(double(int16_t(vget(v, V_PITCH_LINK) >> 16)) / 4096.0);
+    if (rate < 1000.0) return;
+    const int64_t end = now_ns() + int64_t(samples / rate * 1e9);
+    if (end > g_line_end_ns.load(std::memory_order_relaxed)) g_line_end_ns.store(end, std::memory_order_relaxed);
+}
+
 // ---------------------------------------------------------------- FE methods
 void voice_on(uint32_t arg) {
     const uint16_t v = uint16_t(arg);
     if (v >= kMaxVoices) return;
     dump_voice(v);
+    note_voice_line(v);
     if (g_trace && (vget(v, V_STATE) & ST_ACTIVE))
         std::fprintf(stderr, "[apu] voice %u started again while still playing\n", v);
     const uint32_t list = (reg(FEAV) >> 16) & 3;
@@ -1440,6 +1455,7 @@ void set_volume(float v) { g_volume = v; }
 void set_music_volume(float v) { g_music_volume = v; }
 void set_sfx_volume(float v) { g_sfx_volume = v; }
 void set_request_tag(uint32_t cmd) { g_request_tag.store(cmd, std::memory_order_relaxed); }
+double voice_line_left() { return std::max<int64_t>(0, g_line_end_ns.load(std::memory_order_relaxed) - now_ns()) / 1e9; }
 void set_sequence_tag(uint32_t cmd, int posted_frame) {
     g_sequence_tag.store(cmd, std::memory_order_relaxed);
     g_sequence_frame.store(posted_frame, std::memory_order_relaxed);

@@ -1117,6 +1117,21 @@ void voice_lines_at_arcade_pace(Cpu& c) {
         // (the game running faster than 70 frames a second meanwhile = fast-forward: the game's timing)
         const double since = std::chrono::duration<double>(now - g_last_line_at).count();
         const bool fast = since > 0 && (frame - g_last_line_frame) / since > 70.0;
+        if (!cheat_setting("VC3_ARCADE_TIMING")) {
+            // Arcade scene timing off: the scenes run at 60, so the lines keep the game's timing (as its subtitles
+            // do) -- held only while the line before is still playing (at 60 some would start over it).
+            g_last_line_frame = frame;
+            g_last_line_due = due;
+            g_last_line_at = now;
+            if (!fast && (audio::apu::voice_line_left() > 0 || !g_held_lines.empty() || g_reposted.cmd)) {
+                if (g_held_lines.size() < 16) g_held_lines.push_back({cmd, due});
+                if (trace)
+                    std::fprintf(stderr, "[sound] voice line %08x (stage frame %d) held: the line before plays %.2f s more\n", cmd,
+                                 frame, audio::apu::voice_line_left());
+                wr<uint32_t>(c.esp + 4, 0);
+            }
+            return;
+        }
         if (g_last_line_frame >= 0 && frame >= g_last_line_frame && frame - g_last_line_frame <= kMaxPacedGap && !fast) {
             const double fps = arcade_line_fps(g_line_stage.load(std::memory_order_relaxed), cmd);
             due = std::max(now, g_last_line_due + std::chrono::duration_cast<SteadyClock::duration>(
@@ -1135,9 +1150,12 @@ void voice_lines_at_arcade_pace(Cpu& c) {
         return;
     }
     if (g_reposted.cmd && now - g_reposted.due > std::chrono::seconds(1)) g_reposted.cmd = 0;  // (never came)
-    while (!g_held_lines.empty() && now - g_held_lines.front().due > std::chrono::seconds(3))
+    const double playing = audio::apu::voice_line_left();
+    while (!g_held_lines.empty() && playing <= 0 && now - g_held_lines.front().due > std::chrono::seconds(3) &&
+           cheat_setting("VC3_ARCADE_TIMING"))
         g_held_lines.erase(g_held_lines.begin());  // (no requests ran meanwhile: stale)
     if (g_reposted.cmd || g_held_lines.empty() || g_held_lines.front().due > now) return;
+    if (!cheat_setting("VC3_ARCADE_TIMING") && playing > 0) return;  // (after the line before ends)
     const uint32_t s = rd<uint32_t>(kSoundState);
     const uint8_t count = rd<uint8_t>(s + 0x5A0);
     if (count >= 0x3F) return;
